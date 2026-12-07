@@ -3,7 +3,7 @@ module github.com/chalkos-dev/chalkos-controller
 go 1.27.4
 
 require (
-	github.com/chalkos-dev/chalkos v0.21.1-0.20261207220621-eec0544fd35a
+	github.com/chalkos-dev/chalkos v0.21.1-0.20261207222752-1c6eb5a179ec
 	k8s.io/api v0.37.3
 	k8s.io/apiextensions-apiserver v0.37.3
 	k8s.io/apimachinery v0.37.3

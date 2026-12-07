@@ -135,9 +135,15 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		}
 	}
 	if len(failed) > 0 {
-		return result, r.clusterStatus(ctx, &cluster, members, metav1.ConditionFalse, ReasonNodeConfigFailed, strings.Join(failed, "; "))
+		err = r.clusterStatus(ctx, &cluster, members, metav1.ConditionFalse, ReasonNodeConfigFailed, strings.Join(failed, "; "))
+	} else {
+		err = r.clusterStatus(ctx, &cluster, members, metav1.ConditionTrue, ReasonBuilt, "the fleet builds, and so does each node's config")
 	}
-	return result, r.clusterStatus(ctx, &cluster, members, metav1.ConditionTrue, ReasonBuilt, "the fleet builds, and so does each node's config")
+	// controller-runtime ignores the result of a reconcile that returns an error.
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	return result, nil
 }
 
 // desired is the version of the config the controller would deliver to the node, as chalkctl

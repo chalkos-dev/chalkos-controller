@@ -23,7 +23,7 @@
   };
 
   # Runs nix run .#generate on the source and compares the result with the tracked files. The
-  # package's source lacks docs/, so the API reference is compared with the flake's.
+  # package's source lacks docs/, so the API reference is compared with its tracked file alone.
   generated = chalkos-controller.overrideAttrs {
     pname = "chalkos-controller-generated";
     nativeBuildInputs = chalkos-controller.nativeBuildInputs ++ [ generate ];
@@ -31,7 +31,7 @@
       runHook preBuild
       chalkos-controller-generate
       if ! diff -ru "$src/config/crd" config/crd || ! diff -ru "$src/config/rbac" config/rbac ||
-        ! diff -u ${outPath}/docs/reference/api.md docs/reference/api.md; then
+        ! diff -u ${../../docs/reference/api.md} docs/reference/api.md; then
         echo "error: the generated files are stale; run nix run .#generate and commit the result" >&2
         exit 1
       fi

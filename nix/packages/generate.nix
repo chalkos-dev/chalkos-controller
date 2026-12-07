@@ -38,10 +38,13 @@ pkgs.writeShellApplication {
     controller-gen rbac:roleName=chalkos-controller paths=./... output:rbac:artifacts:config=config/rbac
 
     # crd-ref-docs reads the packages of a directory of the main module, so it reads a copy of
-    # the API package: from the module cache, or from vendor/ in a Nix build.
+    # the API package, from the module cache or from vendor/ in a Nix build, in .crd-ref-docs/,
+    # which .gitignore names.
     src=$(go list -f '{{.Dir}}' ${api})
-    tmp=$(mktemp -d -p .)
+    tmp=.crd-ref-docs
+    rm -rf "$tmp"
     trap 'rm -rf "$tmp"' EXIT
+    mkdir "$tmp"
     cp "$src"/*.go "$tmp"
     rm -f "$tmp"/*_test.go
     mkdir -p docs/reference
