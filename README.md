@@ -1,10 +1,9 @@
 # chalkos-controller
 
 chalkos-controller will be a Kubernetes controller that manages fleets of
-[chalkos](https://github.com/chalkos-dev/chalkos) nodes. Its design is not decided yet, so the
-repository holds a skeleton: a `chalkos-controller` program that prints its version, the flake
-that builds and checks it, CI, releases and the documentation site. It has no API types,
-controllers or CRDs.
+[chalkos](https://github.com/chalkos-dev/chalkos) nodes. It is in development. The repository has
+the `fleet.chalkos.dev/v1alpha1` API in `api/`, its CRDs in `config/crd/` and a controller manager
+without reconcilers in `cmd/chalkos-controller`.
 
 The documentation is at [controller.chalkos.dev](https://controller.chalkos.dev/), built from
 `docs/` with `nix build .#docs`.
@@ -13,9 +12,14 @@ The documentation is at [controller.chalkos.dev](https://controller.chalkos.dev/
 
 ```text
 nix build                     # the chalkos-controller program
-nix flake check               # the Go tests, the lint and the strict docs build
+nix flake check               # the Go tests, the lint, the generated files and the strict docs build
 nix develop -c go test ./...  # the Go tests alone
+nix run .#generate            # the deepcopy code and the CRDs, after a change to api/
 ```
+
+The Go tests include an envtest suite that runs kube-apiserver and etcd from nixpkgs. The
+development shell sets `KUBEBUILDER_ASSETS` to their directory. The `generated` check fails when
+the deepcopy code or the CRDs differ from what `nix run .#generate` writes.
 
 `flake.nix` pins chalkos to a commit; the controller builds with its Go toolchain and its docs
 theme. Once `go.mod` requires chalkos, it requires the same commit, and the `lint` check fails when

@@ -1,17 +1,38 @@
-# The repository's checks: the Go tests and vet, the format of the Go and Nix code, and, once
+# The repository's checks: the Go tests and vet, with the envtest suite against the CRDs; that
+# the generated code and CRDs match the API types; the format of the Go and Nix code; and, once
 # go.mod requires chalkos, that go.mod and flake.lock pin the same chalkos.
 {
   pkgs,
   chalkos-controller,
+  envtest-assets,
+  generate,
   outPath,
 }:
 {
   go-test = chalkos-controller.overrideAttrs {
     pname = "chalkos-controller-go-test";
+    env.KUBEBUILDER_ASSETS = envtest-assets;
     buildPhase = ''
       runHook preBuild
       go vet ./...
       go test ./...
+      runHook postBuild
+    '';
+    installPhase = "touch $out";
+    doCheck = false;
+  };
+
+  # Runs nix run .#generate on the source and compares the result with the tracked files.
+  generated = chalkos-controller.overrideAttrs {
+    pname = "chalkos-controller-generated";
+    nativeBuildInputs = chalkos-controller.nativeBuildInputs ++ [ generate ];
+    buildPhase = ''
+      runHook preBuild
+      chalkos-controller-generate
+      if ! diff -ru "$src/api" api || ! diff -ru "$src/config/crd" config/crd; then
+        echo "error: the generated files are stale; run nix run .#generate and commit the result" >&2
+        exit 1
+      fi
       runHook postBuild
     '';
     installPhase = "touch $out";

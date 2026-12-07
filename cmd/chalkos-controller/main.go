@@ -1,20 +1,94 @@
-// Command chalkos-controller will run the controller that manages chalkos fleets. Its design is
-// not decided yet, so for now it prints its version.
+// Command chalkos-controller runs the controller that manages chalkos fleets: a controller-runtime
+// manager with the fleet.chalkos.dev kinds in its scheme, health and readiness probes and optional
+// leader election. It has no reconcilers yet.
 package main
 
 import (
+	"flag"
 	"fmt"
 	"io"
 	"os"
+
+	"k8s.io/apimachinery/pkg/runtime"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/healthz"
+	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
+
+	fleetv1alpha1 "github.com/chalkos-dev/chalkos-controller/api/v1alpha1"
 )
 
 // version is the release, which the Nix build sets with -X main.version.
 var version = "dev"
 
 func main() {
-	run(os.Stdout)
+	if err := run(os.Args[1:], os.Stdout); err != nil {
+		fmt.Fprintf(os.Stderr, "chalkos-controller: %v\n", err)
+		os.Exit(1)
+	}
 }
 
-func run(w io.Writer) {
-	fmt.Fprintf(w, "chalkos-controller %s\n", version)
+// newScheme is the scheme of the manager's client: the built-in kinds and fleet.chalkos.dev.
+func newScheme() (*runtime.Scheme, error) {
+	s := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(s); err != nil {
+		return nil, err
+	}
+	if err := fleetv1alpha1.AddToScheme(s); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func run(args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("chalkos-controller", flag.ContinueOnError)
+	fs.SetOutput(out)
+	var (
+		showVersion bool
+		metricsAddr string
+		probeAddr   string
+		leaderElect bool
+	)
+	fs.BoolVar(&showVersion, "version", false, "Print the version and exit.")
+	fs.StringVar(&metricsAddr, "metrics-bind-address", "0", "Address the metrics endpoint binds to, such as :8080; 0 turns it off.")
+	fs.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "Address the health and readiness probes bind to.")
+	fs.BoolVar(&leaderElect, "leader-elect", false, "Elect a leader, so that only one of several replicas acts.")
+	zapOpts := zap.Options{}
+	zapOpts.BindFlags(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if showVersion {
+		fmt.Fprintf(out, "chalkos-controller %s\n", version)
+		return nil
+	}
+
+	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&zapOpts)))
+	scheme, err := newScheme()
+	if err != nil {
+		return err
+	}
+	cfg, err := ctrl.GetConfig()
+	if err != nil {
+		return err
+	}
+	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
+		Scheme:                 scheme,
+		Metrics:                metricsserver.Options{BindAddress: metricsAddr},
+		HealthProbeBindAddress: probeAddr,
+		LeaderElection:         leaderElect,
+		LeaderElectionID:       "chalkos-controller.fleet.chalkos.dev",
+	})
+	if err != nil {
+		return fmt.Errorf("create the manager: %w", err)
+	}
+	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
+		return err
+	}
+	if err := mgr.AddReadyzCheck("readyz", healthz.Ping); err != nil {
+		return err
+	}
+	ctrl.Log.Info("starting", "version", version)
+	return mgr.Start(ctrl.SetupSignalHandler())
 }

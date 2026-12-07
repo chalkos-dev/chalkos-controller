@@ -1,0 +1,283 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: machinepools.fleet.chalkos.dev
+spec:
+  group: fleet.chalkos.dev
+  names:
+    categories:
+    - chalkos
+    kind: MachinePool
+    listKind: MachinePoolList
+    plural: machinepools
+    singular: machinepool
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.clusterRef.name
+      name: Cluster
+      type: string
+    - jsonPath: .spec.imageName
+      name: Image
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          MachinePool is what a part of a cluster shares: the image its machines run, the config they
+          get, defaults for runs and documents rendered per machine. It creates no machines of its own.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: MachinePoolSpec is a MachinePool's spec.
+            properties:
+              clusterRef:
+                description: ClusterRef names the cluster the pool's machines belong
+                  to.
+                properties:
+                  name:
+                    description: Name of the object.
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+              files:
+                description: |-
+                  Files are config documents every machine of the pool gets, after its cluster's and before
+                  its own.
+                items:
+                  description: |-
+                    File is a source of config documents. chalkctl takes a path or glob there; the controller takes
+                    a MachineConfig.
+                  properties:
+                    machineConfigRef:
+                      description: MachineConfigRef names the MachineConfig that holds
+                        the documents.
+                      properties:
+                        name:
+                          description: Name of the object.
+                          minLength: 1
+                          type: string
+                      required:
+                      - name
+                      type: object
+                  required:
+                  - machineConfigRef
+                  type: object
+                type: array
+              imageName:
+                description: ImageName is the image the pool's machines run, of the
+                  Fleet's images.
+                pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                type: string
+              machines:
+                additionalProperties:
+                  description: MachineSettings are what a machine has of its own,
+                    inline in a pool or in a Machine.
+                  properties:
+                    address:
+                      description: 'Address is where the node''s chalkd answers: a
+                        host or host:port. Empty until known.'
+                      minLength: 1
+                      type: string
+                    facts:
+                      description: |-
+                        Facts are values about the machine that its pool's nodeTemplate reads as
+                        machine.spec.facts, such as its root disk or rack.
+                      type: object
+                      x-kubernetes-preserve-unknown-fields: true
+                    files:
+                      description: Files are the machine's own config documents, which
+                        it gets last.
+                      items:
+                        description: |-
+                          File is a source of config documents. chalkctl takes a path or glob there; the controller takes
+                          a MachineConfig.
+                        properties:
+                          machineConfigRef:
+                            description: MachineConfigRef names the MachineConfig
+                              that holds the documents.
+                            properties:
+                              name:
+                                description: Name of the object.
+                                minLength: 1
+                                type: string
+                            required:
+                            - name
+                            type: object
+                        required:
+                        - machineConfigRef
+                        type: object
+                      type: array
+                    locked:
+                      description: |-
+                        Locked leaves the node out of runs over all of its cluster's nodes; a run that names the
+                        node still includes it.
+                      type: boolean
+                  type: object
+                description: |-
+                  Machines are machines of the pool by name, listed inline. The controller creates a Machine
+                  for each, owned by the pool, and keeps it in line with its entry: a change goes into the
+                  pool, not the Machine.
+                type: object
+                x-kubernetes-validations:
+                - message: machine names are lower-case letters, digits, '-' and '.'
+                  rule: self.all(k, k.matches('^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'))
+              nodeTemplate:
+                description: |-
+                  NodeTemplate are config documents rendered for each machine of the pool. A string that is
+                  exactly ${expr} becomes the value of the CEL expression expr; ${expr} inside text becomes
+                  its value as text. Expressions read machine: metadata.name, spec.poolRef.name,
+                  spec.address, spec.facts and spec.locked.
+                items:
+                  description: |-
+                    TemplateDocument is a config document of a pool's nodeTemplate. The CRD requires apiVersion,
+                    kind and metadata and keeps every field as written: chalkctl renders the document, so the API
+                    server checks neither its metadata nor its other fields.
+                  properties:
+                    apiVersion:
+                      description: APIVersion is the document's API version.
+                      minLength: 1
+                      type: string
+                    kind:
+                      description: Kind is the document's kind.
+                      minLength: 1
+                      type: string
+                    metadata:
+                      description: Metadata is the document's metadata, as written.
+                      type: object
+                      x-kubernetes-preserve-unknown-fields: true
+                  required:
+                  - apiVersion
+                  - kind
+                  - metadata
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                type: array
+              rollout:
+                description: Rollout are defaults of runs over the pool's machines,
+                  which narrow the cluster's.
+                properties:
+                  allowDisruption:
+                    description: AllowDisruption is whether a run may disrupt the
+                      workloads.
+                    type: boolean
+                  maxUnavailable:
+                    description: MaxUnavailable is how many nodes an upgrade takes
+                      down at once.
+                    format: int32
+                    minimum: 1
+                    type: integer
+                  stopOnFailure:
+                    description: StopOnFailure is whether a run stops at its first
+                      failure.
+                    type: boolean
+                  trial:
+                    description: Trial is the trial of a config apply, a duration
+                      such as 10m.
+                    minLength: 1
+                    type: string
+                type: object
+            required:
+            - clusterRef
+            - imageName
+            type: object
+          status:
+            description: MachinePoolStatus is a MachinePool's status.
+            properties:
+              conditions:
+                description: Conditions are the pool's conditions.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              observedGeneration:
+                description: ObservedGeneration is the generation of the spec the
+                  status describes.
+                format: int64
+                type: integer
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
