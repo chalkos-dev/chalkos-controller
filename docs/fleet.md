@@ -117,4 +117,5 @@ Until the controller reads the config a node runs, each Machine's `UpToDate` con
 | `NotObserved` | `desired` is set; the controller does not read the node's running config yet. |
 | `SecretSources` | A Secret of the config takes its values from `sources`, which the controller does not resolve yet, so `desired` stays empty. |
 | `NodeConfigFailed` | The node's config does not build. The message gives the error, and the Cluster turns `Ready=False` with the same reason. |
-| `BuildFailed` | The namespace's objects build no fleet, or the machine is no node of its pool's cluster, as when its pool no longer lists it. `desired` keeps the last version the controller computed. |
+| `BuildFailed` | The namespace's objects build no fleet. `desired` keeps the last version the controller computed. |
+| `NotInCluster` | The machine is no node of its pool's cluster, as when its pool no longer lists it. `desired` keeps the last version the controller computed. |

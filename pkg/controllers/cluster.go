@@ -21,9 +21,11 @@ import (
 const (
 	// ReasonBuilt: the namespace's objects build a fleet, and each node of the cluster a config.
 	ReasonBuilt = "Built"
-	// ReasonBuildFailed: the namespace's objects build no fleet; on a Machine also that it is no
-	// node of its pool's cluster.
+	// ReasonBuildFailed: the namespace's objects build no fleet.
 	ReasonBuildFailed = "BuildFailed"
+	// ReasonNotInCluster: a Machine whose pool names the cluster is no node of it, as when its
+	// pool no longer lists it.
+	ReasonNotInCluster = "NotInCluster"
 	// ReasonNodeConfigFailed: of some nodes of the cluster no config builds.
 	ReasonNodeConfigFailed = "NodeConfigFailed"
 	// ReasonNotObserved: a Machine's desired config is known; the controller does not read the
@@ -109,7 +111,7 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	}
 	// Left are Machines that are no node of the cluster, such as one its pool no longer lists.
 	for _, m := range machines {
-		if err := r.machineStatus(ctx, m, nil, ReasonBuildFailed, fmt.Sprintf("the machine is no node of cluster %s", cluster.Name)); err != nil {
+		if err := r.machineStatus(ctx, m, nil, ReasonNotInCluster, fmt.Sprintf("the machine is no node of cluster %s", cluster.Name)); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
