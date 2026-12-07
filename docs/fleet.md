@@ -109,13 +109,42 @@ The version is the one chalkctl computes for the same documents: the SHA-256 of 
 with each Secret value replaced by its hash. A config that changes, in any MachineConfig of the
 node or in its pool's template, changes its version.
 
+A Secret document can take its values from `sources` instead of `spec.data`. The controller
+resolves sources of the form `kubernetes://<secret>/<key>`: the value of the key in the Kubernetes
+Secret of that name in the fleet's namespace. It reads each Secret with a single `get` and does not
+watch Secrets, so a changed Secret value reaches `desired` with the next reconcile of the
+namespace: a change to any of its fleet objects, or the manager's periodic resync.
+
+```yaml
+apiVersion: fleet.chalkos.dev/v1alpha1
+kind: MachineConfig
+metadata: {name: bgp, namespace: fleet-site}
+spec:
+  documents: |
+    apiVersion: chalkos.dev/v1alpha1
+    kind: Secret
+    metadata: {name: bgp}
+    spec:
+      sources: {password: kubernetes://site-bgp/password}
+---
+apiVersion: v1
+kind: Secret
+metadata: {name: site-bgp, namespace: fleet-site}
+stringData: {password: s3cret}
+```
+
+chalkctl's providers, `file://`, `sops://` and `age://`, read local files, which the controller does
+not have. A source that names one of them, or a Secret or key the namespace lacks, leaves `desired`
+empty with the reason `SecretSources`. The controller tries such a node again every minute, so a
+Secret created after the fleet's objects is picked up without another change.
+
 Until the controller reads the config a node runs, each Machine's `UpToDate` condition is
 `Unknown`, and its reason says why:
 
 | Reason | Meaning |
 |---|---|
 | `NotObserved` | `desired` is set; the controller does not read the node's running config yet. |
-| `SecretSources` | A Secret of the config takes its values from `sources`, which the controller does not resolve yet, so `desired` stays empty. |
+| `SecretSources` | A Secret source of the config does not resolve: it names a provider other than `kubernetes://`, or a Secret or key the namespace lacks. The message names the source and the error, and `desired` stays empty. |
 | `NodeConfigFailed` | The node's config does not build. The message gives the error, and the Cluster turns `Ready=False` with the same reason. |
 | `BuildFailed` | The namespace's objects build no fleet. `desired` keeps the last version the controller computed. |
 | `NotInCluster` | The machine is no node of its pool's cluster, as when its pool no longer lists it. `desired` keeps the last version the controller computed. |

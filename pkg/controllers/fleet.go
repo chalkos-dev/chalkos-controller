@@ -8,8 +8,9 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	v1 "github.com/chalkos-dev/chalkos-controller/api/v1alpha1"
-	"github.com/chalkos-dev/chalkos-controller/pkg/fleetset"
+	"github.com/chalkos-dev/chalkos/pkg/fleet"
+	"github.com/chalkos-dev/chalkos/pkg/fleet/kube"
+	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 )
 
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=fleets,verbs=get;list;watch
@@ -36,11 +37,11 @@ func (r *FleetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	}
 	ready := metav1.Condition{Type: v1.ConditionReady, Status: metav1.ConditionTrue, Reason: ReasonBuilt,
 		Message: "the namespace's objects build the fleet", ObservedGeneration: f.Generation}
-	objs, err := fleetset.List(ctx, r.Client, req.Namespace)
+	objs, err := kube.List(ctx, r.Client, req.Namespace)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	if _, err := objs.Build(ctx); err != nil {
+	if _, err := objs.Build(ctx, fleet.Options{}); err != nil {
 		ready.Status, ready.Reason, ready.Message = metav1.ConditionFalse, ReasonBuildFailed, err.Error()
 	}
 	before := f.DeepCopy()

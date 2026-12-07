@@ -11,7 +11,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	v1 "github.com/chalkos-dev/chalkos-controller/api/v1alpha1"
+	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 )
 
 // MachineReconciler labels each Machine with its cluster, fleet.chalkos.dev/cluster, from its

@@ -22,7 +22,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	v1 "github.com/chalkos-dev/chalkos-controller/api/v1alpha1"
+	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 )
 
 // FieldManager is the field manager of what the controller applies.

@@ -1,4 +1,7 @@
-package v1alpha1_test
+// Package crd_test checks the CRDs of config/crd against an envtest API server: the
+// fleet.chalkos.dev objects of the chalkos API types round-trip, and the schemas refuse what
+// they should.
+package crd_test
 
 import (
 	"context"
@@ -17,7 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
-	v1 "github.com/chalkos-dev/chalkos-controller/api/v1alpha1"
+	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 )
 
 const ns = "default"
@@ -256,19 +259,5 @@ func TestValidationRefuses(t *testing.T) {
 				t.Fatalf("got %v, want an invalid error that names %q", err, tc.want)
 			}
 		})
-	}
-}
-
-func TestTemplateDocumentKeepsItsFields(t *testing.T) {
-	in := `{"apiVersion":"chalkos.dev/v1alpha1","kind":"Node","metadata":{"name":"n","x":1},"spec":{"a":[1,"b"]}}`
-	out, err := json.Marshal(doc(t, in))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var want, got any
-	_ = json.Unmarshal([]byte(in), &want)
-	_ = json.Unmarshal(out, &got)
-	if !equality.Semantic.DeepEqual(want, got) {
-		t.Fatalf("encoded %s, want %s", out, in)
 	}
 }

@@ -26,8 +26,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
-	v1 "github.com/chalkos-dev/chalkos-controller/api/v1alpha1"
 	"github.com/chalkos-dev/chalkos-controller/pkg/controllers"
+	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 )
 
 // k8sClient reads and writes the envtest API server directly, past the manager's cache.
@@ -43,7 +43,7 @@ func TestMain(m *testing.M) {
 		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "config", "crd")},
 		ErrorIfCRDPathMissing: true,
 	}
-	// As in api/v1alpha1: a Nix build's sandbox has no default route to advertise.
+	// As in test/crd: a Nix build's sandbox has no default route to advertise.
 	args := env.ControlPlane.GetAPIServer().Configure()
 	args.Set("advertise-address", "127.0.0.1")
 	args.Set("endpoint-reconciler-type", "none")
@@ -88,7 +88,7 @@ func start(ctx context.Context, cfg *rest.Config, done chan<- error) error {
 	if err := (&controllers.MachinePoolReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
 		return err
 	}
-	if err := (&controllers.ClusterReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
+	if err := (&controllers.ClusterReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader()}).SetupWithManager(mgr); err != nil {
 		return err
 	}
 	if err := (&controllers.FleetReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
@@ -310,11 +310,15 @@ func TestClusterStatus(t *testing.T) {
 		&v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "c"}, Spec: v1.ClusterSpec{Files: ref("b")}},
 		machineConfig("a", secretDoc("a")), machineConfig("b", secretDoc("b")),
 		machineConfig("c", secretDoc("c")), machineConfig("d", secretDoc("d")),
-		machineConfig("e", "apiVersion: chalkos.dev/v1alpha1\nkind: Secret\nmetadata: {name: e}\nspec: {sources: {k: file://e.txt}}\n"),
+		machineConfig("e", sourceDoc("e", "kubernetes://site/k")),
+		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "site"}, Data: map[string][]byte{"k": []byte("s3cret")}},
 		pool("p", map[string]v1.MachineSettings{"n1": {Address: "10.0.0.1", Files: ref("d")}}),
 		n2,
 	)
 	want := version(t, secretDoc("a"), secretDoc("b"), secretDoc("c"), secretDoc("d"))
+	// n2's Secret e takes its value from the Secret site, as if it were written in spec.data.
+	wantN2 := version(t, secretDoc("a"), secretDoc("b"), secretDoc("c"),
+		"apiVersion: chalkos.dev/v1alpha1\nkind: Secret\nmetadata: {name: e}\nspec: {data: {k: s3cret}}\n")
 	eventually(t, func() error {
 		var c v1.Cluster
 		if err := get(t, ns, "c", &c); err != nil {
@@ -334,19 +338,56 @@ func TestClusterStatus(t *testing.T) {
 		if err := ready(f.Status.Conditions, metav1.ConditionTrue, controllers.ReasonBuilt, ""); err != nil {
 			return fmt.Errorf("Fleet: %w", err)
 		}
-		if err := desired(t, ns, "n1", want, controllers.ReasonNotObserved); err != nil {
+		if err := desired(t, ns, "n1", want, controllers.ReasonNotObserved, ""); err != nil {
 			return err
 		}
-		return desired(t, ns, "n2", "", controllers.ReasonSecretSources)
+		return desired(t, ns, "n2", wantN2, controllers.ReasonNotObserved, "")
 	})
 
 	update(t, ns, "d", &v1.MachineConfig{}, func(mc *v1.MachineConfig) { mc.Spec.Documents = secretDoc("d2") })
 	want = version(t, secretDoc("a"), secretDoc("b"), secretDoc("c"), secretDoc("d2"))
-	eventually(t, func() error { return desired(t, ns, "n1", want, controllers.ReasonNotObserved) })
+	eventually(t, func() error { return desired(t, ns, "n1", want, controllers.ReasonNotObserved, "") })
 }
 
-// desired checks the desired version of a Machine and the reason of its UpToDate condition.
-func desired(t *testing.T, ns, name, version, reason string) error {
+// sourceDoc is a config document of one Secret of the name whose key k takes its value from uri.
+func sourceDoc(name, uri string) string {
+	return "apiVersion: chalkos.dev/v1alpha1\nkind: Secret\nmetadata: {name: " + name + "}\nspec: {sources: {k: \"" + uri + "\"}}\n"
+}
+
+// TestSecretSourcesThatDoNotResolve leaves the desired version of a Machine unknown when a
+// Secret source of its config names a provider the controller does not read, a missing Secret or
+// a missing key, and says which in its UpToDate condition.
+func TestSecretSourcesThatDoNotResolve(t *testing.T) {
+	ns := namespace(t)
+	create(t, ns,
+		fleetObj("f"),
+		&v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "c"}},
+		machineConfig("a", secretDoc("a")), machineConfig("c", secretDoc("c")),
+		machineConfig("file", sourceDoc("s", "file://s.txt")),
+		machineConfig("missing", sourceDoc("s", "kubernetes://missing/k")),
+		machineConfig("nokey", sourceDoc("s", "kubernetes://site/other")),
+		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "site"}, Data: map[string][]byte{"k": []byte("s3cret")}},
+		pool("p", map[string]v1.MachineSettings{
+			"n1": {Files: ref("file")}, "n2": {Files: ref("missing")}, "n3": {Files: ref("nokey")},
+		}),
+	)
+	eventually(t, func() error {
+		for name, msg := range map[string]string{
+			"n1": `MachineConfig/file: Secret "s": resolve key "k": unknown secrets provider "file"`,
+			"n2": `MachineConfig/missing: Secret "s": resolve key "k": read Secret ` + ns + `/missing: secrets "missing" not found`,
+			"n3": `MachineConfig/nokey: Secret "s": resolve key "k": Secret ` + ns + `/site has no key "other"`,
+		} {
+			if err := desired(t, ns, name, "", controllers.ReasonSecretSources, msg); err != nil {
+				return err
+			}
+		}
+		return clusterReady(t, ns, metav1.ConditionTrue, controllers.ReasonBuilt, "", "c")
+	})
+}
+
+// desired checks the desired version of a Machine and the reason of its UpToDate condition, and
+// its message unless msg is empty.
+func desired(t *testing.T, ns, name, version, reason, msg string) error {
 	var m v1.Machine
 	if err := get(t, ns, name, &m); err != nil {
 		return err
@@ -355,8 +396,8 @@ func desired(t *testing.T, ns, name, version, reason string) error {
 		return fmt.Errorf("Machine %s: config %+v, observedGeneration %d", name, m.Status.Config, m.Status.ObservedGeneration)
 	}
 	c := meta.FindStatusCondition(m.Status.Conditions, v1.ConditionUpToDate)
-	if c == nil || c.Status != metav1.ConditionUnknown || c.Reason != reason {
-		return fmt.Errorf("Machine %s: UpToDate = %+v, want Unknown %s", name, c, reason)
+	if c == nil || c.Status != metav1.ConditionUnknown || c.Reason != reason || (msg != "" && c.Message != msg) {
+		return fmt.Errorf("Machine %s: UpToDate = %+v, want Unknown %s %q", name, c, reason, msg)
 	}
 	return nil
 }
@@ -478,7 +519,7 @@ func TestAnOrphanedMachineIsADocument(t *testing.T) {
 		pool("p", map[string]v1.MachineSettings{"n1": {Address: "10.0.0.1"}}),
 	)
 	want := version(t, secretDoc("a"), secretDoc("c"))
-	eventually(t, func() error { return desired(t, ns, "n1", want, controllers.ReasonNotObserved) })
+	eventually(t, func() error { return desired(t, ns, "n1", want, controllers.ReasonNotObserved, "") })
 
 	update(t, ns, "n1", &v1.Machine{}, func(m *v1.Machine) { m.OwnerReferences = nil })
 	const twice = "Machine/n1: Machine n1: n1 is declared twice: here and in MachinePool/p"
@@ -493,7 +534,7 @@ func TestAnOrphanedMachineIsADocument(t *testing.T) {
 		if err := ready(p.Status.Conditions, metav1.ConditionFalse, controllers.ReasonMachineConflict, ""); err != nil {
 			return fmt.Errorf("MachinePool: %w", err)
 		}
-		return desired(t, ns, "n1", want, controllers.ReasonBuildFailed)
+		return desired(t, ns, "n1", want, controllers.ReasonBuildFailed, "")
 	})
 }
 

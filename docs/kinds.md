@@ -23,7 +23,8 @@ MachineConfigs of that fleet. A second fleet goes into a namespace of its own.
 The controller creates the Machines of a pool's inline machines, and writes each cluster's members
 and each machine's desired config version; [How the controller reads a fleet](fleet.md) describes
 how. It does not reach nodes yet. The CRDs are in `config/crd/`, and `kubectl apply -f config/crd/`
-installs them. The controller's ClusterRole is in `config/rbac/`.
+installs them. The controller's ClusterRole is in `config/rbac/`. The [API reference](reference/api.md)
+lists every field of the five kinds.
 
 | Kind | Holds | Status |
 |---|---|---|
@@ -157,7 +158,9 @@ prod-workers-7xk2p   prod-workers   10.244.3.17   Running   True         3d
 
 A MachineConfig holds config documents as multi-document YAML, the same text chalkctl reads from a
 file. A Fleet, Cluster, MachinePool or Machine names it in `files`. Secret values never go in a
-MachineConfig: Secret documents name their sources, which are resolved at delivery.
+MachineConfig: Secret documents name their sources, such as `kubernetes://<secret>/<key>` for a
+key of a Kubernetes Secret in the same namespace. [How the controller reads a
+fleet](fleet.md#members-and-desired-config-versions) says how the controller resolves them.
 
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1

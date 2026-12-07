@@ -1,6 +1,6 @@
-# The repository's checks: the Go tests and vet, with the envtest suite against the CRDs; that
-# the generated code, CRDs and RBAC match the API types and the RBAC markers; the format of the Go
-# and Nix code; and that go.mod and flake.lock pin the same chalkos.
+# The repository's checks: the Go tests and vet, with the envtest suites against the CRDs; that
+# the CRDs, the RBAC and the API reference match chalkos's API types and the RBAC markers; the
+# format of the Go and Nix code; and that go.mod and flake.lock pin the same chalkos.
 {
   pkgs,
   chalkos-controller,
@@ -22,14 +22,16 @@
     doCheck = false;
   };
 
-  # Runs nix run .#generate on the source and compares the result with the tracked files.
+  # Runs nix run .#generate on the source and compares the result with the tracked files. The
+  # package's source lacks docs/, so the API reference is compared with the flake's.
   generated = chalkos-controller.overrideAttrs {
     pname = "chalkos-controller-generated";
     nativeBuildInputs = chalkos-controller.nativeBuildInputs ++ [ generate ];
     buildPhase = ''
       runHook preBuild
       chalkos-controller-generate
-      if ! diff -ru "$src/api" api || ! diff -ru "$src/config/crd" config/crd || ! diff -ru "$src/config/rbac" config/rbac; then
+      if ! diff -ru "$src/config/crd" config/crd || ! diff -ru "$src/config/rbac" config/rbac ||
+        ! diff -u ${outPath}/docs/reference/api.md docs/reference/api.md; then
         echo "error: the generated files are stale; run nix run .#generate and commit the result" >&2
         exit 1
       fi
