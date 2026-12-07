@@ -2,10 +2,12 @@ package v1alpha1_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -63,6 +65,16 @@ func TestMain(m *testing.M) {
 
 func raw(s string) *apiextensionsv1.JSON { return &apiextensionsv1.JSON{Raw: []byte(s)} }
 
+// doc is a nodeTemplate document from its JSON.
+func doc(t *testing.T, s string) v1.TemplateDocument {
+	t.Helper()
+	var d v1.TemplateDocument
+	if err := json.Unmarshal([]byte(s), &d); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
 func meta(name string) metav1.ObjectMeta { return metav1.ObjectMeta{Name: name, Namespace: ns} }
 
 // roundTrip creates obj, reads it back into got and compares the specs.
@@ -89,7 +101,7 @@ func TestFleetRoundTrips(t *testing.T) {
 				"node-metal": {Source: v1.ImageSource{OCI: "registry.site.local/chalkos/node-metal@sha256:00"}},
 			},
 			Files:          []v1.File{{MachineConfigRef: v1.LocalRef{Name: "site"}}},
-			Secrets:        &v1.SecretsSource{SecretRef: &v1.LocalRef{Name: "site-a-secrets"}},
+			Secrets:        &v1.SecretsSource{SecretRef: v1.LocalRef{Name: "site-a-secrets"}},
 			RotationPolicy: &v1.RotationPolicy{Auto: true},
 			Paused:         true,
 		},
@@ -120,10 +132,12 @@ func TestMachinePoolRoundTrips(t *testing.T) {
 			ImageName:  "k8s-kvm",
 			Files:      []v1.File{{MachineConfigRef: v1.LocalRef{Name: "prod-workers"}}},
 			Rollout:    &v1.Rollout{MaxUnavailable: 2},
-			NodeTemplate: []apiextensionsv1.JSON{*raw(`{"apiVersion":"storage.chalkos.dev/v1alpha1","kind":"SystemDisk",` +
+			NodeTemplate: []v1.TemplateDocument{doc(t, `{"apiVersion":"storage.chalkos.dev/v1alpha1","kind":"SystemDisk",`+
 				`"metadata":{"name":"system"},"spec":{"disk":{"path":"${machine.spec.facts.rootDisk}"}}}`),
-				*raw(`{"apiVersion":"chalkos.dev/v1alpha1","kind":"Node","metadata":{"name":"${machine.metadata.name}"},` +
-					`"spec":{"labels":{"rack":"${string(machine.spec.facts.rack)}"}}}`)},
+				// Names may hold any text, and metadata any fields: chalkctl renders them, and the
+				// API server keeps them as written.
+				doc(t, `{"apiVersion":"chalkos.dev/v1alpha1","kind":"Node","metadata":{"name":"${machine.metadata.name}/data",`+
+					`"note":"kept"},"spec":{"labels":{"rack":"${string(machine.spec.facts.rack)}"}}}`)},
 			Machines: map[string]v1.MachineSettings{
 				"node1": {Address: "192.168.1.11", Facts: raw(`{"rootDisk":"/dev/vda","rack":7}`)},
 				"node2": {Address: "192.168.1.12", Locked: true},
@@ -131,6 +145,22 @@ func TestMachinePoolRoundTrips(t *testing.T) {
 		},
 	}
 	roundTrip(t, p, &v1.MachinePool{}, func(o client.Object) any { return o.(*v1.MachinePool).Spec })
+
+	// The status subresource takes the pool's conditions.
+	ctx := context.Background()
+	p.Status = v1.MachinePoolStatus{ObservedGeneration: 1, Conditions: []metav1.Condition{{
+		Type: v1.ConditionReady, Status: metav1.ConditionTrue, Reason: "Ready", LastTransitionTime: metav1.Now(),
+	}}}
+	if err := k8sClient.Status().Update(ctx, p); err != nil {
+		t.Fatalf("update the status: %v", err)
+	}
+	var got v1.MachinePool
+	if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(p), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status.ObservedGeneration != 1 || len(got.Status.Conditions) != 1 {
+		t.Fatalf("status did not round-trip: %+v", got.Status)
+	}
 }
 
 func TestMachineRoundTrips(t *testing.T) {
@@ -150,8 +180,10 @@ func TestMachineRoundTrips(t *testing.T) {
 	// The status subresource takes the controller's view.
 	ctx := context.Background()
 	m.Status = v1.MachineStatus{
-		Phase:  v1.MachineRunning,
-		OS:     &v1.MachineOS{Fingerprint: "sha256:aa", RootHash: "bb", TrustGeneration: 7},
+		Phase:              v1.MachineRunning,
+		ObservedGeneration: 1,
+		OS: &v1.MachineOS{Fingerprint: "sha256:aa", RootHash: "bb", StagedRootHash: "dd", TrustGeneration: 7,
+			CertificateNotAfter: &metav1.Time{Time: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)}},
 		Config: &v1.MachineConfigVersions{Running: "sha256:cc", Desired: "sha256:cc"},
 		Conditions: []metav1.Condition{{
 			Type: v1.ConditionUpToDate, Status: metav1.ConditionTrue, Reason: "Converged",
@@ -165,7 +197,8 @@ func TestMachineRoundTrips(t *testing.T) {
 	if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(m), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Status.Phase != v1.MachineRunning || got.Status.OS.TrustGeneration != 7 || len(got.Status.Conditions) != 1 {
+	if got.Status.Phase != v1.MachineRunning || got.Status.ObservedGeneration != 1 || got.Status.OS.StagedRootHash != "dd" ||
+		!got.Status.OS.CertificateNotAfter.Equal(m.Status.OS.CertificateNotAfter) || len(got.Status.Conditions) != 1 {
 		t.Fatalf("status did not round-trip: %+v", got.Status)
 	}
 }
@@ -200,19 +233,18 @@ func TestValidationRefuses(t *testing.T) {
 			p.Spec.Machines = map[string]v1.MachineSettings{"Node_1": {}}
 		}), "machine names"},
 		{"a template document without kind", pool(func(p *v1.MachinePool) {
-			p.Spec.NodeTemplate = []apiextensionsv1.JSON{*raw(`{"apiVersion":"chalkos.dev/v1alpha1","metadata":{"name":"x"}}`)}
+			p.Spec.NodeTemplate = []v1.TemplateDocument{doc(t, `{"apiVersion":"chalkos.dev/v1alpha1","metadata":{"name":"x"}}`)}
 		}), "spec.nodeTemplate[0].kind"},
 		{"a template document without metadata", pool(func(p *v1.MachinePool) {
-			p.Spec.NodeTemplate = []apiextensionsv1.JSON{*raw(`{"apiVersion":"chalkos.dev/v1alpha1","kind":"Node"}`)}
-		}), "every document has metadata"},
+			p.Spec.NodeTemplate = []v1.TemplateDocument{doc(t, `{"apiVersion":"chalkos.dev/v1alpha1","kind":"Node"}`)}
+		}), "spec.nodeTemplate[0].metadata"},
 		{"a machine without poolRef", &v1.Machine{ObjectMeta: meta("m")}, "spec.poolRef.name"},
 		{"a MachineConfig without documents", &v1.MachineConfig{ObjectMeta: meta("empty")}, "spec.documents"},
-		{"an image with two sources", &v1.Fleet{ObjectMeta: meta("two"), Spec: v1.FleetSpec{Images: map[string]v1.Image{
-			"a": {Source: v1.ImageSource{Directory: "images/a", OCI: "registry/a:v1"}},
-		}}}, "exactly one of directory and oci"},
-		{"two secrets sources", &v1.Fleet{ObjectMeta: meta("secrets"), Spec: v1.FleetSpec{Secrets: &v1.SecretsSource{
-			File: &v1.SecretsFile{Path: "secrets.age"}, SecretRef: &v1.LocalRef{Name: "s"},
-		}}}, "spec.secrets"},
+		{"an image without a reference", &v1.Fleet{ObjectMeta: meta("noref"), Spec: v1.FleetSpec{Images: map[string]v1.Image{
+			"a": {},
+		}}}, "spec.images.a.source.oci"},
+		{"secrets without a Secret", &v1.Fleet{ObjectMeta: meta("secrets"), Spec: v1.FleetSpec{Secrets: &v1.SecretsSource{}}},
+			"spec.secrets.secretRef.name"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := k8sClient.Create(context.Background(), tc.obj)
@@ -224,5 +256,19 @@ func TestValidationRefuses(t *testing.T) {
 				t.Fatalf("got %v, want an invalid error that names %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestTemplateDocumentKeepsItsFields(t *testing.T) {
+	in := `{"apiVersion":"chalkos.dev/v1alpha1","kind":"Node","metadata":{"name":"n","x":1},"spec":{"a":[1,"b"]}}`
+	out, err := json.Marshal(doc(t, in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want, got any
+	_ = json.Unmarshal([]byte(in), &want)
+	_ = json.Unmarshal(out, &got)
+	if !equality.Semantic.DeepEqual(want, got) {
+		t.Fatalf("encoded %s, want %s", out, in)
 	}
 }

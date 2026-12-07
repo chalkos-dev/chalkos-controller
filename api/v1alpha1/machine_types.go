@@ -57,6 +57,12 @@ type MachineOS struct {
 	// RootHash is the root hash of the image the node runs.
 	// +optional
 	RootHash string `json:"rootHash,omitempty"`
+	// StagedRootHash is the root hash of the image the node has staged for its next boot.
+	// +optional
+	StagedRootHash string `json:"stagedRootHash,omitempty"`
+	// CertificateNotAfter is when the node's chalkd certificate expires.
+	// +optional
+	CertificateNotAfter *metav1.Time `json:"certificateNotAfter,omitempty"`
 	// TrustGeneration is the generation of the trust the node holds.
 	// +optional
 	TrustGeneration int64 `json:"trustGeneration,omitempty"`
@@ -78,6 +84,9 @@ type MachineConfigVersions struct {
 
 // MachineStatus is a Machine's status, the controller's view of the node.
 type MachineStatus struct {
+	// ObservedGeneration is the generation of the spec the status describes.
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 	// Phase is where the machine is in its life.
 	// +optional
 	Phase MachinePhase `json:"phase,omitempty"`
@@ -96,11 +105,13 @@ type MachineStatus struct {
 }
 
 // Machine is a node of a MachinePool. Its name is the node's name, which install writes into the
-// node's certificate, so a Machine is never renamed and its name never reused.
+// node's certificate, so a Machine is never renamed and its name never reused. A Machine is
+// written by hand, or created by the controller from an entry of its pool's machines; the pool
+// owns such a Machine, and the controller keeps it in line with the entry.
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
-// +kubebuilder:resource:shortName=cm,categories=chalkos
+// +kubebuilder:resource:shortName=cmach,categories=chalkos
 // +kubebuilder:printcolumn:name="Pool",type=string,JSONPath=`.spec.poolRef.name`
 // +kubebuilder:printcolumn:name="Address",type=string,JSONPath=`.spec.address`
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`

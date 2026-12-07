@@ -1,7 +1,6 @@
 package v1alpha1
 
 import (
-	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -23,23 +22,33 @@ type MachinePoolSpec struct {
 	// exactly ${expr} becomes the value of the CEL expression expr; ${expr} inside text becomes
 	// its value as text. Expressions read machine: metadata.name, spec.poolRef.name,
 	// spec.address, spec.facts and spec.locked.
-	// +kubebuilder:validation:items:Type=object
-	// +kubebuilder:validation:items:XEmbeddedResource
-	// +kubebuilder:validation:items:XPreserveUnknownFields
-	// +kubebuilder:validation:items:XValidation:rule="has(self.metadata)",message="every document has metadata"
 	// +optional
-	NodeTemplate []apiextensionsv1.JSON `json:"nodeTemplate,omitempty"`
+	NodeTemplate []TemplateDocument `json:"nodeTemplate,omitempty"`
 	// Machines are machines of the pool by name, listed inline. The controller creates a Machine
-	// for each.
+	// for each, owned by the pool, and keeps it in line with its entry: a change goes into the
+	// pool, not the Machine.
 	// +kubebuilder:validation:XValidation:rule="self.all(k, k.matches('^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'))",message="machine names are lower-case letters, digits, '-' and '.'"
 	// +optional
 	Machines map[string]MachineSettings `json:"machines,omitempty"`
+}
+
+// MachinePoolStatus is a MachinePool's status.
+type MachinePoolStatus struct {
+	// ObservedGeneration is the generation of the spec the status describes.
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+	// Conditions are the pool's conditions.
+	// +listType=map
+	// +listMapKey=type
+	// +optional
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
 
 // MachinePool is what a part of a cluster shares: the image its machines run, the config they
 // get, defaults for runs and documents rendered per machine. It creates no machines of its own.
 //
 // +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
 // +kubebuilder:resource:categories=chalkos
 // +kubebuilder:printcolumn:name="Cluster",type=string,JSONPath=`.spec.clusterRef.name`
 // +kubebuilder:printcolumn:name="Image",type=string,JSONPath=`.spec.imageName`
@@ -49,7 +58,8 @@ type MachinePool struct {
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
 	// +required
-	Spec MachinePoolSpec `json:"spec"`
+	Spec   MachinePoolSpec   `json:"spec"`
+	Status MachinePoolStatus `json:"status,omitempty"`
 }
 
 // MachinePoolList is a list of MachinePools.

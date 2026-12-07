@@ -1,7 +1,6 @@
 package v1alpha1
 
 import (
-	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -33,41 +32,20 @@ type Image struct {
 	Source ImageSource `json:"source"`
 }
 
-// ImageSource is where an image comes from: exactly one of directory and oci.
-// +kubebuilder:validation:XValidation:rule="has(self.directory) != has(self.oci)",message="set exactly one of directory and oci"
+// ImageSource is where an image comes from. The controller reads images from OCI registries
+// alone; chalkctl also takes the directory of an image build.
 type ImageSource struct {
-	// Directory is the directory of an image build as nix build makes it.
-	// +kubebuilder:validation:MinLength=1
-	// +optional
-	Directory string `json:"directory,omitempty"`
 	// OCI is the image's reference in an OCI registry, with a tag or a digest, such as
 	// ghcr.io/example/node-metal:v1.
 	// +kubebuilder:validation:MinLength=1
-	// +optional
-	OCI string `json:"oci,omitempty"`
+	OCI string `json:"oci"`
 }
 
-// SecretsSource is where the fleet's secrets are: at most one of file, secretRef and openbao.
-// +kubebuilder:validation:MaxProperties=1
+// SecretsSource is where the fleet's secrets are. The controller reads a Kubernetes Secret alone;
+// chalkctl also takes a secrets file.
 type SecretsSource struct {
-	// File is a secrets file, which only chalkctl reads.
-	// +optional
-	File *SecretsFile `json:"file,omitempty"`
 	// SecretRef names a Kubernetes Secret that holds the secrets.
-	// +optional
-	SecretRef *LocalRef `json:"secretRef,omitempty"`
-	// OpenBao is an OpenBao store of the secrets.
-	// +kubebuilder:validation:Type=object
-	// +kubebuilder:pruning:PreserveUnknownFields
-	// +optional
-	OpenBao *apiextensionsv1.JSON `json:"openbao,omitempty"`
-}
-
-// SecretsFile is a secrets file, age or SOPS, relative to the Fleet document.
-type SecretsFile struct {
-	// Path of the secrets file.
-	// +kubebuilder:validation:MinLength=1
-	Path string `json:"path"`
+	SecretRef LocalRef `json:"secretRef"`
 }
 
 // FleetStatus is a Fleet's status.
@@ -80,7 +58,8 @@ type FleetStatus struct {
 }
 
 // Fleet is the fleet: the images its nodes run, the config every node gets and where its
-// secrets are.
+// secrets are. A namespace holds one fleet: one Fleet, and the Clusters, MachinePools, Machines
+// and MachineConfigs of that fleet.
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

@@ -31,7 +31,8 @@ spec:
       openAPIV3Schema:
         description: |-
           Fleet is the fleet: the images its nodes run, the config every node gets and where its
-          secrets are.
+          secrets are. A namespace holds one fleet: one Fleet, and the Clusters, MachinePools, Machines
+          and MachineConfigs of that fleet.
         properties:
           apiVersion:
             description: |-
@@ -84,21 +85,15 @@ spec:
                     source:
                       description: Source is where the image comes from.
                       properties:
-                        directory:
-                          description: Directory is the directory of an image build
-                            as nix build makes it.
-                          minLength: 1
-                          type: string
                         oci:
                           description: |-
                             OCI is the image's reference in an OCI registry, with a tag or a digest, such as
                             ghcr.io/example/node-metal:v1.
                           minLength: 1
                           type: string
+                      required:
+                      - oci
                       type: object
-                      x-kubernetes-validations:
-                      - message: set exactly one of directory and oci
-                        rule: has(self.directory) != has(self.oci)
                   required:
                   - source
                   type: object
@@ -126,22 +121,7 @@ spec:
                 description: |-
                   Secrets is where the fleet's secrets are. Without it the controller keeps them in a Secret
                   it creates, named <fleet>-secrets.
-                maxProperties: 1
                 properties:
-                  file:
-                    description: File is a secrets file, which only chalkctl reads.
-                    properties:
-                      path:
-                        description: Path of the secrets file.
-                        minLength: 1
-                        type: string
-                    required:
-                    - path
-                    type: object
-                  openbao:
-                    description: OpenBao is an OpenBao store of the secrets.
-                    type: object
-                    x-kubernetes-preserve-unknown-fields: true
                   secretRef:
                     description: SecretRef names a Kubernetes Secret that holds the
                       secrets.
@@ -153,6 +133,8 @@ spec:
                     required:
                     - name
                     type: object
+                required:
+                - secretRef
                 type: object
             type: object
           status:

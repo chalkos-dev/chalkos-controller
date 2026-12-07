@@ -14,7 +14,7 @@ spec:
     listKind: MachineList
     plural: machines
     shortNames:
-    - cm
+    - cmach
     singular: machine
   scope: Namespaced
   versions:
@@ -39,7 +39,9 @@ spec:
       openAPIV3Schema:
         description: |-
           Machine is a node of a MachinePool. Its name is the node's name, which install writes into the
-          node's certificate, so a Machine is never renamed and its name never reused.
+          node's certificate, so a Machine is never renamed and its name never reused. A Machine is
+          written by hand, or created by the controller from an entry of its pool's machines; the pool
+          owns such a Machine, and the controller keeps it in line with the entry.
         properties:
           apiVersion:
             description: |-
@@ -196,15 +198,29 @@ spec:
                       next boot.
                     type: string
                 type: object
+              observedGeneration:
+                description: ObservedGeneration is the generation of the spec the
+                  status describes.
+                format: int64
+                type: integer
               os:
                 description: OS is what the node reports about its system.
                 properties:
+                  certificateNotAfter:
+                    description: CertificateNotAfter is when the node's chalkd certificate
+                      expires.
+                    format: date-time
+                    type: string
                   fingerprint:
                     description: Fingerprint is the fingerprint of the node's chalkd
                       certificate.
                     type: string
                   rootHash:
                     description: RootHash is the root hash of the image the node runs.
+                    type: string
+                  stagedRootHash:
+                    description: StagedRootHash is the root hash of the image the
+                      node has staged for its next boot.
                     type: string
                   trustGeneration:
                     description: TrustGeneration is the generation of the trust the
