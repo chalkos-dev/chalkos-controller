@@ -24,7 +24,8 @@ nix flake check               # the Go tests, the lint, the generated files and 
 ```
 
 The envtest suite needs `KUBEBUILDER_ASSETS`, which the development shell sets. After a change to
-`api/`, run `nix run .#generate` and commit the deepcopy code and the CRDs it writes.
+`api/` or to an RBAC marker, run `nix run .#generate` and commit the deepcopy code, the CRDs and
+the RBAC it writes.
 
 ## Commit
 

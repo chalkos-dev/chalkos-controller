@@ -1,0 +1,65 @@
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: chalkos-controller
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - events
+  verbs:
+  - create
+  - patch
+- apiGroups:
+  - coordination.k8s.io
+  resources:
+  - leases
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - fleet.chalkos.dev
+  resources:
+  - clusters
+  - fleets
+  - machineconfigs
+  - machinepools
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - fleet.chalkos.dev
+  resources:
+  - clusters/status
+  - fleets/status
+  - machinepools/status
+  - machines/status
+  verbs:
+  - get
+  - patch
+  - update
+- apiGroups:
+  - fleet.chalkos.dev
+  resources:
+  - machinepools/finalizers
+  verbs:
+  - update
+- apiGroups:
+  - fleet.chalkos.dev
+  resources:
+  - machines
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch

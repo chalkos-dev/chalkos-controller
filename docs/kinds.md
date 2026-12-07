@@ -20,8 +20,10 @@ Three things differ, because the controller reads nothing from local files:
 A namespace holds one fleet: one Fleet, and the Clusters, MachinePools, Machines and
 MachineConfigs of that fleet. A second fleet goes into a namespace of its own.
 
-The controller acts on none of these objects yet. The CRDs are in `config/crd/`, and
-`kubectl apply -f config/crd/` installs them.
+The controller creates the Machines of a pool's inline machines, and writes each cluster's members
+and each machine's desired config version; [How the controller reads a fleet](fleet.md) describes
+how. It does not reach nodes yet. The CRDs are in `config/crd/`, and `kubectl apply -f config/crd/`
+installs them. The controller's ClusterRole is in `config/rbac/`.
 
 | Kind | Holds | Status |
 |---|---|---|
@@ -83,8 +85,8 @@ spec:
 
 A MachinePool holds what part of a cluster shares: the image, documents, run defaults and a
 `nodeTemplate`. The template's documents are rendered once per machine. Each `${…}` is a CEL
-expression over `machine`, the Machine object. `machines` lists static members inline. The controller will create one Machine per entry, owned by
-the pool, and keep it in line with the entry. A change to such a machine goes into the pool's
+expression over `machine`, the Machine object. `machines` lists static members inline. The controller creates one Machine per entry, owned by the
+pool, and keeps it in line with the entry. A change to such a machine goes into the pool's
 entry: the controller undoes an edit of the Machine's spec.
 
 ```yaml

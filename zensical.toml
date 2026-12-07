@@ -12,6 +12,7 @@ site_dir = "site"
 nav = [
   { "Home" = "index.md" },
   { "Kinds" = "kinds.md" },
+  { "How the controller reads a fleet" = "fleet.md" },
 ]
 
 # The theme of the chalkos sites, chalkos.lib.docs.theme, which sets the logo, the palette, the
