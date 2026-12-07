@@ -24,8 +24,32 @@ nix flake check               # the Go tests, the lint, the generated files and 
 ```
 
 The envtest suite needs `KUBEBUILDER_ASSETS`, which the development shell sets. After a change to
-`api/` or to an RBAC marker, run `nix run .#generate` and commit the deepcopy code, the CRDs and
-the RBAC it writes.
+an RBAC marker, run `nix run .#generate` and commit the RBAC it writes.
+
+## Change the API
+
+The Go types of the `fleet.chalkos.dev` kinds live in chalkos, in
+[`pkg/fleet/v1alpha1`](https://github.com/chalkos-dev/chalkos/tree/main/pkg/fleet/v1alpha1), so
+that chalkctl and the controller read the same objects. The controller generates its CRDs and the
+API reference from the version of that package `go.mod` requires. An API change takes three steps:
+
+1. In chalkos, change the types and their kubebuilder markers, run `nix run .#generate` there to
+   write the deepcopy code, and merge the change.
+2. Wait for a chalkos release, or take the merge commit's pseudo-version.
+3. In this repository, move `go.mod` and the `chalkos` input of `flake.nix` to that version
+   together, as the `lint` check compares them:
+
+   ```sh
+   nix develop -c go get github.com/chalkos-dev/chalkos@<tag-or-commit>
+   # set inputs.chalkos.url in flake.nix to the same tag or commit
+   nix flake lock
+   .github/scripts/vendor-hash.sh
+   nix run .#generate
+   ```
+
+   `nix run .#generate` writes the CRDs (`config/crd/`), the RBAC (`config/rbac/`) and the API
+   reference (`docs/reference/api.md`). Commit them with the bump; the `generated` check fails
+   when they are stale.
 
 ## Commit
 

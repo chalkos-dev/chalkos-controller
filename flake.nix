@@ -4,7 +4,7 @@
   # chalkos pinned to a commit of its main branch, and its nixpkgs: the controller builds with
   # chalkos's Go toolchain, and its docs with chalkos's theme. go.mod requires the same commit, and
   # the two move together.
-  inputs.chalkos.url = "github:chalkos-dev/chalkos/f3de0a5b6da2728c1254a2788749a4ba26fb4ee0";
+  inputs.chalkos.url = "github:chalkos-dev/chalkos/eec0544fd35a4cf67e381a3bc4d24f085f4e7e3c";
   inputs.nixpkgs.follows = "chalkos/nixpkgs";
 
   outputs =
@@ -19,8 +19,11 @@
       chalkos-controller = pkgs.callPackage ./nix/packages/chalkos-controller.nix { };
       # kube-apiserver and etcd for the envtest suite.
       envtest-assets = import ./nix/packages/envtest-assets.nix { inherit pkgs; };
-      # Regenerates the deepcopy code and the CRDs from the API types.
-      generate = import ./nix/packages/generate.nix { inherit pkgs; };
+      # Writes the API reference of the docs from the API types.
+      crd-ref-docs = pkgs.callPackage ./nix/packages/crd-ref-docs.nix { };
+      # Regenerates the CRDs, the RBAC and the API reference from chalkos's API types and the
+      # RBAC markers.
+      generate = import ./nix/packages/generate.nix { inherit pkgs crd-ref-docs; };
       # The documentation site, published at controller.chalkos.dev.
       docs = import ./nix/docs { inherit pkgs chalkos; };
     in
@@ -28,6 +31,7 @@
       packages.${system} = {
         inherit
           chalkos-controller
+          crd-ref-docs
           docs
           envtest-assets
           generate
@@ -35,11 +39,12 @@
         default = chalkos-controller;
       };
 
-      # nix run .#generate: write the deepcopy code and the CRDs after a change to api/.
+      # nix run .#generate: write the CRDs, the RBAC and the API reference after a chalkos bump or
+      # a change to an RBAC marker.
       apps.${system}.generate = {
         type = "app";
         program = pkgs.lib.getExe generate;
-        meta.description = "Regenerate the deepcopy code and the CRDs from the API types";
+        meta.description = "Regenerate the CRDs, the RBAC and the API reference";
       };
 
       # nix flake check: the Go tests, the lint and the strict docs build.

@@ -4,17 +4,20 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/chalkos-dev/chalkos/pkg/config"
 	"github.com/chalkos-dev/chalkos/pkg/fleet"
+	"github.com/chalkos-dev/chalkos/pkg/fleet/kube"
+	"github.com/chalkos-dev/chalkos/pkg/sdk/secretsource"
+	secretsourcekube "github.com/chalkos-dev/chalkos/pkg/sdk/secretsource/kube"
 	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	v1 "github.com/chalkos-dev/chalkos-controller/api/v1alpha1"
-	"github.com/chalkos-dev/chalkos-controller/pkg/fleetset"
+	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 )
 
 // Reasons of the conditions the Cluster reconciler sets.
@@ -31,14 +34,21 @@ const (
 	// ReasonNotObserved: a Machine's desired config is known; the controller does not read the
 	// config its node runs yet.
 	ReasonNotObserved = "NotObserved"
-	// ReasonSecretSources: a Machine's config takes Secret values from sources, which the
-	// controller does not resolve yet, so its desired version is unknown.
+	// ReasonSecretSources: a Secret source of a Machine's config does not resolve, so its desired
+	// version is unknown: the source names a provider other than kubernetes://, or a Secret or
+	// key the namespace lacks.
 	ReasonSecretSources = "SecretSources"
 )
+
+// secretRetry is how soon the Cluster reconciler tries again when a Secret source does not
+// resolve. The controller does not watch Secrets, so a Secret created later reaches the desired
+// version this way.
+const secretRetry = time.Minute
 
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=fleets;clusters,verbs=get;list;watch
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=clusters/status;machines/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machineconfigs,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=get
 
 // ClusterReconciler builds the fleet of a Cluster's namespace and writes what it gives the
 // cluster: its members in the Cluster's status and each member's desired config version in its
@@ -46,6 +56,10 @@ const (
 // condition of its Machines unknown.
 type ClusterReconciler struct {
 	Client client.Client
+	// SecretReader reads the Secrets that kubernetes://<secret>/<key> sources name, one Get each:
+	// the manager's API reader, past the cache, so the controller neither lists nor watches the
+	// namespace's Secrets.
+	SecretReader client.Reader
 }
 
 // SetupWithManager registers the reconciler. It runs for every Cluster of a namespace when any
@@ -62,7 +76,7 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	if err := r.Client.Get(ctx, req.NamespacedName, &cluster); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	objs, err := fleetset.List(ctx, r.Client, req.Namespace)
+	objs, err := kube.List(ctx, r.Client, req.Namespace)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -77,7 +91,7 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			machines[m.Name] = &objs.Machines[i]
 		}
 	}
-	set, err := objs.Build(ctx)
+	set, err := objs.Build(ctx, fleet.Options{})
 	if err != nil {
 		msg := err.Error()
 		for _, m := range machines {
@@ -93,12 +107,17 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	}
 	var members []v1.ClusterMember
 	var failed []string
+	var result ctrl.Result
+	secrets := secretsourcekube.New(ctx, r.SecretReader, req.Namespace)
 	for _, name := range fc.NodeNames() {
 		p := fc.Pool(name)
 		members = append(members, v1.ClusterMember{Name: name, Pool: p.Name, Address: p.Spec.Machines[name].Address})
-		version, reason, msg := desired(fc, name)
-		if reason == ReasonNodeConfigFailed {
+		version, reason, msg := desired(fc, name, secrets)
+		switch reason {
+		case ReasonNodeConfigFailed:
 			failed = append(failed, msg)
+		case ReasonSecretSources:
+			result.RequeueAfter = secretRetry
 		}
 		// A Machine of the pool's inline machines that the MachinePool reconciler has not created
 		// yet gets its status once it has.
@@ -116,24 +135,21 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		}
 	}
 	if len(failed) > 0 {
-		return ctrl.Result{}, r.clusterStatus(ctx, &cluster, members, metav1.ConditionFalse, ReasonNodeConfigFailed, strings.Join(failed, "; "))
+		return result, r.clusterStatus(ctx, &cluster, members, metav1.ConditionFalse, ReasonNodeConfigFailed, strings.Join(failed, "; "))
 	}
-	return ctrl.Result{}, r.clusterStatus(ctx, &cluster, members, metav1.ConditionTrue, ReasonBuilt, "the fleet builds, and so does each node's config")
+	return result, r.clusterStatus(ctx, &cluster, members, metav1.ConditionTrue, ReasonBuilt, "the fleet builds, and so does each node's config")
 }
 
 // desired is the version of the config the controller would deliver to the node, as chalkctl
-// computes it: the hash of its documents with every Secret value replaced by the hash of that
-// value. Without a version, reason and msg say why.
-func desired(fc *fleet.Cluster, node string) (version, reason, msg string) {
+// computes it: the hash of its documents, their Secret sources resolved by secrets, with every
+// Secret value replaced by the hash of that value. Without a version, reason and msg say why.
+func desired(fc *fleet.Cluster, node string, secrets secretsource.Resolver) (version, reason, msg string) {
 	nc, err := fc.Node(node)
 	if err != nil {
 		return "", ReasonNodeConfigFailed, err.Error()
 	}
-	for _, d := range nc.Documents {
-		spec, _ := d.Object["spec"].(map[string]any)
-		if _, ok := spec["sources"]; ok && d.IsSecret() {
-			return "", ReasonSecretSources, fmt.Sprintf("the Secret %s takes values from sources, which the controller does not resolve yet", d.Name)
-		}
+	if nc, _, err = secretsource.Resolve(nc, secrets, false); err != nil {
+		return "", ReasonSecretSources, err.Error()
 	}
 	e, err := config.Encode(nc.Documents)
 	if err != nil {

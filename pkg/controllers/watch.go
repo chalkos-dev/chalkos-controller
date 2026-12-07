@@ -14,7 +14,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	v1 "github.com/chalkos-dev/chalkos-controller/api/v1alpha1"
+	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 )
 
 // specChanged passes a change of an object's spec, and not one of its status alone.

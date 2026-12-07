@@ -16,8 +16,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
-	fleetv1alpha1 "github.com/chalkos-dev/chalkos-controller/api/v1alpha1"
 	"github.com/chalkos-dev/chalkos-controller/pkg/controllers"
+	fleetv1alpha1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 )
 
 // Leader election takes a Lease and records events.
@@ -91,7 +91,7 @@ func run(args []string, out io.Writer) error {
 	if err := (&controllers.MachinePoolReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the MachinePool reconciler: %w", err)
 	}
-	if err := (&controllers.ClusterReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
+	if err := (&controllers.ClusterReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader()}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the Cluster reconciler: %w", err)
 	}
 	if err := (&controllers.FleetReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {

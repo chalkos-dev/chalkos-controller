@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	fleetv1alpha1 "github.com/chalkos-dev/chalkos-controller/api/v1alpha1"
+	fleetv1alpha1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 )
 
 func TestRunPrintsVersion(t *testing.T) {
