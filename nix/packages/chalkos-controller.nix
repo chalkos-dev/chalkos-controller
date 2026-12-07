@@ -12,14 +12,16 @@
     root = ../..;
     fileset = lib.fileset.unions [
       ../../go.mod
-      # go.sum comes with the first module the controller requires.
-      (lib.fileset.maybeMissing ../../go.sum)
+      ../../go.sum
+      ../../api
       ../../cmd
+      # The CRDs, which the envtest suite of the check go-test serves.
+      ../../config
       (lib.fileset.maybeMissing ../../pkg)
     ];
   };
-  # null while go.mod requires no module; .github/scripts/vendor-hash.sh sets it once one does.
-  vendorHash = null;
+  # .github/scripts/vendor-hash.sh sets it to the hash of the modules go.mod requires.
+  vendorHash = "sha256-us+IPAjABRDcjhvolq5OrxlvVyvm1JEYIjUr7AEy/iA=";
   subPackages = [ "cmd/chalkos-controller" ];
   doCheck = false;
   env.CGO_ENABLED = 0;

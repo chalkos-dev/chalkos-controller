@@ -1,0 +1,228 @@
+package v1alpha1_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
+
+	v1 "github.com/chalkos-dev/chalkos-controller/api/v1alpha1"
+)
+
+const ns = "default"
+
+// k8sClient talks to the envtest API server, which serves the CRDs of config/crd.
+var k8sClient client.Client
+
+func TestMain(m *testing.M) {
+	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
+		// The development shell and the go-test check set it to a directory with kube-apiserver
+		// and etcd.
+		os.Stderr.WriteString("KUBEBUILDER_ASSETS is not set: run the tests in nix develop\n")
+		os.Exit(1)
+	}
+	env := &envtest.Environment{
+		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "config", "crd")},
+		ErrorIfCRDPathMissing: true,
+	}
+	// kube-apiserver advertises the address of the default route, and a Nix build's sandbox has
+	// none. It refuses a loopback address while it keeps the kubernetes Service's endpoints, which
+	// no test reads.
+	args := env.ControlPlane.GetAPIServer().Configure()
+	args.Set("advertise-address", "127.0.0.1")
+	args.Set("endpoint-reconciler-type", "none")
+	cfg, err := env.Start()
+	if err != nil {
+		os.Stderr.WriteString("start envtest: " + err.Error() + "\n")
+		os.Exit(1)
+	}
+	scheme := runtime.NewScheme()
+	if err := v1.AddToScheme(scheme); err == nil {
+		k8sClient, err = client.New(cfg, client.Options{Scheme: scheme})
+	}
+	if err != nil {
+		_ = env.Stop()
+		os.Stderr.WriteString(err.Error() + "\n")
+		os.Exit(1)
+	}
+	code := m.Run()
+	if err := env.Stop(); err != nil {
+		os.Stderr.WriteString("stop envtest: " + err.Error() + "\n")
+	}
+	os.Exit(code)
+}
+
+func raw(s string) *apiextensionsv1.JSON { return &apiextensionsv1.JSON{Raw: []byte(s)} }
+
+func meta(name string) metav1.ObjectMeta { return metav1.ObjectMeta{Name: name, Namespace: ns} }
+
+// roundTrip creates obj, reads it back into got and compares the specs.
+func roundTrip(t *testing.T, obj, got client.Object, spec func(client.Object) any) {
+	t.Helper()
+	ctx := context.Background()
+	if err := k8sClient.Create(ctx, obj); err != nil {
+		t.Fatalf("create %s: %v", obj.GetName(), err)
+	}
+	t.Cleanup(func() { _ = k8sClient.Delete(ctx, obj) })
+	if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), got); err != nil {
+		t.Fatalf("get %s: %v", obj.GetName(), err)
+	}
+	if !equality.Semantic.DeepEqual(spec(obj), spec(got)) {
+		t.Fatalf("%s did not round-trip:\nsent %+v\ngot  %+v", obj.GetName(), spec(obj), spec(got))
+	}
+}
+
+func TestFleetRoundTrips(t *testing.T) {
+	f := &v1.Fleet{
+		ObjectMeta: meta("site-a"),
+		Spec: v1.FleetSpec{
+			Images: map[string]v1.Image{
+				"node-metal": {Source: v1.ImageSource{OCI: "registry.site.local/chalkos/node-metal@sha256:00"}},
+			},
+			Files:          []v1.File{{MachineConfigRef: v1.LocalRef{Name: "site"}}},
+			Secrets:        &v1.SecretsSource{SecretRef: &v1.LocalRef{Name: "site-a-secrets"}},
+			RotationPolicy: &v1.RotationPolicy{Auto: true},
+			Paused:         true,
+		},
+	}
+	roundTrip(t, f, &v1.Fleet{}, func(o client.Object) any { return o.(*v1.Fleet).Spec })
+}
+
+func TestClusterRoundTrips(t *testing.T) {
+	stop := true
+	c := &v1.Cluster{
+		ObjectMeta: meta("prod"),
+		Spec: v1.ClusterSpec{
+			Flavor:    "kubernetes",
+			DependsOn: []v1.LocalRef{{Name: "edge"}},
+			Files:     []v1.File{{MachineConfigRef: v1.LocalRef{Name: "prod-cluster"}}},
+			Rollout:   &v1.Rollout{MaxUnavailable: 1, StopOnFailure: &stop, Trial: "10m"},
+			Paused:    true,
+		},
+	}
+	roundTrip(t, c, &v1.Cluster{}, func(o client.Object) any { return o.(*v1.Cluster).Spec })
+}
+
+func TestMachinePoolRoundTrips(t *testing.T) {
+	p := &v1.MachinePool{
+		ObjectMeta: meta("prod-workers"),
+		Spec: v1.MachinePoolSpec{
+			ClusterRef: v1.LocalRef{Name: "prod"},
+			ImageName:  "k8s-kvm",
+			Files:      []v1.File{{MachineConfigRef: v1.LocalRef{Name: "prod-workers"}}},
+			Rollout:    &v1.Rollout{MaxUnavailable: 2},
+			NodeTemplate: []apiextensionsv1.JSON{*raw(`{"apiVersion":"storage.chalkos.dev/v1alpha1","kind":"SystemDisk",` +
+				`"metadata":{"name":"system"},"spec":{"disk":{"path":"${machine.spec.facts.rootDisk}"}}}`),
+				*raw(`{"apiVersion":"chalkos.dev/v1alpha1","kind":"Node","metadata":{"name":"${machine.metadata.name}"},` +
+					`"spec":{"labels":{"rack":"${string(machine.spec.facts.rack)}"}}}`)},
+			Machines: map[string]v1.MachineSettings{
+				"node1": {Address: "192.168.1.11", Facts: raw(`{"rootDisk":"/dev/vda","rack":7}`)},
+				"node2": {Address: "192.168.1.12", Locked: true},
+			},
+		},
+	}
+	roundTrip(t, p, &v1.MachinePool{}, func(o client.Object) any { return o.(*v1.MachinePool).Spec })
+}
+
+func TestMachineRoundTrips(t *testing.T) {
+	m := &v1.Machine{
+		ObjectMeta: meta("prod-workers-7xk2p"),
+		Spec: v1.MachineSpec{
+			PoolRef: v1.LocalRef{Name: "prod-workers"},
+			MachineSettings: v1.MachineSettings{
+				Address: "10.244.3.17",
+				Facts:   raw(`{"rootDisk":"/dev/vda","disks":["/dev/vdb","/dev/vdc"],"gpu":{"count":2}}`),
+				Files:   []v1.File{{MachineConfigRef: v1.LocalRef{Name: "prod-workers-7xk2p"}}},
+			},
+		},
+	}
+	roundTrip(t, m, &v1.Machine{}, func(o client.Object) any { return o.(*v1.Machine).Spec })
+
+	// The status subresource takes the controller's view.
+	ctx := context.Background()
+	m.Status = v1.MachineStatus{
+		Phase:  v1.MachineRunning,
+		OS:     &v1.MachineOS{Fingerprint: "sha256:aa", RootHash: "bb", TrustGeneration: 7},
+		Config: &v1.MachineConfigVersions{Running: "sha256:cc", Desired: "sha256:cc"},
+		Conditions: []metav1.Condition{{
+			Type: v1.ConditionUpToDate, Status: metav1.ConditionTrue, Reason: "Converged",
+			LastTransitionTime: metav1.Now(),
+		}},
+	}
+	if err := k8sClient.Status().Update(ctx, m); err != nil {
+		t.Fatalf("update the status: %v", err)
+	}
+	var got v1.Machine
+	if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(m), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status.Phase != v1.MachineRunning || got.Status.OS.TrustGeneration != 7 || len(got.Status.Conditions) != 1 {
+		t.Fatalf("status did not round-trip: %+v", got.Status)
+	}
+}
+
+func TestMachineConfigRoundTrips(t *testing.T) {
+	c := &v1.MachineConfig{
+		ObjectMeta: meta("prod-cluster"),
+		Spec: v1.MachineConfigSpec{Documents: "apiVersion: chalkos.dev/v1alpha1\nkind: Endpoint\nmetadata: {name: api}\n" +
+			"---\napiVersion: chalkos.dev/v1alpha1\nkind: Node\nmetadata: {name: default}\n"},
+	}
+	roundTrip(t, c, &v1.MachineConfig{}, func(o client.Object) any { return o.(*v1.MachineConfig).Spec })
+}
+
+func TestValidationRefuses(t *testing.T) {
+	pool := func(mut func(*v1.MachinePool)) client.Object {
+		p := &v1.MachinePool{
+			ObjectMeta: meta("pool"),
+			Spec:       v1.MachinePoolSpec{ClusterRef: v1.LocalRef{Name: "prod"}, ImageName: "node-metal"},
+		}
+		mut(p)
+		return p
+	}
+	for _, tc := range []struct {
+		name string
+		obj  client.Object
+		want string
+	}{
+		{"a name with upper case", &v1.MachineConfig{ObjectMeta: meta("Bad_Name"), Spec: v1.MachineConfigSpec{Documents: "x"}}, "metadata.name"},
+		{"a pool without imageName", pool(func(p *v1.MachinePool) { p.Spec.ImageName = "" }), "spec.imageName"},
+		{"a pool without clusterRef", pool(func(p *v1.MachinePool) { p.Spec.ClusterRef.Name = "" }), "spec.clusterRef.name"},
+		{"a bad machine name", pool(func(p *v1.MachinePool) {
+			p.Spec.Machines = map[string]v1.MachineSettings{"Node_1": {}}
+		}), "machine names"},
+		{"a template document without kind", pool(func(p *v1.MachinePool) {
+			p.Spec.NodeTemplate = []apiextensionsv1.JSON{*raw(`{"apiVersion":"chalkos.dev/v1alpha1","metadata":{"name":"x"}}`)}
+		}), "spec.nodeTemplate[0].kind"},
+		{"a template document without metadata", pool(func(p *v1.MachinePool) {
+			p.Spec.NodeTemplate = []apiextensionsv1.JSON{*raw(`{"apiVersion":"chalkos.dev/v1alpha1","kind":"Node"}`)}
+		}), "every document has metadata"},
+		{"a machine without poolRef", &v1.Machine{ObjectMeta: meta("m")}, "spec.poolRef.name"},
+		{"a MachineConfig without documents", &v1.MachineConfig{ObjectMeta: meta("empty")}, "spec.documents"},
+		{"an image with two sources", &v1.Fleet{ObjectMeta: meta("two"), Spec: v1.FleetSpec{Images: map[string]v1.Image{
+			"a": {Source: v1.ImageSource{Directory: "images/a", OCI: "registry/a:v1"}},
+		}}}, "exactly one of directory and oci"},
+		{"two secrets sources", &v1.Fleet{ObjectMeta: meta("secrets"), Spec: v1.FleetSpec{Secrets: &v1.SecretsSource{
+			File: &v1.SecretsFile{Path: "secrets.age"}, SecretRef: &v1.LocalRef{Name: "s"},
+		}}}, "spec.secrets"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := k8sClient.Create(context.Background(), tc.obj)
+			if err == nil {
+				_ = k8sClient.Delete(context.Background(), tc.obj)
+				t.Fatal("the API server took it")
+			}
+			if !apierrors.IsInvalid(err) || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want an invalid error that names %q", err, tc.want)
+			}
+		})
+	}
+}

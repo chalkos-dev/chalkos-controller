@@ -17,13 +17,29 @@
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system}.extend chalkos.overlays.default;
       chalkos-controller = pkgs.callPackage ./nix/packages/chalkos-controller.nix { };
+      # kube-apiserver and etcd for the envtest suite.
+      envtest-assets = import ./nix/packages/envtest-assets.nix { inherit pkgs; };
+      # Regenerates the deepcopy code and the CRDs from the API types.
+      generate = import ./nix/packages/generate.nix { inherit pkgs; };
       # The documentation site, published at controller.chalkos.dev.
       docs = import ./nix/docs { inherit pkgs chalkos; };
     in
     {
       packages.${system} = {
-        inherit chalkos-controller docs;
+        inherit
+          chalkos-controller
+          docs
+          envtest-assets
+          generate
+          ;
         default = chalkos-controller;
+      };
+
+      # nix run .#generate: write the deepcopy code and the CRDs after a change to api/.
+      apps.${system}.generate = {
+        type = "app";
+        program = pkgs.lib.getExe generate;
+        meta.description = "Regenerate the deepcopy code and the CRDs from the API types";
       };
 
       # nix flake check: the Go tests, the lint and the strict docs build.
@@ -31,7 +47,12 @@
         inherit docs;
       }
       // import ./nix/checks {
-        inherit pkgs chalkos-controller;
+        inherit
+          pkgs
+          chalkos-controller
+          envtest-assets
+          generate
+          ;
         inherit (self) outPath;
       };
 
@@ -39,9 +60,13 @@
         packages = [
           pkgs.chalkos.go
           pkgs.chalkos.go.tools.gopls.latest
+          pkgs.kubernetes-controller-tools
           pkgs.nixfmt
           pkgs.deadnix
+          generate
         ];
+        # The envtest suite runs kube-apiserver and etcd from this directory.
+        KUBEBUILDER_ASSETS = envtest-assets;
       };
 
       formatter.${system} = pkgs.nixfmt-tree;

@@ -19,9 +19,12 @@ nix develop
 ## Run the tests
 
 ```sh
-nix develop -c go test ./...  # the Go tests
-nix flake check               # the Go tests, the lint and the strict docs build
+nix develop -c go test ./...  # the Go tests, with the envtest suite
+nix flake check               # the Go tests, the lint, the generated files and the strict docs build
 ```
+
+The envtest suite needs `KUBEBUILDER_ASSETS`, which the development shell sets. After a change to
+`api/`, run `nix run .#generate` and commit the deepcopy code and the CRDs it writes.
 
 ## Commit
 

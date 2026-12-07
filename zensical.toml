@@ -11,6 +11,7 @@ docs_dir = "docs"
 site_dir = "site"
 nav = [
   { "Home" = "index.md" },
+  { "Kinds" = "kinds.md" },
 ]
 
 # The theme of the chalkos sites, chalkos.lib.docs.theme, which sets the logo, the palette, the
