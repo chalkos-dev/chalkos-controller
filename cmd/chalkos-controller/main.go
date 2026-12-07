@@ -94,6 +94,12 @@ func run(args []string, out io.Writer) error {
 	if err := (&controllers.ClusterReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the Cluster reconciler: %w", err)
 	}
+	if err := (&controllers.FleetReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("set up the Fleet reconciler: %w", err)
+	}
+	if err := (&controllers.MachineReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("set up the Machine reconciler: %w", err)
+	}
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
 		return err
 	}

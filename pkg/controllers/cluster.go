@@ -11,11 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/handler"
-	"sigs.k8s.io/controller-runtime/pkg/predicate"
-	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	v1 "github.com/chalkos-dev/chalkos-controller/api/v1alpha1"
 	"github.com/chalkos-dev/chalkos-controller/pkg/fleetset"
@@ -25,7 +21,8 @@ import (
 const (
 	// ReasonBuilt: the namespace's objects build a fleet, and each node of the cluster a config.
 	ReasonBuilt = "Built"
-	// ReasonBuildFailed: the namespace's objects build no fleet.
+	// ReasonBuildFailed: the namespace's objects build no fleet; on a Machine also that it is no
+	// node of its pool's cluster.
 	ReasonBuildFailed = "BuildFailed"
 	// ReasonNodeConfigFailed: of some nodes of the cluster no config builds.
 	ReasonNodeConfigFailed = "NodeConfigFailed"
@@ -38,44 +35,23 @@ const (
 )
 
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=fleets;clusters,verbs=get;list;watch
-// +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=fleets/status;clusters/status;machines/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=clusters/status;machines/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machineconfigs,verbs=get;list;watch
 
 // ClusterReconciler builds the fleet of a Cluster's namespace and writes what it gives the
 // cluster: its members in the Cluster's status and each member's desired config version in its
-// Machine's status. A fleet that does not build makes the Cluster and the Fleet not ready.
+// Machine's status. A fleet that does not build makes the Cluster not ready, and the UpToDate
+// condition of its Machines unknown.
 type ClusterReconciler struct {
 	Client client.Client
 }
 
-// SetupWithManager registers the reconciler. It runs for every Cluster of a namespace when a
-// Fleet, MachinePool, Machine or MachineConfig of the namespace changes, since each can change
-// every cluster's nodes and their documents.
+// SetupWithManager registers the reconciler. It runs for every Cluster of a namespace when any
+// fleet object of the namespace changes, since each can change every cluster's nodes and their
+// documents, and whether the namespace builds at all.
 func (r *ClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	clusters := handler.EnqueueRequestsFromMapFunc(r.clusters)
-	spec := builder.WithPredicates(predicate.GenerationChangedPredicate{})
-	return ctrl.NewControllerManagedBy(mgr).
-		Named("cluster").
-		For(&v1.Cluster{}, spec).
-		Watches(&v1.Fleet{}, clusters, spec).
-		Watches(&v1.MachinePool{}, clusters, spec).
-		Watches(&v1.Machine{}, clusters, spec).
-		Watches(&v1.MachineConfig{}, clusters).
-		Complete(r)
-}
-
-// clusters are the Clusters of the object's namespace.
-func (r *ClusterReconciler) clusters(ctx context.Context, o client.Object) []reconcile.Request {
-	var l v1.ClusterList
-	if err := r.Client.List(ctx, &l, client.InNamespace(o.GetNamespace())); err != nil {
-		ctrl.LoggerFrom(ctx).Error(err, "list the Clusters of a namespace")
-		return nil
-	}
-	out := make([]reconcile.Request, 0, len(l.Items))
-	for _, c := range l.Items {
-		out = append(out, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&c)})
-	}
-	return out
+	b := ctrl.NewControllerManagedBy(mgr).Named("cluster")
+	return namespaceWatches(b, inNamespace(r.Client, func() client.ObjectList { return &v1.ClusterList{} })).Complete(r)
 }
 
 // Reconcile builds the namespace's fleet and writes the cluster's members and desired versions.
@@ -88,24 +64,30 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	// The Machines whose pool names the cluster, members or not.
+	pools := map[string]string{}
+	for _, p := range objs.MachinePools {
+		pools[p.Name] = p.Spec.ClusterRef.Name
+	}
+	machines := map[string]*v1.Machine{}
+	for i, m := range objs.Machines {
+		if pools[m.Spec.PoolRef.Name] == cluster.Name {
+			machines[m.Name] = &objs.Machines[i]
+		}
+	}
 	set, err := objs.Build(ctx)
 	if err != nil {
 		msg := err.Error()
-		if err := r.fleetsReady(ctx, objs.Fleets, metav1.ConditionFalse, ReasonBuildFailed, msg); err != nil {
-			return ctrl.Result{}, err
+		for _, m := range machines {
+			if err := r.machineStatus(ctx, m, nil, ReasonBuildFailed, "the namespace's objects build no fleet: "+msg); err != nil {
+				return ctrl.Result{}, err
+			}
 		}
 		return ctrl.Result{}, r.clusterStatus(ctx, &cluster, cluster.Status.Members, metav1.ConditionFalse, ReasonBuildFailed, msg)
-	}
-	if err := r.fleetsReady(ctx, objs.Fleets, metav1.ConditionTrue, ReasonBuilt, "the namespace's objects build the fleet"); err != nil {
-		return ctrl.Result{}, err
 	}
 	fc, err := set.Cluster(cluster.Name)
 	if err != nil {
 		return ctrl.Result{}, err
-	}
-	machines := map[string]*v1.Machine{}
-	for i := range objs.Machines {
-		machines[objs.Machines[i].Name] = &objs.Machines[i]
 	}
 	var members []v1.ClusterMember
 	var failed []string
@@ -119,9 +101,16 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		// A Machine of the pool's inline machines that the MachinePool reconciler has not created
 		// yet gets its status once it has.
 		if m, ok := machines[name]; ok {
-			if err := r.machineStatus(ctx, m, version, reason, msg); err != nil {
+			delete(machines, name)
+			if err := r.machineStatus(ctx, m, &version, reason, msg); err != nil {
 				return ctrl.Result{}, err
 			}
+		}
+	}
+	// Left are Machines that are no node of the cluster, such as one its pool no longer lists.
+	for _, m := range machines {
+		if err := r.machineStatus(ctx, m, nil, ReasonBuildFailed, fmt.Sprintf("the machine is no node of cluster %s", cluster.Name)); err != nil {
+			return ctrl.Result{}, err
 		}
 	}
 	if len(failed) > 0 {
@@ -151,14 +140,16 @@ func desired(fc *fleet.Cluster, node string) (version, reason, msg string) {
 	return e.Version, ReasonNotObserved, "the controller does not read the config the node runs yet"
 }
 
-// machineStatus writes the Machine's desired config version, and its UpToDate condition as
-// unknown for the reason.
-func (r *ClusterReconciler) machineStatus(ctx context.Context, m *v1.Machine, version, reason, msg string) error {
+// machineStatus writes the Machine's desired config version, without version keeping the one
+// it has, and its UpToDate condition as unknown for the reason.
+func (r *ClusterReconciler) machineStatus(ctx context.Context, m *v1.Machine, version *string, reason, msg string) error {
 	before := m.DeepCopy()
-	if m.Status.Config == nil {
-		m.Status.Config = &v1.MachineConfigVersions{}
+	if version != nil {
+		if m.Status.Config == nil {
+			m.Status.Config = &v1.MachineConfigVersions{}
+		}
+		m.Status.Config.Desired = *version
 	}
-	m.Status.Config.Desired = version
 	m.Status.ObservedGeneration = m.Generation
 	meta.SetStatusCondition(&m.Status.Conditions, metav1.Condition{
 		Type: v1.ConditionUpToDate, Status: metav1.ConditionUnknown, Reason: reason, Message: msg, ObservedGeneration: m.Generation,
@@ -175,21 +166,6 @@ func (r *ClusterReconciler) clusterStatus(ctx context.Context, c *v1.Cluster, me
 		Type: v1.ConditionReady, Status: status, Reason: reason, Message: msg, ObservedGeneration: c.Generation,
 	})
 	return patchStatus(ctx, r.Client, c, client.MergeFrom(before), before.Status, c.Status)
-}
-
-// fleetsReady sets the Ready condition of the Fleets.
-func (r *ClusterReconciler) fleetsReady(ctx context.Context, fleets []v1.Fleet, status metav1.ConditionStatus, reason, msg string) error {
-	for i := range fleets {
-		f := &fleets[i]
-		before := f.DeepCopy()
-		meta.SetStatusCondition(&f.Status.Conditions, metav1.Condition{
-			Type: v1.ConditionReady, Status: status, Reason: reason, Message: msg, ObservedGeneration: f.Generation,
-		})
-		if err := patchStatus(ctx, r.Client, f, client.MergeFrom(before), before.Status, f.Status); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // patchStatus patches the status of obj, unless it is the status before.
