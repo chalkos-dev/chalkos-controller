@@ -144,7 +144,7 @@ Until the controller reads the config a node runs, each Machine's `UpToDate` con
 | Reason | Meaning |
 |---|---|
 | `NotObserved` | `desired` is set; the controller does not read the node's running config yet. |
-| `SecretSources` | A Secret source of the config does not resolve: it names a provider other than `kubernetes://`, or a Secret or key the namespace lacks. The message names the source and the error, and `desired` stays empty. |
+| `SecretSources` | A Secret source of the config does not resolve: it names a provider other than `kubernetes://` or a Secret or key the namespace lacks, or the Secret cannot be read. The message names the source and the error, and `desired` stays empty. |
 | `NodeConfigFailed` | The node's config does not build. The message gives the error, and the Cluster turns `Ready=False` with the same reason. |
 | `BuildFailed` | The namespace's objects build no fleet. `desired` keeps the last version the controller computed. |
 | `NotInCluster` | The machine is no node of its pool's cluster, as when its pool no longer lists it. `desired` keeps the last version the controller computed. |
