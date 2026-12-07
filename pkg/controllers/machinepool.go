@@ -1,6 +1,7 @@
 // Package controllers holds the controller's reconcilers: MachinePool, which creates the Machines
-// of a pool's inline machines, and Cluster, which builds its namespace's fleet and writes the
-// members and desired config versions it gives.
+// of a pool's inline machines; Machine, which labels each Machine with its cluster; Cluster,
+// which builds its namespace's fleet and writes the members and desired config versions it gives;
+// and Fleet, which says whether the namespace's objects build a fleet.
 package controllers
 
 import (
@@ -19,7 +20,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
-	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	v1 "github.com/chalkos-dev/chalkos-controller/api/v1alpha1"
@@ -49,13 +49,13 @@ type MachinePoolReconciler struct {
 
 // SetupWithManager registers the reconciler. It runs for a change of a pool's spec, of a Machine
 // it owns and of a Machine of a name it lists, so that a pool takes a name once a Machine of
-// another owner gives it up.
+// another owner gives it up. A change of a Machine's status alone does not run it.
 func (r *MachinePoolReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("machinepool").
-		For(&v1.MachinePool{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
-		Owns(&v1.Machine{}).
-		Watches(&v1.Machine{}, handler.EnqueueRequestsFromMapFunc(r.listing)).
+		For(&v1.MachinePool{}, specChanged).
+		Owns(&v1.Machine{}, builder.WithPredicates(machinePredicate)).
+		Watches(&v1.Machine{}, handler.EnqueueRequestsFromMapFunc(r.listing), machineChanged).
 		Complete(r)
 }
 
