@@ -1,0 +1,24 @@
+# Prepares a runner to build the flake: installs Nix and wires up the binary cache. The ci and
+# renovate-fixup workflows run it after the checkout.
+name: nix
+description: Install Nix and the binary cache
+
+inputs:
+  read-only:
+    description: Whether the job only reads the cache and writes nothing to it
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9 # v32.0.0
+    # The binary cache in the GitHub Actions cache: a job substitutes what main's runs and its
+    # pull request's earlier runs built and, unless it only reads, uploads what it builds when it
+    # ends. Paths cache.nixos.org signs stay out of it.
+    - uses: Mic92/hestia@dfed9ced335d28978ba74e513939a10db1f71025 # v3.1.0
+      with:
+        version: v3.1.0
+        upstream-cache-filter: true
+        drain-timeout: 900
+        read-only: ${{ inputs.read-only }}

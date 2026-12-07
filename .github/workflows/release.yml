@@ -1,0 +1,74 @@
+# Releases chalkos-controller. On every push to main, release-please opens or updates the release pull
+# request, as a draft, from the Conventional Commits since the last release. Once a maintainer has
+# marked that pull request ready for review and merged it, release-please tags the release and
+# creates its GitHub release. Publishing the release's images and assets comes later; for now the
+# workflow runs release-please alone.
+#
+# release-please acts with a GitHub App's token, from the secrets RELEASE_APP_ID and
+# RELEASE_APP_PRIVATE_KEY, because a pull request, a label, a tag or a return to draft that the
+# workflow's own token makes starts no workflow, and the release pull request must run ci.
+name: release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  # Only the newest push to main matters for the release pull request, so a newer run cancels
+  # an older one. A merged release pull request whose run is cancelled is released by the next
+  # push to main or by starting this workflow by hand.
+  release-please:
+    if: github.repository == 'chalkos-dev/chalkos-controller'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release-please
+      cancel-in-progress: true
+    timeout-minutes: 15
+    permissions: {}
+    steps:
+      - name: Check the ref and the App's secrets
+        env:
+          REF: ${{ github.ref }}
+          APP_ID: ${{ secrets.RELEASE_APP_ID }}
+          APP_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+        run: |
+          if [ "$REF" != refs/heads/main ]; then
+            echo "::error title=Not main::a release is made from main, not from $REF"
+            exit 1
+          fi
+          if [ -z "$APP_ID" ] || [ -z "$APP_KEY" ]; then
+            echo "::error title=No release App::the secrets RELEASE_APP_ID and RELEASE_APP_PRIVATE_KEY of the release GitHub App must be visible to chalkos-controller"
+            exit 1
+          fi
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app
+        with:
+          client-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: write
+      # release-please-config.json and .release-please-manifest.json configure it.
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        id: release
+        with:
+          token: ${{ steps.app.outputs.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+      # release-please opens the release pull request as a draft, but keeps a ready one ready when
+      # it rebuilds it. Returning it to draft keeps a rebuilt pull request from merging until a
+      # maintainer marks it ready for review again, which runs ci on it. gh does nothing to a pull
+      # request that is already a draft.
+      - name: Return the release pull request to draft
+        if: steps.release.outputs.prs_created == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          PRS: ${{ steps.release.outputs.prs }}
+        run: |
+          for number in $(jq -r '.[].number' <<<"$PRS"); do
+            gh pr ready --undo "$number"
+          done

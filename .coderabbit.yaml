@@ -1,0 +1,26 @@
+# CodeRabbit's reviews of pull requests.
+language: en-US
+reviews:
+  profile: chill
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: true
+  auto_review:
+    enabled: true
+    drafts: false
+  path_filters:
+    - "!flake.lock"
+    - "!go.sum"
+  path_instructions:
+    - path: "**/*.go"
+      instructions: >-
+        Go packages are public under pkg/; there are no internal packages. Tests sync on events,
+        never on sleeps.
+    - path: "**/*.nix"
+      instructions: >-
+        The flake of chalkos-controller, a Kubernetes controller that manages chalkos fleets. It
+        builds with the Go toolchain and the docs theme of the chalkos it pins.
+chat:
+  auto_reply: true

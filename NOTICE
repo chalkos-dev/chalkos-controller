@@ -1,0 +1,8 @@
+chalkos-controller
+Copyright 2026 Niklas Voss
+
+chalkos-controller is licensed under the Apache License, Version 2.0, in the file LICENSE.
+
+chalkos-controller builds on chalkos, https://github.com/chalkos-dev/chalkos, which is licensed
+under the Apache License, Version 2.0 too. The Go modules it requires are each under their own
+licence.

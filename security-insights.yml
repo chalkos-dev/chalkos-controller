@@ -1,0 +1,84 @@
+# chalkos-controller's security practices in the OpenSSF Security Insights format, version 2.2.0
+# (https://github.com/ossf/security-insights-spec), as chalkos keeps them. Update last-updated
+# with each change, and last-reviewed when the file has been checked against the repository.
+header:
+  schema-version: 2.2.0
+  last-updated: "2026-12-06"
+  last-reviewed: "2026-12-06"
+  url: https://raw.githubusercontent.com/chalkos-dev/chalkos-controller/main/security-insights.yml
+
+project:
+  name: chalkos-controller
+  homepage: https://github.com/chalkos-dev/chalkos-controller
+  administrators:
+    - name: Niklas Voss
+      social: https://github.com/trevex
+      primary: true
+  repositories:
+    - name: chalkos-controller
+      url: https://github.com/chalkos-dev/chalkos-controller
+      comment: The Kubernetes controller that manages chalkos fleets.
+  vulnerability-reporting:
+    reports-accepted: true
+    bug-bounty-available: false
+    policy: https://github.com/chalkos-dev/chalkos-controller/blob/main/SECURITY.md
+    comment: >-
+      Report a vulnerability through GitHub's private vulnerability reporting at
+      https://github.com/chalkos-dev/chalkos-controller/security/advisories/new, never in a public issue.
+    in-scope:
+      - The code of the repository
+    out-of-scope:
+      - Vulnerabilities of chalkos, which belong to chalkos's policy
+      - Vulnerabilities of upstream components, which belong to their projects
+  documentation:
+    detailed-guide: https://github.com/chalkos-dev/chalkos-controller/blob/main/README.md
+    support-policy: https://github.com/chalkos-dev/chalkos-controller/blob/main/SECURITY.md#supported-versions
+
+repository:
+  url: https://github.com/chalkos-dev/chalkos-controller
+  status: active
+  accepts-change-request: true
+  accepts-automated-change-request: true
+  core-team:
+    - name: Niklas Voss
+      social: https://github.com/trevex
+      primary: true
+  license:
+    url: https://github.com/chalkos-dev/chalkos-controller/blob/main/LICENSE
+    expression: Apache-2.0
+  documentation:
+    contributing-guide: https://github.com/chalkos-dev/chalkos-controller/blob/main/CONTRIBUTING.md
+    security-policy: https://github.com/chalkos-dev/chalkos-controller/blob/main/SECURITY.md
+  release:
+    automated-pipeline: true
+    changelog: https://github.com/chalkos-dev/chalkos-controller/releases/tag/v{version}
+    distribution-points:
+      - uri: https://github.com/chalkos-dev/chalkos-controller/releases
+        comment: The releases release-please tags.
+  security:
+    assessments:
+      self:
+        comment: No security assessment of chalkos-controller has been made yet.
+    tools:
+      - name: OpenSSF Scorecard
+        type: other
+        rulesets: [default]
+        integration:
+          adhoc: true
+          ci: false
+          release: false
+        results: {}
+        comment: >-
+          Runs each week and on each push to main, in .github/workflows/scorecard.yml, and
+          publishes its results at https://scorecard.dev/viewer/?uri=github.com/chalkos-dev/chalkos-controller.
+      - name: Renovate
+        type: SCA
+        rulesets: [default]
+        integration:
+          adhoc: true
+          ci: false
+          release: false
+        results: {}
+        comment: >-
+          Updates the Go modules, the flake's inputs and the GitHub Actions each week, and opens
+          a pull request for a fixed version of a vulnerable dependency at any time.

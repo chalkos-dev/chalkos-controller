@@ -1,0 +1,50 @@
+# The chalkos-controller documentation site, built with Zensical: nix build .#docs builds it, and
+# nix flake check builds it strictly as the check docs. It is published at controller.chalkos.dev;
+# the theme is chalkos.lib.docs.theme, whose header links the other chalkos sites.
+[project]
+site_name = "chalkos-controller"
+site_description = "chalkos-controller: a Kubernetes controller that manages chalkos fleets"
+site_url = "https://controller.chalkos.dev/"
+repo_url = "https://github.com/chalkos-dev/chalkos-controller"
+repo_name = "chalkos-dev/chalkos-controller"
+docs_dir = "docs"
+site_dir = "site"
+nav = [
+  { "Home" = "index.md" },
+]
+
+# The theme of the chalkos sites, chalkos.lib.docs.theme, which sets the logo, the palette, the
+# features and the header's switcher between the sites; chalkos.lib.docs.mkSite places it here.
+[project.theme]
+custom_dir = "chalkos-theme"
+
+# Zensical's default Markdown extensions, which setting any replaces.
+[project.markdown_extensions]
+abbr = {}
+admonition = {}
+attr_list = {}
+def_list = {}
+footnotes = {}
+md_in_html = {}
+toc.permalink = true
+pymdownx.arithmatex.generic = true
+pymdownx.betterem = {}
+pymdownx.caret = {}
+pymdownx.details = {}
+pymdownx.emoji.emoji_generator = "zensical.extensions.emoji.to_svg"
+pymdownx.emoji.emoji_index = "zensical.extensions.emoji.twemoji"
+pymdownx.highlight.anchor_linenums = true
+pymdownx.highlight.line_spans = "__span"
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.keys = {}
+pymdownx.magiclink = {}
+pymdownx.mark = {}
+pymdownx.smartsymbols = {}
+pymdownx.superfences.custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]
+pymdownx.tabbed.alternate_style = true
+pymdownx.tabbed.combine_header_slug = true
+pymdownx.tasklist.custom_checkbox = true
+pymdownx.tilde = {}
