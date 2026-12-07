@@ -1,6 +1,6 @@
 // Command chalkos-controller runs the controller that manages chalkos fleets: a controller-runtime
 // manager with the fleet.chalkos.dev kinds in its scheme, health and readiness probes and optional
-// leader election. It has no reconcilers yet.
+// leader election, and the reconcilers of package controllers.
 package main
 
 import (
@@ -17,7 +17,12 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	fleetv1alpha1 "github.com/chalkos-dev/chalkos-controller/api/v1alpha1"
+	"github.com/chalkos-dev/chalkos-controller/pkg/controllers"
 )
+
+// Leader election takes a Lease and records events.
+// +kubebuilder:rbac:groups=coordination.k8s.io,resources=leases,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
 
 // version is the release, which the Nix build sets with -X main.version.
 var version = "dev"
@@ -82,6 +87,12 @@ func run(args []string, out io.Writer) error {
 	})
 	if err != nil {
 		return fmt.Errorf("create the manager: %w", err)
+	}
+	if err := (&controllers.MachinePoolReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("set up the MachinePool reconciler: %w", err)
+	}
+	if err := (&controllers.ClusterReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("set up the Cluster reconciler: %w", err)
 	}
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
 		return err

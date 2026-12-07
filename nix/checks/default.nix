@@ -1,6 +1,6 @@
 # The repository's checks: the Go tests and vet, with the envtest suite against the CRDs; that
-# the generated code and CRDs match the API types; the format of the Go and Nix code; and, once
-# go.mod requires chalkos, that go.mod and flake.lock pin the same chalkos.
+# the generated code, CRDs and RBAC match the API types and the RBAC markers; the format of the Go
+# and Nix code; and that go.mod and flake.lock pin the same chalkos.
 {
   pkgs,
   chalkos-controller,
@@ -29,7 +29,7 @@
     buildPhase = ''
       runHook preBuild
       chalkos-controller-generate
-      if ! diff -ru "$src/api" api || ! diff -ru "$src/config/crd" config/crd; then
+      if ! diff -ru "$src/api" api || ! diff -ru "$src/config/crd" config/crd || ! diff -ru "$src/config/rbac" config/rbac; then
         echo "error: the generated files are stale; run nix run .#generate and commit the result" >&2
         exit 1
       fi

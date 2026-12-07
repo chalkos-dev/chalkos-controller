@@ -1,5 +1,7 @@
 # chalkos-controller-generate writes the code and manifests controller-gen makes from the API
-# types in api/: the deepcopy methods (api/*/zz_generated.deepcopy.go) and the CRDs (config/crd/).
+# types in api/ and the RBAC markers of the Go code: the deepcopy methods
+# (api/*/zz_generated.deepcopy.go), the CRDs (config/crd/) and the controller's ClusterRole
+# (config/rbac/).
 # nix run .#generate runs it in the repository's root, and the check generated runs it on the
 # source and fails when the tracked files differ.
 { pkgs }:
@@ -17,5 +19,7 @@ pkgs.writeShellApplication {
     controller-gen object paths=./api/...
     rm -rf config/crd
     controller-gen crd paths=./api/... output:crd:artifacts:config=config/crd
+    rm -rf config/rbac
+    controller-gen rbac:roleName=chalkos-controller paths=./... output:rbac:artifacts:config=config/rbac
   '';
 }

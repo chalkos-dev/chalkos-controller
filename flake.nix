@@ -2,9 +2,9 @@
   description = "chalkos-controller: a Kubernetes controller that manages chalkos fleets";
 
   # chalkos pinned to a commit of its main branch, and its nixpkgs: the controller builds with
-  # chalkos's Go toolchain, and its docs with chalkos's theme. Once go.mod requires chalkos, it
-  # requires the same commit, and the two move together.
-  inputs.chalkos.url = "github:chalkos-dev/chalkos/e5180a60be6c90c65d1c5380e37556abe0962a57";
+  # chalkos's Go toolchain, and its docs with chalkos's theme. go.mod requires the same commit, and
+  # the two move together.
+  inputs.chalkos.url = "github:chalkos-dev/chalkos/f3de0a5b6da2728c1254a2788749a4ba26fb4ee0";
   inputs.nixpkgs.follows = "chalkos/nixpkgs";
 
   outputs =
