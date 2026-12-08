@@ -4,7 +4,8 @@ chalkos-controller will be a Kubernetes controller that manages fleets of
 [chalkos](https://github.com/chalkos-dev/chalkos) nodes. It is in development. The repository has
 the CRDs of the `fleet.chalkos.dev/v1alpha1` API in `config/crd/`, and a controller in `cmd/chalkos-controller` that
 builds the fleet of a namespace from its objects, creates the Machines of pools' inline machines
-and writes each machine's desired config version. It does not reach nodes yet. The API's Go types
+and writes each machine's desired config version. It keeps the fleet's secrets in a Kubernetes
+Secret. It does not reach nodes yet. The API's Go types
 are in chalkos, in the package
 [`pkg/fleet/v1alpha1`](https://github.com/chalkos-dev/chalkos/tree/main/pkg/fleet/v1alpha1), so that
 chalkctl reads the same objects.
