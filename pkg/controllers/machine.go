@@ -180,6 +180,15 @@ func (r *MachineReconciler) observe(ctx context.Context, m *v1.Machine) (ctrl.Re
 			condition(m, v1.ConditionReady, metav1.ConditionFalse, reason, msg)
 		})
 	}
+	// unreached writes a node the controller did not reach, or that answered as another node: the
+	// phase Unreachable, and the rest of the status as it last read it.
+	unreached := func(reason, msg string) error {
+		return r.setStatus(ctx, key, func(m *v1.Machine) {
+			m.Status.Phase = v1.MachineUnreachable
+			condition(m, v1.ConditionAddressKnown, metav1.ConditionTrue, ReasonAddress, "the machine has an address")
+			condition(m, v1.ConditionReady, metav1.ConditionFalse, reason, msg)
+		})
+	}
 	cluster := m.Labels[v1.LabelCluster]
 	if cluster == "" {
 		return ctrl.Result{}, notReady(ReasonNoCluster, fmt.Sprintf("the MachinePool %s does not exist, so the machine belongs to no cluster", m.Spec.PoolRef.Name))
@@ -205,14 +214,11 @@ func (r *MachineReconciler) observe(ctx context.Context, m *v1.Machine) (ctrl.Re
 	cancel()
 	switch {
 	case err == nil:
-		if m.Status.Phase == v1.MachineInstalling {
-			r.Recorder.Eventf(m, nil, corev1.EventTypeNormal, "Installed", "Observe", "the node runs its installed image %s", short(o.RootHash))
-		}
-		return ctrl.Result{RequeueAfter: r.Timing.Observe}, r.observed(ctx, key, o, store.Secrets.TrustGeneration)
+		return ctrl.Result{RequeueAfter: r.Timing.Observe}, r.observed(ctx, m, o, store.Secrets.TrustGeneration)
 	case errors.Is(err, sdk.ErrOtherNode):
-		return ctrl.Result{RequeueAfter: r.Timing.Observe}, notReady(ReasonOtherNode, err.Error())
+		return ctrl.Result{RequeueAfter: r.Timing.Observe}, unreached(ReasonOtherNode, err.Error())
 	case !errors.Is(err, sdk.ErrNotInstalled):
-		return ctrl.Result{RequeueAfter: r.backoff(m)}, notReady(ReasonUnreachable, err.Error())
+		return ctrl.Result{RequeueAfter: r.backoff(m)}, unreached(ReasonUnreachable, err.Error())
 	}
 	// The node said over an unverified connection that it runs in maintenance mode, which anyone
 	// at the address can say. node.Install pins the node's fingerprint with sdk.DialMaintenance
@@ -316,14 +322,14 @@ func (r *MachineReconciler) pinned(ctx context.Context, m *v1.Machine, fp string
 }
 
 // installFailed writes an install that did not happen: Failed when it stands until something
-// changes, else Pending for a node it did not reach and Maintenance for one it did.
+// changes, else Unreachable for a node it did not reach and Maintenance for one it did.
 func (r *MachineReconciler) installFailed(ctx context.Context, m *v1.Machine, e *node.Error) error {
 	return r.setStatus(ctx, client.ObjectKeyFromObject(m), func(m *v1.Machine) {
 		switch {
 		case e.Permanent:
 			m.Status.Phase = v1.MachineFailed
 		case e.Reason == node.ReasonUnreachable:
-			m.Status.Phase = cmp.Or(m.Status.Phase, v1.MachinePending)
+			m.Status.Phase = v1.MachineUnreachable
 		default:
 			m.Status.Phase = v1.MachineMaintenance
 		}
@@ -358,8 +364,13 @@ func (r *MachineReconciler) fleet(ctx context.Context, ns string) (f *v1.Fleet, 
 
 // observed writes what the installed node reported. store is the secrets store's trust
 // generation: a node that holds a newer one was reached with an older copy of the store.
-func (r *MachineReconciler) observed(ctx context.Context, key client.ObjectKey, o node.Observation, store uint64) error {
-	return r.setStatus(ctx, key, func(m *v1.Machine) {
+func (r *MachineReconciler) observed(ctx context.Context, machine *v1.Machine, o node.Observation, store uint64) error {
+	installed := false
+	err := r.setStatus(ctx, client.ObjectKeyFromObject(machine), func(m *v1.Machine) {
+		// A node the controller installed: the phase may have turned Unreachable while it
+		// rebooted, so its Installed condition tells.
+		c := meta.FindStatusCondition(m.Status.Conditions, v1.ConditionInstalled)
+		installed = c != nil && (c.Reason == ReasonInstalling || c.Reason == ReasonRebooting)
 		m.Status.Phase = v1.MachineRunning
 		if m.Status.OS == nil {
 			m.Status.OS = &v1.MachineOS{}
@@ -384,6 +395,10 @@ func (r *MachineReconciler) observed(ctx context.Context, key client.ObjectKey, 
 			condition(m, v1.ConditionReady, metav1.ConditionTrue, ReasonReachable, "the node answers with its node certificate")
 		}
 	})
+	if err == nil && installed {
+		r.Recorder.Eventf(machine, nil, corev1.EventTypeNormal, "Installed", "Observe", "the node runs its installed image %s", short(o.RootHash))
+	}
+	return err
 }
 
 // setStatus changes the Machine's status as setMachineStatus does.

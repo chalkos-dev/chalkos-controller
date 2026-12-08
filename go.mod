@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	connectrpc.com/connect/v2 v2.0.2
-	github.com/chalkos-dev/chalkos v0.21.1-0.20261208063050-e1fff04a97d1
+	github.com/chalkos-dev/chalkos v0.21.1-0.20261208074714-6d58b4804034
 	k8s.io/api v0.37.3
 	k8s.io/apiextensions-apiserver v0.37.3
 	k8s.io/apimachinery v0.37.3

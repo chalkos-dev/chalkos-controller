@@ -84,7 +84,7 @@ func TestObserveNodesNotInstalledOrUnreachable(t *testing.T) {
 	)
 	eventually(t, func() error {
 		if err := machine(t, ns, "n1", func(m *v1.Machine) error {
-			if m.Status.Phase != v1.MachinePending {
+			if m.Status.Phase != v1.MachineUnreachable {
 				return fmt.Errorf("phase %s", m.Status.Phase)
 			}
 			return condition(m.Status.Conditions, v1.ConditionReady, metav1.ConditionFalse, controllers.ReasonUnreachable)
@@ -106,6 +106,9 @@ func TestObserveNodesNotInstalledOrUnreachable(t *testing.T) {
 			return err
 		}
 		if err := machine(t, ns, "n4", func(m *v1.Machine) error {
+			if m.Status.Phase != v1.MachineUnreachable {
+				return fmt.Errorf("phase %s", m.Status.Phase)
+			}
 			return condition(m.Status.Conditions, v1.ConditionReady, metav1.ConditionFalse, controllers.ReasonOtherNode)
 		}); err != nil {
 			return err
@@ -118,8 +121,9 @@ func TestObserveNodesNotInstalledOrUnreachable(t *testing.T) {
 }
 
 // TestUpToDateComparesTheRunningConfig makes a Machine whose node runs its desired config up to
-// date and one whose node runs another config drift; once the first node is gone, its UpToDate
-// turns unknown, and its status keeps what the controller last read.
+// date and one whose node runs another config drift; once the first node is gone, its phase turns
+// Unreachable and its UpToDate unknown, its status keeps what the controller last read, and once
+// it answers again it runs.
 func TestUpToDateComparesTheRunningConfig(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
@@ -150,10 +154,22 @@ func TestUpToDateComparesTheRunningConfig(t *testing.T) {
 			if err := condition(m.Status.Conditions, v1.ConditionReady, metav1.ConditionFalse, controllers.ReasonUnreachable); err != nil {
 				return err
 			}
-			if m.Status.OS == nil || m.Status.OS.RootHash != nodetest.RootHash || m.Status.Config.Running != want {
-				return fmt.Errorf("status %+v, os %+v: want the last read kept", m.Status, m.Status.OS)
+			if m.Status.Phase != v1.MachineUnreachable || m.Status.OS == nil || m.Status.OS.RootHash != nodetest.RootHash || m.Status.Config.Running != want {
+				return fmt.Errorf("status %+v, os %+v: want phase Unreachable and the last read kept", m.Status, m.Status.OS)
 			}
 			return condition(m.Status.Conditions, v1.ConditionUpToDate, metav1.ConditionUnknown, controllers.ReasonNotObserved)
+		})
+	})
+	// A successful read sets the phase it observes again.
+	update(t, ns, "p", &v1.MachinePool{}, func(p *v1.MachinePool) {
+		p.Spec.Machines["n1"] = v1.MachineSettings{Address: n1.Addr}
+	})
+	eventually(t, func() error {
+		return machine(t, ns, "n1", func(m *v1.Machine) error {
+			if m.Status.Phase != v1.MachineRunning {
+				return fmt.Errorf("phase %s, want Running", m.Status.Phase)
+			}
+			return condition(m.Status.Conditions, v1.ConditionUpToDate, metav1.ConditionTrue, controllers.ReasonUpToDate)
 		})
 	})
 }

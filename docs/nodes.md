@@ -171,10 +171,17 @@ A node that does not answer is tried again after `--retry-interval` (30 seconds 
 after as long as it has been unreachable, so the wait doubles with each failure, up to
 `--observe-interval`. A few dead nodes thus do not keep the workers from the nodes that answer.
 
-`phase`, `os` and `config.running` are what the controller read last. When it no longer reaches
-the node, it keeps them, turns `Ready` to `False` and `UpToDate` to `Unknown`: a node that was
-`Running` stays `Running` until the controller reads it again, and `Ready` says whether that is
-current.
+When the controller does not reach the node, or the node answers as another node of the fleet, the
+phase turns `Unreachable`, `Ready` turns `False` and `UpToDate` turns `Unknown`. `os` and
+`config.running` keep what the controller read last. The next read that succeeds sets the phase
+it observes again, such as `Running`:
+
+```text
+$ kubectl get cmach -n fleet-site
+NAME    POOL      ADDRESS        PHASE         UP-TO-DATE   AGE
+node1   servers   192.168.1.11   Running       True         3d
+node2   servers   192.168.1.12   Unreachable   Unknown      3d
+```
 
 `UpToDate` compares the config the node runs with its desired config:
 
@@ -257,7 +264,7 @@ fixed MachineConfig is picked up without touching the Machine:
 
 | Reason | Stands | Meaning |
 |---|---|---|
-| `Unreachable` | no | The node does not answer. |
+| `Unreachable` | no | The node does not answer. The phase turns `Unreachable`. |
 | `NormalMode` | no | The node answered in normal mode, as right after it rebooted into an install. |
 | `FingerprintMismatch` | yes | The node presents another certificate than `spec.fingerprint` names. Nothing was sent. |
 | `OSCARefused` | yes | The node's image, or the pool's, trusts another OS CA than the secrets store. Build the image again with the store's OS CA. |

@@ -337,7 +337,7 @@ _Underlying type:_ _string_
 MachinePhase is where a Machine is in its life.
 
 _Validation:_
-- Enum: [Pending Maintenance Installing Running Updating Removing Failed]
+- Enum: [Pending Maintenance Installing Running Updating Removing Unreachable Failed]
 
 _Appears in:_
 - [MachineStatus](#machinestatus)
@@ -350,6 +350,7 @@ _Appears in:_
 | `Running` |  |
 | `Updating` |  |
 | `Removing` |  |
+| `Unreachable` | MachineUnreachable is a Machine whose node the controller could not reach, or that answered<br />as another node, when it last tried; its other status is what it last read.<br /> |
 | `Failed` |  |
 
 
@@ -467,7 +468,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `observedGeneration` _integer_ | ObservedGeneration is the generation of the spec the status describes. |  | Optional: \{\} <br /> |
-| `phase` _[MachinePhase](#machinephase)_ | Phase is where the machine is in its life. |  | Enum: [Pending Maintenance Installing Running Updating Removing Failed] <br />Optional: \{\} <br /> |
+| `phase` _[MachinePhase](#machinephase)_ | Phase is where the machine is in its life. |  | Enum: [Pending Maintenance Installing Running Updating Removing Unreachable Failed] <br />Optional: \{\} <br /> |
 | `os` _[MachineOS](#machineos)_ | OS is what the node reports about its system. |  | Optional: \{\} <br /> |
 | `config` _[MachineConfigVersions](#machineconfigversions)_ | Config are the versions of the node's config. |  | Optional: \{\} <br /> |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#condition-v1-meta) array_ | Conditions are the machine's conditions, such as Ready, UpToDate, AddressKnown and<br />Installed. |  | Optional: \{\} <br /> |

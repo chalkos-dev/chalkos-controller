@@ -149,8 +149,8 @@ status:
     - {type: UpToDate, status: "True", reason: UpToDate, lastTransitionTime: "2026-12-07T10:00:00Z"}
 ```
 
-`phase` is one of `Pending`, `Maintenance`, `Installing`, `Running`, `Updating`, `Removing` and
-`Failed`. The config versions are hashes of the node's documents, with each secret value replaced by
+`phase` is one of `Pending`, `Maintenance`, `Installing`, `Running`, `Updating`, `Removing`,
+`Unreachable` and `Failed`. The config versions are hashes of the node's documents, with each secret value replaced by
 its hash. When `desired` equals `running`, the node runs its desired config.
 [What the controller reads from installed nodes](nodes.md#what-the-controller-reads-from-installed-nodes)
 lists every status field and condition the controller writes.
