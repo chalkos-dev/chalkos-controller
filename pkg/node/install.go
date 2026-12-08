@@ -103,7 +103,7 @@ type InstallRequest struct {
 func Install(ctx context.Context, r InstallRequest) error {
 	var docs []config.Document
 	fail := func(reason string, permanent bool, err error) error {
-		return &Error{Reason: reason, Permanent: permanent, Message: scrub(err.Error(), docs)}
+		return &Error{Reason: reason, Permanent: permanent, Message: Scrub(err.Error(), docs)}
 	}
 	now := time.Now()
 	if err := sdk.IssuableName(r.Secrets, r.Node, now); err != nil {
@@ -178,7 +178,7 @@ func Install(ctx context.Context, r InstallRequest) error {
 	}
 	for _, w := range warnings {
 		if r.Warn != nil {
-			r.Warn(scrub(w, docs))
+			r.Warn(Scrub(w, docs))
 		}
 	}
 	d, resolved, err := r.Cluster.Delivery(ctx, r.Node, ct)
@@ -233,10 +233,10 @@ func presentedFingerprint(ctx context.Context, addr, want string, cert *tls.Cert
 	return conn.Fingerprint()
 }
 
-// scrub replaces each value of the Secrets among docs that msg holds with <redacted>, as it is
+// Scrub replaces each value of the Secrets among docs that msg holds with <redacted>, as it is
 // and as Go's %q and JSON escape it inside quotes, longest first, so an error that quotes a value
 // carries it into no Machine's status and no event.
-func scrub(msg string, docs []config.Document) string {
+func Scrub(msg string, docs []config.Document) string {
 	var values []string
 	for _, keys := range config.Documents(docs).Secrets() {
 		for _, v := range keys {

@@ -14,9 +14,9 @@ func TestScrubRedactsSecretValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := scrub(`field "x": "s3cret-longer" and "s3cret" are invalid`, docs)
+	got := Scrub(`field "x": "s3cret-longer" and "s3cret" are invalid`, docs)
 	if want := `field "x": "<redacted>" and "<redacted>" are invalid`; got != want {
-		t.Errorf("scrub = %q, want %q", got, want)
+		t.Errorf("Scrub = %q, want %q", got, want)
 	}
 }
 
@@ -40,8 +40,8 @@ func TestScrubRedactsQuotedValues(t *testing.T) {
 	for _, v := range []string{pem, odd} {
 		for _, form := range []string{v, inner(strconv.Quote(v)), jsonOf(v)} {
 			msg := "invalid value " + form + " here"
-			if got := scrub(msg, docs); got != "invalid value <redacted> here" {
-				t.Errorf("scrub(%q) = %q", msg, got)
+			if got := Scrub(msg, docs); got != "invalid value <redacted> here" {
+				t.Errorf("Scrub(%q) = %q", msg, got)
 			}
 		}
 	}
