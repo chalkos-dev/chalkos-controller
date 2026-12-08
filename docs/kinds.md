@@ -23,8 +23,8 @@ MachineConfigs of that fleet. A second fleet goes into a namespace of its own.
 The controller creates the Machines of a pool's inline machines, and writes each cluster's members
 and each machine's desired config version; [How the controller reads a fleet](fleet.md) describes
 how. It keeps each fleet's secrets in a Kubernetes Secret, which
-[How the controller keeps secrets and reaches nodes](nodes.md) describes. It does not reach nodes
-yet. The CRDs are in `config/crd/`, and `kubectl apply -f config/crd/`
+[How the controller keeps secrets and reaches nodes](nodes.md) describes along with what it reads
+from installed nodes. The CRDs are in `config/crd/`, and `kubectl apply -f config/crd/`
 installs them. The controller's ClusterRole is in `config/rbac/`. The [API reference](reference/api.md)
 lists every field of the five kinds.
 
@@ -145,12 +145,14 @@ status:
     trustGeneration: 7
   config: {running: "sha256:c2…", desired: "sha256:c2…"}
   conditions:
-    - {type: UpToDate, status: "True", reason: Converged, lastTransitionTime: "2026-12-07T10:00:00Z"}
+    - {type: UpToDate, status: "True", reason: UpToDate, lastTransitionTime: "2026-12-07T10:00:00Z"}
 ```
 
 `phase` is one of `Pending`, `Maintenance`, `Installing`, `Running`, `Updating`, `Removing` and
 `Failed`. The config versions are hashes of the node's documents, with each secret value replaced by
 its hash. When `desired` equals `running`, the node runs its desired config.
+[What the controller reads from installed nodes](nodes.md#what-the-controller-reads-from-installed-nodes)
+lists every status field and condition the controller writes.
 
 ```text
 $ kubectl get cmach -n fleet-prod

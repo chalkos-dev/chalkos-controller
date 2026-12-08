@@ -6,9 +6,9 @@ description: "How the chalkos controller builds a fleet from the objects of a na
 # How the controller reads a fleet
 
 The controller reads a fleet the way chalkctl does. It builds the same set of fleet documents with
-chalkos's fleet package. The documents come from the objects of a namespace instead of files. The
-controller does not dial nodes yet: it writes what the fleet gives each cluster and each machine,
-and that is all.
+chalkos's fleet package. The documents come from the objects of a namespace instead of files.
+[How the controller keeps secrets and reaches nodes](nodes.md) describes what it does with the
+nodes.
 
 ## One namespace, one fleet
 
@@ -138,12 +138,11 @@ not have. A source that names one of them, or a Secret or key the namespace lack
 empty with the reason `SecretSources`. The controller tries such a node again every minute, so a
 Secret created after the fleet's objects is picked up without another change.
 
-Until the controller reads the config a node runs, each Machine's `UpToDate` condition is
-`Unknown`, and its reason says why:
+When the controller cannot say which config a node should run, the Machine's `UpToDate` condition
+is `Unknown`, and its reason says why:
 
 | Reason | Meaning |
 |---|---|
-| `NotObserved` | `desired` is set; the controller does not read the node's running config yet. |
 | `SecretSources` | A Secret source of the config does not resolve: it names a provider other than `kubernetes://` or a Secret or key the namespace lacks, or the Secret cannot be read. The message names the source and the error, and `desired` stays empty. |
 | `NodeConfigFailed` | The node's config does not build. The message gives the error, and the Cluster turns `Ready=False` with the same reason. |
 | `BuildFailed` | The namespace's objects build no fleet. `desired` keeps the last version the controller computed. |
