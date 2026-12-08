@@ -15,6 +15,7 @@ import (
 	enginekube "github.com/chalkos-dev/chalkos/pkg/sdk/engine/kube"
 	"github.com/chalkos-dev/chalkos/pkg/sdk/secretsource"
 	secretsourcekube "github.com/chalkos-dev/chalkos/pkg/sdk/secretsource/kube"
+	"github.com/chalkos-dev/chalkos/pkg/strs"
 	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -52,7 +53,15 @@ const (
 	ReasonSecretSources = "SecretSources"
 	// ReasonLeaseHeld: another executor, such as chalkctl --here, holds the cluster's Lease.
 	ReasonLeaseHeld = "LeaseHeld"
+	// ReasonDesiredUnknown: the desired image or config of a node is not known, as while its
+	// pool's image or a Secret source does not answer, so the controller neither starts nor
+	// stops a run.
+	ReasonDesiredUnknown = "DesiredUnknown"
 )
+
+// startRetry is how soon the Cluster reconciler tries again a start the run manager refused, as
+// one before the manager runs.
+const startRetry = 10 * time.Second
 
 // AnnotationAbandonRun on a Cluster names the ID of an unfinished run, as one chalkctl left, that
 // the operator abandons: the controller treats it as over and starts a new run in its place.
@@ -208,13 +217,14 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		}
 		rm := runs.Member{Name: name, Locked: p.Spec.Machines[name].Locked, DesiredConfig: version, DesiredImage: rootHash}
 		if m, ok := machines[name]; ok {
-			rm.Reached, rm.Observed = reached(m), r.Observations.At(client.ObjectKeyFromObject(m))
+			rm.Reached = reached(m)
 			if m.Status.Config != nil {
 				rm.Config = m.Status.Config.Running
 			}
 			if m.Status.OS != nil {
 				rm.Image = m.Status.OS.RootHash
 			}
+			rm.Observed = r.Observations.At(client.ObjectKeyFromObject(m), rm.Config, rm.Image)
 		}
 		runMembers = append(runMembers, rm)
 		// A Machine of the pool's inline machines that the MachinePool reconciler has not created
@@ -288,6 +298,17 @@ func (r *ClusterReconciler) decide(ctx context.Context, c *v1.Cluster, f *v1.Fle
 	s.Attempt = attemptOf(at, lastErr)
 	var initialized metav1.Condition
 	s.BringUp, initialized = r.bringUp(ctx, f, dc)
+	// An unknown desired value changes the target, which would stop a run that is not stale, or
+	// start one for a node whose image or config may not drift at all.
+	if unknown := desiredUnknown(members); len(unknown) > 0 {
+		p := metav1.Condition{Type: v1.ConditionProgressing, Status: metav1.ConditionFalse, Reason: ReasonDesiredUnknown,
+			Message: fmt.Sprintf("the desired image or config of %s is not known yet; the controller decides once it is", strs.And(unknown))}
+		if s.Active != nil {
+			p.Status, p.Reason = metav1.ConditionTrue, runs.ReasonRunning
+			p.Message = fmt.Sprintf("a run changes the cluster's nodes; the desired image or config of %s is not known yet, so the controller lets it go on", strs.And(unknown))
+		}
+		return readRetry, r.runConditions(ctx, c, p, initialized)
+	}
 	d := runs.Decide(s)
 	p := metav1.Condition{Type: v1.ConditionProgressing, Status: metav1.ConditionFalse, Reason: d.Reason, Message: d.Message}
 	after := time.Duration(0)
@@ -299,9 +320,11 @@ func (r *ClusterReconciler) decide(ctx context.Context, c *v1.Cluster, f *v1.Fle
 			after = r.LeaseRetry - time.Since(at)
 			break
 		}
-		if r.Runs.Run(key, d.Job) {
-			p.Status = metav1.ConditionTrue
+		if !r.Runs.Run(key, d.Job) {
+			after = startRetry
+			break
 		}
+		p.Status = metav1.ConditionTrue
 	case runs.Stop:
 		r.Runs.Stop(key)
 		p.Status = metav1.ConditionTrue
@@ -314,6 +337,17 @@ func (r *ClusterReconciler) decide(ctx context.Context, c *v1.Cluster, f *v1.Fle
 		after = r.Resync
 	}
 	return after, r.runConditions(ctx, c, p, initialized)
+}
+
+// desiredUnknown are the members whose desired image or config is not known.
+func desiredUnknown(members []runs.Member) []string {
+	var unknown []string
+	for _, m := range members {
+		if m.DesiredImage == "" || m.DesiredConfig == "" {
+			unknown = append(unknown, m.Name)
+		}
+	}
+	return unknown
 }
 
 // attemptOf is the attempt of the job that ended at with err, when it failed before the engine

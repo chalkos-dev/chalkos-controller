@@ -76,12 +76,20 @@ func (x *Runner) Execute(ctx context.Context, key client.ObjectKey, job runs.Job
 	log := ctrl.LoggerFrom(ctx).WithValues("cluster", key.String())
 	var c v1.Cluster
 	if err := x.Reader.Get(ctx, key, &c); err != nil {
-		return client.IgnoreNotFound(err)
+		if err = client.IgnoreNotFound(err); err != nil {
+			return &notStarted{err: err, msg: err.Error()}
+		}
+		return nil
 	}
 	lease := &enginekube.Lease{Client: x.Client, Key: client.ObjectKey{Namespace: key.Namespace, Name: enginekube.LeaseName(key.Name)},
 		Holder: x.Executor, Duration: x.LeaseDuration}
-	if err := lease.Acquire(ctx); err != nil {
+	// A Lease another executor holds is tried again after the Cluster reconciler's LeaseRetry;
+	// any other failure waits as a job that failed to start.
+	var held *enginekube.HeldError
+	if err := lease.Acquire(ctx); errors.As(err, &held) {
 		return err
+	} else if err != nil {
+		return &notStarted{err: err, msg: err.Error()}
 	}
 	ctx, keep := lease.Keep(ctx)
 	defer func() {
@@ -127,7 +135,7 @@ func (x *Runner) ended(c *v1.Cluster, rec *engine.Record, err error, redact func
 	case rec.State == engine.Succeeded:
 		x.Recorder.Eventf(c, nil, corev1.EventTypeNormal, "RunSucceeded", "Run", "run %s succeeded", rec.ID)
 	case rec.State == engine.Stopped:
-		x.Recorder.Eventf(c, nil, corev1.EventTypeNormal, "RunStopped", "Run", "run %s stopped at a safe point (%s)", rec.ID, rec.Reason)
+		x.Recorder.Eventf(c, nil, corev1.EventTypeNormal, "RunStopped", "Run", "%s", redact(fmt.Sprintf("run %s stopped at a safe point (%s)", rec.ID, rec.Reason)))
 	case rec.State == engine.FencedOut:
 		warn("RunFenced", "run %s was fenced out: a node accepted the newer token %s", rec.ID, rec.Reason)
 	case rec.State == engine.RolledBack:
@@ -193,7 +201,6 @@ func (x *Runner) env(ctx context.Context, c *v1.Cluster, job runs.Job, lease *en
 		Secrets: &secrets, SecretsName: store.Name(), UpdateSecrets: x.updateSecrets(f),
 		Store: &enginekube.RunStore{
 			Client: x.Client, Reader: x.Reader, Key: client.ObjectKeyFromObject(c), Target: job.Target, Redact: redact,
-			OnTrail: func(e engine.TrailEntry) { log.Info(e.Line, "node", e.Node, "step", e.Step) },
 			// The record OnSave hears is redacted, so no Secret value reaches a Machine's status.
 			OnSave: func(ctx context.Context, rec *engine.Record) {
 				if rec.ID != "" {
@@ -203,6 +210,7 @@ func (x *Runner) env(ctx context.Context, c *v1.Cluster, job runs.Job, lease *en
 			},
 		},
 		Lease: lease, Executor: x.Executor, Rollout: fc.RolloutOf(job.Nodes), Poll: x.Poll,
+		// Say hears every line of the run, those of its trail too, which the record counts.
 		Say:  func(format string, args ...any) { log.Info(redact(fmt.Sprintf(format, args...))) },
 		Warn: func(format string, args ...any) { log.Info(redact(fmt.Sprintf(format, args...)), "warning", true) },
 	}

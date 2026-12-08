@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
@@ -55,6 +56,14 @@ func TestATagIsPinnedUntilResolvedAgain(t *testing.T) {
 
 	second := digestOf(nodetest.Push(t, tag, otherRootHash))
 	eventually(t, pinnedTo(t, ns, tag, first, controllers.ReasonTagMoved, nodetest.RootHash))
+	// The message names both digests by their first 12 hex characters.
+	var f v1.Fleet
+	if err := get(t, ns, "f", &f); err != nil {
+		t.Fatal(err)
+	}
+	if c := meta.FindStatusCondition(f.Status.Conditions, controllers.ConditionImagesPinned); !strings.Contains(c.Message, second[:19]+"…") || !strings.Contains(c.Message, first[:19]+"…") {
+		t.Errorf("ImagesPinned = %q, want %s… and %s…", c.Message, second[:19], first[:19])
+	}
 	eventually(t, func() error { return event(t, ns, "f", "TagMoved") })
 
 	update(t, ns, "f", &v1.Fleet{}, func(f *v1.Fleet) {

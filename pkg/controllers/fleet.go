@@ -116,7 +116,8 @@ func (r *FleetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	if err := patchStatus(ctx, r.Client, &f, client.MergeFrom(before), before.Status, f.Status); err != nil {
 		return ctrl.Result{}, err
 	}
-	if resolve {
+	// A resolve that could not read every image is asked for again by the annotation it keeps.
+	if resolve && images.Reason != ReasonImagesUnread {
 		if err := r.resolved(ctx, &f); err != nil {
 			return ctrl.Result{}, err
 		}

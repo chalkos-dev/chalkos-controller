@@ -234,8 +234,9 @@ func presentedFingerprint(ctx context.Context, addr, want string, cert *tls.Cert
 }
 
 // Scrub replaces each value of the Secrets among docs that msg holds with <redacted>, as it is
-// and as Go's %q and JSON escape it inside quotes, longest first, so an error that quotes a value
-// carries it into no Machine's status and no event.
+// and as Go's %q and JSON escape it inside quotes, so an error that quotes a value carries it
+// into no Machine's status and no event. Values that overlap or touch in msg become one
+// <redacted>, so no part of either is left.
 func Scrub(msg string, docs []config.Document) string {
 	var values []string
 	for _, keys := range config.Documents(docs).Secrets() {
@@ -255,13 +256,32 @@ func Scrub(msg string, docs []config.Document) string {
 			}
 		}
 	}
-	// One pass, longest value first, so no value is replaced inside a placeholder.
-	slices.SortFunc(values, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
-	pairs := make([]string, 0, 2*len(values))
+	// Every occurrence of every value, as a span [start, end) of msg.
+	var spans [][2]int
 	for _, v := range values {
-		pairs = append(pairs, v, "<redacted>")
+		for i := 0; ; {
+			j := strings.Index(msg[i:], v)
+			if j < 0 {
+				break
+			}
+			spans = append(spans, [2]int{i + j, i + j + len(v)})
+			i += j + 1
+		}
 	}
-	return strings.NewReplacer(pairs...).Replace(msg)
+	slices.SortFunc(spans, func(a, b [2]int) int { return cmp.Compare(a[0], b[0]) })
+	var out strings.Builder
+	at := 0
+	for i := 0; i < len(spans); {
+		start, end := spans[i][0], spans[i][1]
+		for i++; i < len(spans) && spans[i][0] <= end; i++ {
+			end = max(end, spans[i][1])
+		}
+		out.WriteString(msg[at:start])
+		out.WriteString("<redacted>")
+		at = end
+	}
+	out.WriteString(msg[at:])
+	return out.String()
 }
 
 // unquoted is s without its first and last byte, the quotes around a quoted string.

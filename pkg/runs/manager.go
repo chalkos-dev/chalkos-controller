@@ -22,11 +22,14 @@ type Manager struct {
 	// Ended, when set, hears each job that ended, as the Cluster reconciler's channel does.
 	Ended func(key client.ObjectKey, err error)
 
-	mu   sync.Mutex
-	ctx  context.Context
-	jobs map[client.ObjectKey]*running
-	last map[client.ObjectKey]ended
-	wg   sync.WaitGroup
+	mu  sync.Mutex
+	ctx context.Context
+	// stopped is set once Start waits for the jobs, after which Run starts none: a job it added
+	// then could start after the wait ended.
+	stopped bool
+	jobs    map[client.ObjectKey]*running
+	last    map[client.ObjectKey]ended
+	wg      sync.WaitGroup
 }
 
 type running struct {
@@ -50,6 +53,9 @@ func (m *Manager) Start(ctx context.Context) error {
 	m.ctx = ctx
 	m.mu.Unlock()
 	<-ctx.Done()
+	m.mu.Lock()
+	m.stopped = true
+	m.mu.Unlock()
 	m.wg.Wait()
 	return nil
 }
@@ -59,7 +65,7 @@ func (m *Manager) Start(ctx context.Context) error {
 func (m *Manager) Run(key client.ObjectKey, job Job) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.ctx == nil || m.ctx.Err() != nil {
+	if m.ctx == nil || m.stopped || m.ctx.Err() != nil {
 		return false
 	}
 	if _, ok := m.jobs[key]; ok {
