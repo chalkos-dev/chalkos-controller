@@ -1,31 +1,91 @@
 package controllers
 
 import (
+	"cmp"
 	"context"
+	"errors"
+	"fmt"
+	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
+	"github.com/chalkos-dev/chalkos/pkg/sdk"
+
+	"github.com/chalkos-dev/chalkos-controller/pkg/node"
+	"github.com/chalkos-dev/chalkos-controller/pkg/secretstore"
 )
 
+// +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=fleets;machines;machinepools,verbs=get;list;watch
+// +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machines,verbs=patch
+// +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machines/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=get
+
+// Reasons of a Machine's AddressKnown, Installed and Ready conditions.
+const (
+	// ReasonAddress: the machine has an address.
+	ReasonAddress = "Address"
+	// ReasonNoAddress: the machine has no address yet.
+	ReasonNoAddress = "NoAddress"
+	// ReasonNoCluster: the machine's pool does not exist, so it belongs to no cluster.
+	ReasonNoCluster = "NoCluster"
+	// ReasonNoFleet: the namespace holds no Fleet, or several.
+	ReasonNoFleet = "NoFleet"
+	// ReasonNoSecrets: the fleet's secrets store cannot be read.
+	ReasonNoSecrets = "NoSecrets"
+	// ReasonReachable: the installed node answers with its node certificate.
+	ReasonReachable = "Reachable"
+	// ReasonUnreachable: the node does not answer, or not as a node of the fleet.
+	ReasonUnreachable = "Unreachable"
+	// ReasonOtherNode: the node at the address is another node of the fleet.
+	ReasonOtherNode = "OtherNode"
+	// ReasonInstalled: the node runs chalkos in normal mode.
+	ReasonInstalled = "Installed"
+	// ReasonNotInstalled: the node waits in maintenance mode.
+	ReasonNotInstalled = "NotInstalled"
+	// ReasonSecretsBehind: the node holds a newer trust generation than the secrets store.
+	ReasonSecretsBehind = "SecretsBehind"
+)
+
+// Timing is how often and how long the Machine reconciler works on nodes.
+type Timing struct {
+	// Observe is how often it reads an installed node; Retry how soon it tries again a node it
+	// could not reach or a secrets store it could not read.
+	Observe, Retry time.Duration
+	// Call bounds a read of a node's status.
+	Call time.Duration
+	// Concurrency is how many Machines it works on at once.
+	Concurrency int
+}
+
 // MachineReconciler labels each Machine with its cluster, fleet.chalkos.dev/cluster, from its
-// pool's clusterRef: a Machine written by hand as well as one its pool created. A Machine whose pool
-// does not exist loses the label.
+// pool's clusterRef: a Machine written by hand as well as one its pool created. A Machine whose
+// pool does not exist loses the label. It reads the node at the Machine's address into its
+// status: the image and config it runs, its certificate's expiry and its trust generation. Nodes
+// do not push, so it reads each node again every Timing.Observe.
 type MachineReconciler struct {
 	Client client.Client
+	// SecretReader reads the fleet's secrets store past the cache: the manager's API reader.
+	SecretReader client.Reader
+	Timing       Timing
 }
 
 // SetupWithManager registers the reconciler. It runs for a change of a Machine's spec or labels,
-// and for each Machine of a pool when the pool changes.
+// for each Machine of a pool when the pool changes, and again after each Timing interval.
 func (r *MachineReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("machine").
+		WithOptions(controller.Options{MaxConcurrentReconciles: max(r.Timing.Concurrency, 1)}).
 		For(&v1.Machine{}, builder.WithPredicates(predicate.Or[client.Object](predicate.GenerationChangedPredicate{}, predicate.LabelChangedPredicate{}))).
 		Watches(&v1.MachinePool{}, handler.EnqueueRequestsFromMapFunc(r.members), specChanged).
 		Complete(r)
@@ -47,23 +107,32 @@ func (r *MachineReconciler) members(ctx context.Context, o client.Object) []reco
 	return out
 }
 
-// Reconcile sets the Machine's cluster label to its pool's cluster.
+// Reconcile sets the Machine's cluster label, then reads its node.
 func (r *MachineReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var m v1.Machine
 	if err := r.Client.Get(ctx, req.NamespacedName, &m); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	if changed, err := r.label(ctx, &m); err != nil || changed {
+		// A changed label runs the reconciler again.
+		return ctrl.Result{}, err
+	}
+	return r.observe(ctx, &m)
+}
+
+// label sets the Machine's cluster label to its pool's cluster and reports whether it changed it.
+func (r *MachineReconciler) label(ctx context.Context, m *v1.Machine) (bool, error) {
 	var pool v1.MachinePool
 	cluster := ""
 	switch err := r.Client.Get(ctx, client.ObjectKey{Namespace: m.Namespace, Name: m.Spec.PoolRef.Name}, &pool); {
 	case err == nil:
 		cluster = pool.Spec.ClusterRef.Name
 	case !apierrors.IsNotFound(err):
-		return ctrl.Result{}, err
+		return false, err
 	}
 	have, ok := m.Labels[v1.LabelCluster]
 	if have == cluster && ok == (cluster != "") {
-		return ctrl.Result{}, nil
+		return false, nil
 	}
 	before := m.DeepCopy()
 	if cluster == "" {
@@ -74,5 +143,125 @@ func (r *MachineReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		}
 		m.Labels[v1.LabelCluster] = cluster
 	}
-	return ctrl.Result{}, r.Client.Patch(ctx, &m, client.MergeFrom(before))
+	return true, r.Client.Patch(ctx, m, client.MergeFrom(before))
+}
+
+// observe reads the Machine's node into its status.
+func (r *MachineReconciler) observe(ctx context.Context, m *v1.Machine) (ctrl.Result, error) {
+	key := client.ObjectKeyFromObject(m)
+	if m.Spec.Address == "" {
+		return ctrl.Result{}, r.setStatus(ctx, key, func(m *v1.Machine) {
+			m.Status.Phase = cmp.Or(m.Status.Phase, v1.MachinePending)
+			condition(m, v1.ConditionAddressKnown, metav1.ConditionFalse, ReasonNoAddress, "the machine has no address yet")
+		})
+	}
+	again := ctrl.Result{RequeueAfter: r.Timing.Retry}
+	notReady := func(reason, msg string) error {
+		return r.setStatus(ctx, key, func(m *v1.Machine) {
+			m.Status.Phase = cmp.Or(m.Status.Phase, v1.MachinePending)
+			condition(m, v1.ConditionAddressKnown, metav1.ConditionTrue, ReasonAddress, "the machine has an address")
+			condition(m, v1.ConditionReady, metav1.ConditionFalse, reason, msg)
+		})
+	}
+	cluster := m.Labels[v1.LabelCluster]
+	if cluster == "" {
+		return ctrl.Result{}, notReady(ReasonNoCluster, fmt.Sprintf("the MachinePool %s does not exist, so the machine belongs to no cluster", m.Spec.PoolRef.Name))
+	}
+	f, msg, err := r.fleet(ctx, m.Namespace)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if f == nil {
+		return again, notReady(ReasonNoFleet, msg)
+	}
+	store, err := secretstore.Load(ctx, r.SecretReader, f)
+	if err != nil {
+		return again, notReady(ReasonNoSecrets, err.Error())
+	}
+	// The admin certificate serves this reconcile alone and stays in memory.
+	cert, err := sdk.AdminCertificate(store.Secrets, node.ClientName, time.Now())
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	octx, cancel := context.WithTimeout(ctx, r.Timing.Call)
+	o, err := node.Observe(octx, m.Spec.Address, store.Secrets, cluster, m.Name, cert)
+	cancel()
+	switch {
+	case err == nil:
+		return ctrl.Result{RequeueAfter: r.Timing.Observe}, r.observed(ctx, key, o, store.Secrets.TrustGeneration)
+	case errors.Is(err, sdk.ErrOtherNode):
+		return ctrl.Result{RequeueAfter: r.Timing.Observe}, notReady(ReasonOtherNode, err.Error())
+	case !errors.Is(err, sdk.ErrNotInstalled):
+		return again, notReady(ReasonUnreachable, err.Error())
+	}
+	return again, r.setStatus(ctx, key, func(m *v1.Machine) {
+		m.Status.Phase = v1.MachineMaintenance
+		condition(m, v1.ConditionAddressKnown, metav1.ConditionTrue, ReasonAddress, "the machine has an address")
+		condition(m, v1.ConditionInstalled, metav1.ConditionFalse, ReasonNotInstalled, "the node waits in maintenance mode")
+		condition(m, v1.ConditionReady, metav1.ConditionFalse, ReasonNotInstalled, "the node waits in maintenance mode")
+	})
+}
+
+// fleet is the one Fleet of the namespace; without one, msg says why.
+func (r *MachineReconciler) fleet(ctx context.Context, ns string) (f *v1.Fleet, msg string, err error) {
+	var l v1.FleetList
+	if err := r.Client.List(ctx, &l, client.InNamespace(ns)); err != nil {
+		return nil, "", err
+	}
+	if len(l.Items) != 1 {
+		return nil, fmt.Sprintf("the namespace holds %d Fleets; a namespace holds exactly one", len(l.Items)), nil
+	}
+	return &l.Items[0], "", nil
+}
+
+// observed writes what the installed node reported. store is the secrets store's trust
+// generation: a node that holds a newer one was reached with an older copy of the store.
+func (r *MachineReconciler) observed(ctx context.Context, key client.ObjectKey, o node.Observation, store uint64) error {
+	return r.setStatus(ctx, key, func(m *v1.Machine) {
+		m.Status.Phase = v1.MachineRunning
+		if m.Status.OS == nil {
+			m.Status.OS = &v1.MachineOS{}
+		}
+		mos := m.Status.OS
+		mos.RootHash, mos.StagedRootHash, mos.TrustGeneration = o.RootHash, o.StagedRootHash, int64(o.TrustGeneration)
+		mos.CertificateNotAfter = nil
+		if !o.CertificateNotAfter.IsZero() {
+			t := metav1.NewTime(o.CertificateNotAfter).Rfc3339Copy()
+			mos.CertificateNotAfter = &t
+		}
+		if m.Status.Config == nil {
+			m.Status.Config = &v1.MachineConfigVersions{}
+		}
+		m.Status.Config.Running, m.Status.Config.Staged = o.Running, o.Staged
+		condition(m, v1.ConditionAddressKnown, metav1.ConditionTrue, ReasonAddress, "the machine has an address")
+		condition(m, v1.ConditionInstalled, metav1.ConditionTrue, ReasonInstalled, "the node runs chalkos in normal mode")
+		if o.TrustGeneration > store {
+			condition(m, v1.ConditionReady, metav1.ConditionFalse, ReasonSecretsBehind, fmt.Sprintf(
+				"the node holds trust generation %d, newer than the secrets store's %d: the store is an older copy; restore the newer one", o.TrustGeneration, store))
+		} else {
+			condition(m, v1.ConditionReady, metav1.ConditionTrue, ReasonReachable, "the node answers with its node certificate")
+		}
+		if desiredKnown(m) {
+			meta.SetStatusCondition(&m.Status.Conditions, upToDate(m))
+		}
+	})
+}
+
+// setStatus reads the Machine again, changes its status with change and writes it unless it
+// stays the same, again after a conflict.
+func (r *MachineReconciler) setStatus(ctx context.Context, key client.ObjectKey, change func(*v1.Machine)) error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var m v1.Machine
+		if err := r.Client.Get(ctx, key, &m); err != nil {
+			return client.IgnoreNotFound(err)
+		}
+		before := m.DeepCopy()
+		change(&m)
+		return patchStatus(ctx, r.Client, &m, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}), before.Status, m.Status)
+	})
+}
+
+// condition sets a condition of the Machine at its generation.
+func condition(m *v1.Machine, typ string, status metav1.ConditionStatus, reason, msg string) {
+	meta.SetStatusCondition(&m.Status.Conditions, metav1.Condition{Type: typ, Status: status, Reason: reason, Message: msg, ObservedGeneration: m.Generation})
 }

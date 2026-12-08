@@ -1,5 +1,5 @@
 // Package controllers holds the controller's reconcilers: MachinePool, which creates the Machines
-// of a pool's inline machines; Machine, which labels each Machine with its cluster; Cluster,
+// of a pool's inline machines; Machine, which labels each Machine with its cluster and reads its node into its status; Cluster,
 // which builds its namespace's fleet and writes the members and desired config versions it gives;
 // and Fleet, which says whether the namespace's objects build a fleet.
 package controllers

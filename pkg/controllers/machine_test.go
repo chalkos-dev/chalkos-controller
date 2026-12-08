@@ -1,0 +1,109 @@
+package controllers_test
+
+import (
+	"fmt"
+	"testing"
+	"time"
+
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
+
+	"github.com/chalkos-dev/chalkos-controller/pkg/controllers"
+	"github.com/chalkos-dev/chalkos-controller/pkg/node/nodetest"
+)
+
+// condition checks a condition of conditions.
+func condition(conditions []metav1.Condition, typ string, status metav1.ConditionStatus, reason string) error {
+	c := meta.FindStatusCondition(conditions, typ)
+	if c == nil || c.Status != status || c.Reason != reason {
+		return fmt.Errorf("%s = %+v, want %s %s", typ, c, status, reason)
+	}
+	return nil
+}
+
+// machine reads the Machine of ns and checks it with check.
+func machine(t *testing.T, ns, name string, check func(m *v1.Machine) error) error {
+	var m v1.Machine
+	if err := get(t, ns, name, &m); err != nil {
+		return err
+	}
+	if err := check(&m); err != nil {
+		return fmt.Errorf("Machine %s: %w", name, err)
+	}
+	return nil
+}
+
+// TestObserveAnInstalledNode reads an installed node into its Machine: the image it runs, its
+// certificate's expiry, and UpToDate unknown while the node reports no running config.
+func TestObserveAnInstalledNode(t *testing.T) {
+	ns := namespace(t)
+	secrets := nodetest.Secrets(t, "c")
+	n := nodetest.Installed(t, secrets, "c", "n1")
+	create(t, ns,
+		storeSecret(t, "site-secrets", secrets), withStore(fleetObj("f"), "site-secrets"),
+		&v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "c"}},
+		machineConfig("a", secretDoc("a")), machineConfig("c", secretDoc("c")),
+		pool("p", map[string]v1.MachineSettings{"n1": {Address: n.Addr}}),
+	)
+	eventually(t, func() error {
+		return machine(t, ns, "n1", func(m *v1.Machine) error {
+			if m.Status.Phase != v1.MachineRunning || m.Status.OS == nil || m.Status.OS.RootHash != nodetest.RootHash ||
+				m.Status.OS.CertificateNotAfter == nil || !m.Status.OS.CertificateNotAfter.After(time.Now()) {
+				return fmt.Errorf("status = %+v, os %+v", m.Status, m.Status.OS)
+			}
+			if err := condition(m.Status.Conditions, v1.ConditionInstalled, metav1.ConditionTrue, controllers.ReasonInstalled); err != nil {
+				return err
+			}
+			if err := condition(m.Status.Conditions, v1.ConditionReady, metav1.ConditionTrue, controllers.ReasonReachable); err != nil {
+				return err
+			}
+			return condition(m.Status.Conditions, v1.ConditionUpToDate, metav1.ConditionUnknown, controllers.ReasonNotObserved)
+		})
+	})
+}
+
+// TestObserveNodesNotInstalledOrUnreachable makes a Machine whose node waits in maintenance mode
+// Maintenance, one whose node does not answer or is another node not ready, and one without an
+// address pending.
+func TestObserveNodesNotInstalledOrUnreachable(t *testing.T) {
+	ns := namespace(t)
+	secrets := nodetest.Secrets(t, "c")
+	maintenance := nodetest.Maintenance(t, secrets)
+	other := nodetest.Installed(t, secrets, "c", "n9")
+	create(t, ns,
+		storeSecret(t, "site-secrets", secrets), withStore(fleetObj("f"), "site-secrets"),
+		&v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "c"}},
+		machineConfig("a", secretDoc("a")), machineConfig("c", secretDoc("c")),
+		pool("p", map[string]v1.MachineSettings{
+			"n1": {Address: "127.0.0.1:1"}, "n2": {}, "n3": {Address: maintenance.Addr}, "n4": {Address: other.Addr},
+		}),
+	)
+	eventually(t, func() error {
+		if err := machine(t, ns, "n1", func(m *v1.Machine) error {
+			if m.Status.Phase != v1.MachinePending {
+				return fmt.Errorf("phase %s", m.Status.Phase)
+			}
+			return condition(m.Status.Conditions, v1.ConditionReady, metav1.ConditionFalse, controllers.ReasonUnreachable)
+		}); err != nil {
+			return err
+		}
+		if err := machine(t, ns, "n2", func(m *v1.Machine) error {
+			return condition(m.Status.Conditions, v1.ConditionAddressKnown, metav1.ConditionFalse, controllers.ReasonNoAddress)
+		}); err != nil {
+			return err
+		}
+		if err := machine(t, ns, "n3", func(m *v1.Machine) error {
+			if m.Status.Phase != v1.MachineMaintenance {
+				return fmt.Errorf("phase %s", m.Status.Phase)
+			}
+			return condition(m.Status.Conditions, v1.ConditionInstalled, metav1.ConditionFalse, controllers.ReasonNotInstalled)
+		}); err != nil {
+			return err
+		}
+		return machine(t, ns, "n4", func(m *v1.Machine) error {
+			return condition(m.Status.Conditions, v1.ConditionReady, metav1.ConditionFalse, controllers.ReasonOtherNode)
+		})
+	})
+}

@@ -31,8 +31,8 @@ const (
 	ReasonNotInCluster = "NotInCluster"
 	// ReasonNodeConfigFailed: of some nodes of the cluster no config builds.
 	ReasonNodeConfigFailed = "NodeConfigFailed"
-	// ReasonNotObserved: a Machine's desired config is known; the controller does not read the
-	// config its node runs yet.
+	// ReasonNotObserved: a Machine's desired config version is known, and the controller has not
+	// read the config its node runs.
 	ReasonNotObserved = "NotObserved"
 	// ReasonSecretSources: a Secret source of a Machine's config does not resolve, so its desired
 	// version is unknown: the source names a provider other than kubernetes://, or a Secret or
@@ -148,7 +148,8 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 
 // desired is the version of the config the controller would deliver to the node, as chalkctl
 // computes it: the hash of its documents, their Secret sources resolved by secrets, with every
-// Secret value replaced by the hash of that value. Without a version, reason and msg say why.
+// Secret value replaced by the hash of that value. Without a version, reason and msg say why; with
+// one, reason is ReasonNotObserved.
 func desired(fc *fleet.Cluster, node string, secrets secretsource.Resolver) (version, reason, msg string) {
 	nc, err := fc.Node(node)
 	if err != nil {
@@ -161,11 +162,12 @@ func desired(fc *fleet.Cluster, node string, secrets secretsource.Resolver) (ver
 	if err != nil {
 		return "", ReasonNodeConfigFailed, fmt.Sprintf("node %s: %v", node, err)
 	}
-	return e.Version, ReasonNotObserved, "the controller does not read the config the node runs yet"
+	return e.Version, ReasonNotObserved, ""
 }
 
-// machineStatus writes the Machine's desired config version, without version keeping the one
-// it has, and its UpToDate condition as unknown for the reason.
+// machineStatus writes the Machine's desired config version, without version keeping the one it
+// has, and its UpToDate condition: compared with the running version when the version is known,
+// unknown for the reason otherwise.
 func (r *ClusterReconciler) machineStatus(ctx context.Context, m *v1.Machine, version *string, reason, msg string) error {
 	before := m.DeepCopy()
 	if version != nil {
@@ -175,9 +177,12 @@ func (r *ClusterReconciler) machineStatus(ctx context.Context, m *v1.Machine, ve
 		m.Status.Config.Desired = *version
 	}
 	m.Status.ObservedGeneration = m.Generation
-	meta.SetStatusCondition(&m.Status.Conditions, metav1.Condition{
-		Type: v1.ConditionUpToDate, Status: metav1.ConditionUnknown, Reason: reason, Message: msg, ObservedGeneration: m.Generation,
-	})
+	cond := metav1.Condition{Type: v1.ConditionUpToDate, Status: metav1.ConditionUnknown, Reason: reason, Message: msg, ObservedGeneration: m.Generation}
+	if reason == ReasonNotObserved {
+		// The desired version is known: compare it with what the node runs.
+		cond = upToDate(m)
+	}
+	meta.SetStatusCondition(&m.Status.Conditions, cond)
 	return patchStatus(ctx, r.Client, m, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}), before.Status, m.Status)
 }
 

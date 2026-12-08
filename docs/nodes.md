@@ -1,12 +1,13 @@
 ---
 title: "How the controller keeps secrets and reaches nodes"
-description: "Where the chalkos controller keeps a fleet's secrets: the secrets store, a Kubernetes Secret it creates or one you name, and how it keeps the store in step with the fleet"
+description: "Where the chalkos controller keeps a fleet's secrets, how it keeps the store in step with the fleet, and what it reads from installed nodes into their Machines"
 ---
 
 # How the controller keeps secrets and reaches nodes
 
 The controller reaches nodes with the fleet's secrets, as chalkctl does with its secrets file. This
-page describes where the controller keeps them. It does not dial nodes yet.
+page describes where the controller keeps them and what it reads from installed nodes. It does not
+install nodes yet.
 
 ## The secrets store
 
@@ -138,3 +139,57 @@ change. A change to the fleet's objects fixes `SyncFailed`.
 $ kubectl get fleet site -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="SecretsReady")].message}'
 Cluster edge: the image k8s-metal cannot be read: GET https://registry.site.local/v2/chalkos/k8s-metal/manifests/v1: …
 ```
+
+## What the controller reads from installed nodes
+
+For each Machine with an address, the controller dials chalkd with an admin certificate it issues
+from the store's OS CA. The certificate lives for an hour and stays in the controller's memory.
+The controller verifies the node's certificate with the OS CA and the cluster's node CA, for the
+Machine's name, as `chalkctl status` does. It then reads the node's status into the Machine:
+
+```yaml
+status:
+  phase: Running
+  os:
+    rootHash: 3b0c51e2…          # the image the node runs
+    stagedRootHash: 8e41a0c7…    # the image it boots next, while an upgrade is staged
+    certificateNotAfter: "2027-12-07T10:00:00Z"
+    trustGeneration: 7
+  config: {running: d2935c0e…, staged: d2935c0e…, desired: d2935c0e…}
+  conditions:
+    - {type: AddressKnown, status: "True", reason: Address}
+    - {type: Installed, status: "True", reason: Installed}
+    - {type: Ready, status: "True", reason: Reachable}
+    - {type: UpToDate, status: "True", reason: UpToDate}
+```
+
+Nodes do not push. The controller reads every installed node again each `--observe-interval`
+(2 minutes by default), and a node it cannot reach each `--retry-interval` (30 seconds by
+default). `--node-call-timeout` (30 seconds) bounds one read, and `--machine-concurrency` (4) is
+how many Machines the controller works on at once.
+
+`UpToDate` compares the config the node runs with its desired config:
+
+| Status | Reason | Meaning |
+|---|---|---|
+| `True` | `UpToDate` | The node runs its desired config. |
+| `False` | `ConfigDrift` | The node runs another config. The message names both versions. |
+| `Unknown` | `NotObserved` | The controller has not read the config the node runs. |
+
+[Members and desired config versions](fleet.md#members-and-desired-config-versions) lists the
+reasons that leave `desired` unknown.
+
+`Ready` says whether the controller reaches the node:
+
+| Status | Reason | Meaning |
+|---|---|---|
+| `True` | `Reachable` | The node answers with its node certificate. |
+| `False` | `Unreachable` | The node does not answer, or presents a certificate the fleet's CAs did not issue. The message gives the error. |
+| `False` | `OtherNode` | The node at the address is another node of the fleet. |
+| `False` | `NotInstalled` | The node waits in maintenance mode. The Machine's phase is `Maintenance` and `Installed` is `False`. |
+| `False` | `SecretsBehind` | The node holds a newer trust generation than the store, so the store is an older copy. Restore the newer one. |
+| `False` | `NoCluster` | The Machine's pool does not exist. |
+| `False` | `NoFleet` | The namespace holds no Fleet, or several. |
+| `False` | `NoSecrets` | The secrets store cannot be read. The message gives the error. |
+
+A Machine without an address stays `Pending` with `AddressKnown=False`, reason `NoAddress`.

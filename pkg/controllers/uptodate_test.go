@@ -1,0 +1,44 @@
+package controllers
+
+import (
+	"testing"
+
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
+)
+
+func TestUpToDate(t *testing.T) {
+	for name, tc := range map[string]struct {
+		running, desired string
+		status           metav1.ConditionStatus
+		reason           string
+	}{
+		"not read": {"", "d1", metav1.ConditionUnknown, ReasonNotObserved},
+		"the same": {"d1", "d1", metav1.ConditionTrue, ReasonUpToDate},
+		"drift":    {"d0", "d1", metav1.ConditionFalse, ReasonConfigDrift},
+	} {
+		m := &v1.Machine{Status: v1.MachineStatus{Config: &v1.MachineConfigVersions{Running: tc.running, Desired: tc.desired}}}
+		if c := upToDate(m); c.Type != v1.ConditionUpToDate || c.Status != tc.status || c.Reason != tc.reason {
+			t.Errorf("%s: UpToDate = %+v", name, c)
+		}
+	}
+}
+
+// TestDesiredKnown leaves UpToDate to the Cluster reconciler while it says why the desired
+// version is unknown.
+func TestDesiredKnown(t *testing.T) {
+	m := &v1.Machine{Status: v1.MachineStatus{Config: &v1.MachineConfigVersions{Desired: "d1"}}}
+	if desiredKnown(m) {
+		t.Error("known without an UpToDate condition")
+	}
+	meta.SetStatusCondition(&m.Status.Conditions, metav1.Condition{Type: v1.ConditionUpToDate, Status: metav1.ConditionUnknown, Reason: ReasonNotObserved})
+	if !desiredKnown(m) {
+		t.Error("unknown after the Cluster reconciler set it")
+	}
+	meta.SetStatusCondition(&m.Status.Conditions, metav1.Condition{Type: v1.ConditionUpToDate, Status: metav1.ConditionUnknown, Reason: ReasonSecretSources})
+	if desiredKnown(m) {
+		t.Error("known while a Secret source does not resolve")
+	}
+}
