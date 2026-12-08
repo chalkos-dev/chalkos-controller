@@ -1,6 +1,7 @@
 package runs_test
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"testing"
@@ -63,8 +64,12 @@ func TestDecide(t *testing.T) {
 			if tc.action == runs.Start && (!slices.Equal(d.Job.Nodes, tc.nodes) || d.Job.Target != tc.s.Target) {
 				t.Errorf("job = %+v", d.Job)
 			}
-			if tc.action == runs.Start && len(d.Job.All) != len(tc.s.Members) {
-				t.Errorf("All = %q, want every member", d.Job.All)
+			var all []string
+			for _, m := range tc.s.Members {
+				all = append(all, m.Name)
+			}
+			if slices.Sort(all); tc.action == runs.Start && !slices.Equal(d.Job.All, all) {
+				t.Errorf("All = %q, want every member, %q", d.Job.All, all)
 			}
 		})
 	}
@@ -91,15 +96,24 @@ func TestDecideWithAJobRunning(t *testing.T) {
 // The controller resumes its own unfinished run of the same target, a failed or paused one after
 // RetryAfter; it waits for the trial an unfinished run of another target left open to end; it
 // never resumes or replaces an unfinished run chalkctl left until the operator marks it abandoned;
-// and a delivery whose trial rolled back is not tried again for the same target.
+// a delivery whose trial rolled back is not tried again for the same target; a run that succeeded
+// starts no other until its nodes were read again; and a run that failed to start waits
+// RetryAfter before it is tried again.
 func TestDecideAfterARun(t *testing.T) {
-	drift := current("n1")
-	drift.DesiredConfig = "v2"
 	run := func(state engine.RunState, executor string, updated time.Time) *engine.Record {
 		return &engine.Record{ID: "c-20261208-3", Kind: engine.KindDeliver, Executor: executor, State: state, Updated: updated}
 	}
-	degraded := run(engine.Paused, "controller/c-0", now.Add(-time.Minute))
-	degraded.Reason = engine.PausedDegraded
+	paused := func(reason string) *engine.Record {
+		r := run(engine.Paused, "controller/c-0", now.Add(-time.Minute))
+		r.Reason = reason
+		return r
+	}
+	unnamed := func(fenceExecutor string) *engine.Record {
+		r := run(engine.Stopped, "", now)
+		r.Fence = engine.RecordFence{Cluster: "c", Generation: 4, Executor: fenceExecutor}
+		return r
+	}
+	unhealthy := "c: cluster health Degraded (etcd: 2/3 members)"
 	onTrial := func(deadline time.Time) *engine.Record {
 		r := run(engine.Stopped, "controller/c-0", now.Add(-time.Minute))
 		r.Plan = []engine.Stage{{Stage: "deliver", Nodes: map[string]*engine.NodeRecord{
@@ -113,31 +127,60 @@ func TestDecideAfterARun(t *testing.T) {
 		last      *engine.Record
 		target    string
 		abandoned string
-		action    runs.Action
-		reason    string
-		resume    bool
-		after     time.Duration
+		// attempt is the last attempt that failed to start a run; observed when the node was read.
+		attempt  *runs.Attempt
+		observed time.Time
+		action   runs.Action
+		reason   string
+		resume   bool
+		after    time.Duration
+		msg      string
 	}{
 		{name: "stopped", last: run(engine.Stopped, "controller/c-0", now), action: runs.Start, reason: runs.ReasonResume, resume: true},
 		{name: "running when the controller died", last: run(engine.Running, "controller/c-1", now), action: runs.Start, reason: runs.ReasonResume, resume: true},
 		{name: "failed just now", last: run(engine.Failed, "controller/c-0", now.Add(-time.Minute)), action: runs.Wait, reason: runs.ReasonRetryWait, after: 4 * time.Minute},
 		{name: "failed a while ago", last: run(engine.Failed, "controller/c-0", now.Add(-10*time.Minute)), action: runs.Start, reason: runs.ReasonResume, resume: true},
-		{name: "paused on a degraded cluster", last: degraded, action: runs.Wait, reason: runs.ReasonDegraded, after: 4 * time.Minute},
+		{name: "paused on a degraded cluster", last: paused(engine.PausedDegraded), action: runs.Wait, reason: runs.ReasonDegraded, after: 4 * time.Minute},
+		{name: "paused on a gate's timeout", last: paused(engine.PausedGateTimeout), action: runs.Wait, reason: runs.ReasonRetryWait, after: 4 * time.Minute},
+		{name: "fenced out just now", last: run(engine.FencedOut, "controller/c-0", now.Add(-time.Minute)), action: runs.Wait, reason: runs.ReasonRetryWait, after: 4 * time.Minute},
+		{name: "fenced out a while ago", last: run(engine.FencedOut, "controller/c-0", now.Add(-10*time.Minute)), action: runs.Start, reason: runs.ReasonResume, resume: true},
+		{name: "chalkctl's, running", last: run(engine.Running, "chalkctl/alice@x1", now), action: runs.Nothing, reason: runs.ReasonForeignRun},
+		{name: "unnamed, the fence the controller's", last: unnamed("controller/c-0"), action: runs.Start, reason: runs.ReasonResume, resume: true},
+		{name: "unnamed, the fence chalkctl's", last: unnamed("chalkctl/alice@x1"), action: runs.Nothing, reason: runs.ReasonForeignRun, msg: "of chalkctl/alice@x1 is unfinished"},
+		{name: "unnamed", last: unnamed(""), action: runs.Nothing, reason: runs.ReasonForeignRun, msg: "of an unnamed executor is unfinished"},
 		{name: "chalkctl's", last: run(engine.Stopped, "chalkctl/alice@x1", now), action: runs.Nothing, reason: runs.ReasonForeignRun},
 		{name: "chalkctl's, of another target", last: run(engine.Failed, "chalkctl/alice@x1", now), target: "sha256:older", action: runs.Nothing, reason: runs.ReasonForeignRun},
 		{name: "chalkctl's, abandoned", last: run(engine.Stopped, "chalkctl/alice@x1", now), abandoned: "c-20261208-3", action: runs.Start, reason: runs.ReasonConfigDrift},
 		{name: "chalkctl's, another one abandoned", last: run(engine.Stopped, "chalkctl/alice@x1", now), abandoned: "c-20261207-2", action: runs.Nothing, reason: runs.ReasonForeignRun},
-		{name: "chalkctl's that succeeded", last: run(engine.Succeeded, "chalkctl/alice@x1", now), action: runs.Start, reason: runs.ReasonConfigDrift},
+		{name: "chalkctl's that succeeded", last: run(engine.Succeeded, "chalkctl/alice@x1", now.Add(-time.Minute)), action: runs.Start, reason: runs.ReasonConfigDrift},
 		{name: "another target", last: run(engine.Stopped, "controller/c-0", now), target: "sha256:older", action: runs.Start, reason: runs.ReasonConfigDrift},
 		{name: "another target, on trial", last: onTrial(now.Add(3 * time.Minute)), target: "sha256:older", action: runs.Wait, reason: runs.ReasonTrialWait, after: 3 * time.Minute},
 		{name: "another target, its trial over", last: onTrial(now.Add(-time.Second)), target: "sha256:older", action: runs.Start, reason: runs.ReasonConfigDrift},
 		{name: "the same target, on trial", last: onTrial(now.Add(3 * time.Minute)), action: runs.Start, reason: runs.ReasonResume, resume: true},
 		{name: "rolled back", last: run(engine.RolledBack, "controller/c-0", now), action: runs.Nothing, reason: runs.ReasonRolledBack},
-		{name: "succeeded", last: run(engine.Succeeded, "controller/c-0", now), action: runs.Start, reason: runs.ReasonConfigDrift},
+		{name: "succeeded", last: run(engine.Succeeded, "controller/c-0", now.Add(-time.Minute)), action: runs.Start, reason: runs.ReasonConfigDrift},
+		{name: "succeeded, the node not read since", last: run(engine.Succeeded, "controller/c-0", now.Add(-time.Minute)), observed: now.Add(-2 * time.Minute),
+			action: runs.Nothing, reason: runs.ReasonUpToDate, msg: "run c-20261208-3 succeeded"},
+		{name: "succeeded for another target, the node not read since", last: run(engine.Succeeded, "controller/c-0", now.Add(-time.Minute)), target: "sha256:older",
+			observed: now.Add(-2 * time.Minute), action: runs.Start, reason: runs.ReasonConfigDrift},
+		{name: "failed to start on a degraded cluster", attempt: &runs.Attempt{At: now.Add(-time.Minute), Err: unhealthy, Degraded: true},
+			action: runs.Wait, reason: runs.ReasonDegraded, after: 4 * time.Minute, msg: unhealthy},
+		{name: "failed to start on a degraded cluster a while ago", attempt: &runs.Attempt{At: now.Add(-10 * time.Minute), Err: unhealthy, Degraded: true},
+			action: runs.Start, reason: runs.ReasonConfigDrift},
+		{name: "failed to start", attempt: &runs.Attempt{At: now.Add(-time.Minute), Err: "reading the registry: connection refused"},
+			action: runs.Wait, reason: runs.ReasonRetryWait, after: 4 * time.Minute, msg: "reading the registry: connection refused"},
+		{name: "failed to start a while ago", attempt: &runs.Attempt{At: now.Add(-10 * time.Minute), Err: "reading the registry: connection refused"},
+			action: runs.Start, reason: runs.ReasonConfigDrift},
+		{name: "failed to resume", last: run(engine.Stopped, "controller/c-0", now.Add(-2*time.Minute)), attempt: &runs.Attempt{At: now.Add(-time.Minute), Err: "n2 not reached"},
+			action: runs.Wait, reason: runs.ReasonRetryWait, after: 4 * time.Minute, msg: "n2 not reached"},
+		{name: "failed to start before the last run", last: run(engine.Stopped, "controller/c-0", now.Add(-time.Minute)), attempt: &runs.Attempt{At: now.Add(-2 * time.Minute), Err: "n2 not reached"},
+			action: runs.Start, reason: runs.ReasonResume, resume: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			drift := current("n1")
+			drift.DesiredConfig, drift.Observed = "v2", cmp.Or(tc.observed, now)
 			s := state(drift)
-			s.Last, s.LastTarget, s.Abandoned = tc.last, s.Target, tc.abandoned
+			s.Last, s.LastTarget, s.Abandoned, s.Attempt = tc.last, s.Target, tc.abandoned, tc.attempt
 			if tc.target != "" {
 				s.LastTarget = tc.target
 			}
@@ -150,6 +193,9 @@ func TestDecideAfterARun(t *testing.T) {
 			}
 			if tc.resume && d.Job.Kind != engine.KindDeliver {
 				t.Errorf("a resume runs the record's kind, not %q", d.Job.Kind)
+			}
+			if !strings.Contains(d.Message, tc.msg) {
+				t.Errorf("message %q, want %q in it", d.Message, tc.msg)
 			}
 			if d.Reason == runs.ReasonForeignRun && (!strings.Contains(d.Message, tc.last.ID) || !strings.Contains(d.Message, tc.last.Executor)) {
 				t.Errorf("message %q names neither the run nor its executor", d.Message)
