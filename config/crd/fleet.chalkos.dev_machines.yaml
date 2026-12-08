@@ -19,6 +19,9 @@ spec:
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
+    - jsonPath: .spec.clusterRef.name
+      name: Cluster
+      type: string
     - jsonPath: .spec.poolRef.name
       name: Pool
       type: string
@@ -68,6 +71,21 @@ spec:
                   or host:port. Empty until known.'
                 minLength: 1
                 type: string
+              clusterRef:
+                description: |-
+                  ClusterRef names the cluster the machine belongs to, which its pool's clusterRef names too.
+                  It lets the cluster's objects be found by the cluster alone.
+                properties:
+                  name:
+                    description: Name of the object.
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+                x-kubernetes-validations:
+                - message: clusterRef is immutable
+                  rule: self == oldSelf
               facts:
                 description: |-
                   Facts are values about the machine that its pool's nodeTemplate reads as
@@ -124,6 +142,7 @@ spec:
                 - name
                 type: object
             required:
+            - clusterRef
             - poolRef
             type: object
           status:

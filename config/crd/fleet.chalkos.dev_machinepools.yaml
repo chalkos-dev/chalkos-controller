@@ -89,8 +89,8 @@ spec:
                   type: object
                 type: array
               imageName:
-                description: ImageName is the image the pool's machines run, of the
-                  Fleet's images.
+                description: ImageName is the image the pool's machines run, of its
+                  Cluster's images.
                 pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
                 type: string
               machines:
