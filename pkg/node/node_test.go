@@ -35,11 +35,11 @@ func admin(t *testing.T, s clustersecrets.Secrets) *tls.Certificate {
 }
 
 // TestObserveReadsTheInstalledNode reads the image an installed node runs and its certificate's
-// expiry, verified by the fleet's OS CA and the cluster's node CA.
+// expiry, verified by the cluster CA.
 func TestObserveReadsTheInstalledNode(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
-	n := nodetest.Installed(t, secrets, "c", "n1")
-	o, err := node.Observe(t.Context(), n.Addr, secrets, "c", "n1", admin(t, secrets))
+	n := nodetest.Installed(t, secrets, "n1")
+	o, err := node.Observe(t.Context(), n.Addr, secrets, "n1", admin(t, secrets))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestObserveReadsTheInstalledNode(t *testing.T) {
 func TestObserveAMaintenanceNode(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
 	n, _ := nodetest.Maintenance(t, secrets)
-	if _, err := node.Observe(t.Context(), n.Addr, secrets, "c", "n1", admin(t, secrets)); !errors.Is(err, sdk.ErrNotInstalled) {
+	if _, err := node.Observe(t.Context(), n.Addr, secrets, "n1", admin(t, secrets)); !errors.Is(err, sdk.ErrNotInstalled) {
 		t.Errorf("Observe = %v, want ErrNotInstalled", err)
 	}
 }
@@ -60,17 +60,17 @@ func TestObserveAMaintenanceNode(t *testing.T) {
 // TestObserveAnotherNode tells a node installed under another name by sdk.ErrOtherNode.
 func TestObserveAnotherNode(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
-	n := nodetest.Installed(t, secrets, "c", "n2")
-	if _, err := node.Observe(t.Context(), n.Addr, secrets, "c", "n1", admin(t, secrets)); !errors.Is(err, sdk.ErrOtherNode) {
+	n := nodetest.Installed(t, secrets, "n2")
+	if _, err := node.Observe(t.Context(), n.Addr, secrets, "n1", admin(t, secrets)); !errors.Is(err, sdk.ErrOtherNode) {
 		t.Errorf("Observe = %v, want ErrOtherNode", err)
 	}
 }
 
-// TestObserveANodeOfAnotherFleet refuses a node whose certificate another fleet's CA issued.
-func TestObserveANodeOfAnotherFleet(t *testing.T) {
+// TestObserveANodeOfAnotherCluster refuses a node whose certificate another cluster's CA issued.
+func TestObserveANodeOfAnotherCluster(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
-	n := nodetest.Installed(t, nodetest.Secrets(t, "c"), "c", "n1")
-	_, err := node.Observe(t.Context(), n.Addr, secrets, "c", "n1", admin(t, secrets))
+	n := nodetest.Installed(t, nodetest.Secrets(t, "c"), "n1")
+	_, err := node.Observe(t.Context(), n.Addr, secrets, "n1", admin(t, secrets))
 	if err == nil || errors.Is(err, sdk.ErrNotInstalled) || errors.Is(err, sdk.ErrOtherNode) {
 		t.Errorf("Observe = %v, want a verification error", err)
 	}
@@ -79,8 +79,8 @@ func TestObserveANodeOfAnotherFleet(t *testing.T) {
 // TestObserveReadsTheRunningConfig reads the version of the config the node runs.
 func TestObserveReadsTheRunningConfig(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
-	n := nodetest.Running(t, secrets, "c", "n1", "v1")
-	o, err := node.Observe(t.Context(), n.Addr, secrets, "c", "n1", admin(t, secrets))
+	n := nodetest.Running(t, secrets, "n1", "v1")
+	o, err := node.Observe(t.Context(), n.Addr, secrets, "n1", admin(t, secrets))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestObserveASilentNode(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	_, err := node.Observe(ctx, nodetest.Silent(t), secrets, "c", "n1", admin(t, secrets))
+	_, err := node.Observe(ctx, nodetest.Silent(t), secrets, "n1", admin(t, secrets))
 	if err == nil {
 		t.Error("Observe of a node that never answers succeeded")
 	}
@@ -105,28 +105,23 @@ func TestObserveASilentNode(t *testing.T) {
 	}
 }
 
-// lab is the fleet of the cluster c, whose pool p runs the image ref and lists n1 at addr, with
-// n1's own documents docs.
+// lab is the cluster c, whose pool p runs the image ref and lists n1 at addr, with n1's own
+// documents docs.
 func lab(t *testing.T, ref, addr, docs string) *deliver.Cluster {
 	t.Helper()
 	objs := kube.Objects{
-		Fleets:   []v1.Fleet{{ObjectMeta: metav1.ObjectMeta{Name: "f"}, Spec: v1.FleetSpec{Images: map[string]v1.Image{"img": {Source: v1.ImageSource{OCI: ref}}}}}},
-		Clusters: []v1.Cluster{{ObjectMeta: metav1.ObjectMeta{Name: "c"}}},
+		Cluster: v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "c"}, Spec: v1.ClusterSpec{Images: map[string]v1.Image{"img": {Source: v1.ImageSource{OCI: ref}}}}},
 		MachinePools: []v1.MachinePool{{ObjectMeta: metav1.ObjectMeta{Name: "p"}, Spec: v1.MachinePoolSpec{
 			ClusterRef: v1.LocalRef{Name: "c"}, ImageName: "img",
 			Machines: map[string]v1.MachineSettings{"n1": {Address: addr, Files: []v1.File{{MachineConfigRef: v1.LocalRef{Name: "n1"}}}}},
 		}}},
 		MachineConfigs: []v1.MachineConfig{{ObjectMeta: metav1.ObjectMeta{Name: "n1"}, Spec: v1.MachineConfigSpec{Documents: docs}}},
 	}
-	set, err := objs.Build(t.Context(), fleet.Options{})
+	fc, err := objs.Build(t.Context(), fleet.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	fc, err := set.Cluster("c")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return deliver.NewCluster(set, fc, nil, nil)
+	return deliver.NewCluster(fc, nil, nil)
 }
 
 // request is an install of n1 at addr, pinned on first use unless fingerprint is set, whose
@@ -165,7 +160,7 @@ func TestInstallPinsTheFirstFingerprint(t *testing.T) {
 	if len(h) != 1 || h[0].GetSource().GetOci().GetReference() != digest || h[0].GetInPlace() == nil || !strings.Contains(h[0].GetConfig(), `"kind":"Network"`) {
 		t.Fatalf("installs = %v", h)
 	}
-	cert, err := pki.VerifyNode(string(h[0].GetNodeCertificate()), string(h[0].GetNodeKey()), secrets.OSCA.Certificate, time.Now())
+	cert, err := pki.VerifyNode(string(h[0].GetNodeCertificate()), string(h[0].GetNodeKey()), secrets.CA.Current.Certificate, time.Now())
 	if err != nil || cert.Leaf.Subject.CommonName != "n1" {
 		t.Errorf("node certificate: %v, %v", cert, err)
 	}
@@ -228,6 +223,20 @@ func TestInstallTakesAPresetFingerprint(t *testing.T) {
 	}
 	if len(installs.Headers()) != 1 {
 		t.Errorf("%d installs, want 1", len(installs.Headers()))
+	}
+}
+
+// TestInstallRefusesAnotherBootstrapCA refuses for good a node whose image's Bootstrap CA issued
+// none of the controller's client certificates, and sends nothing.
+func TestInstallRefusesAnotherBootstrapCA(t *testing.T) {
+	secrets := nodetest.Secrets(t, "c")
+	tag, _ := nodetest.Image(t, strings.Repeat("cd", 32))
+	n, installs := nodetest.Maintenance(t, nodetest.Secrets(t, "other"))
+	var pinned string
+	err := node.Install(t.Context(), request(t, secrets, lab(t, tag, n.Addr, docs), n.Addr, "", installs, &pinned))
+	var e *node.Error
+	if !errors.As(err, &e) || e.Reason != node.ReasonBootstrapRefused || !e.Permanent || pinned != "" || len(installs.Headers()) != 0 {
+		t.Fatalf("install = %v, pinned %q, %d installs", err, pinned, len(installs.Headers()))
 	}
 }
 

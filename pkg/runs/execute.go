@@ -81,7 +81,7 @@ func (env Env) setup() *runsetup.Setup {
 			return env.update(ctx, func(s *clustersecrets.Secrets) (bool, error) {
 				changed := false
 				for _, n := range names {
-					changed = s.ClearPending(env.Cluster.Name(), n) || changed
+					changed = s.ClearPending(n) || changed
 				}
 				return changed, nil
 			})
@@ -135,15 +135,14 @@ func BringUp(ctx context.Context, env Env) error {
 	if env.Secrets != nil && env.UpdateSecrets == nil {
 		return errors.New("nothing writes the secrets store back, so the bootstrap could not be recorded")
 	}
-	name := env.Cluster.Name()
 	err := bringup.Cluster{
 		Setup: env.setup(), Poll: env.Poll,
 		Record: func(ctx context.Context, id string) error {
 			return env.update(ctx, func(s *clustersecrets.Secrets) (bool, error) {
-				if i := s.InitializedOf(name); i != nil && i.ID == id {
+				if i := s.Initialized; i != nil && i.ID == id {
 					return false, nil
 				}
-				return true, s.SetInitialized(name, id, time.Now())
+				return true, s.SetInitialized(id, time.Now())
 			})
 		},
 	}.Run(ctx, env.Store)

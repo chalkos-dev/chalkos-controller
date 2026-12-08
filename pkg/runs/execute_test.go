@@ -177,22 +177,17 @@ func upgradeLab(t *testing.T, docs string, secrets *clustersecrets.Secrets) (run
 	tag, digest := nodetest.Image(t, otherRootHash)
 	meta := func(name string) metav1.ObjectMeta { return metav1.ObjectMeta{Name: name, Namespace: "fleet"} }
 	objs := kube.Objects{
-		Fleets: []v1.Fleet{{ObjectMeta: meta("f"), Spec: v1.FleetSpec{
+		Cluster: v1.Cluster{ObjectMeta: meta("lab"), Spec: v1.ClusterSpec{
 			Images: map[string]v1.Image{"img": {Source: v1.ImageSource{OCI: tag}}},
 			Files:  []v1.File{{MachineConfigRef: v1.LocalRef{Name: "sys"}}},
-		}}},
-		Clusters: []v1.Cluster{{ObjectMeta: meta("lab")}},
+		}},
 		MachinePools: []v1.MachinePool{{ObjectMeta: meta("p"), Spec: v1.MachinePoolSpec{
 			ClusterRef: v1.LocalRef{Name: "lab"}, ImageName: "img",
 			Machines: map[string]v1.MachineSettings{"n1": {Address: "10.0.0.1"}, "n2": {Address: "10.0.0.2"}},
 		}}},
 		MachineConfigs: []v1.MachineConfig{{ObjectMeta: meta("sys"), Spec: v1.MachineConfigSpec{Documents: docs}}},
 	}
-	set, err := objs.Build(t.Context(), fleet.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	fc, err := set.Cluster("lab")
+	fc, err := objs.Build(t.Context(), fleet.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +195,7 @@ func upgradeLab(t *testing.T, docs string, secrets *clustersecrets.Secrets) (run
 	sim := simnode.New("lab", nil, nil, &simnode.Node{Name: "n1", Running: running}, &simnode.Node{Name: "n2", Running: running})
 	view := sim.View(runs.ExecutorPrefix + "test")
 	return runs.Env{
-		Cluster: deliver.NewCluster(set, fc, nil, nil), Nodes: view, Dial: view.Dial, Secrets: secrets,
+		Cluster: deliver.NewCluster(fc, nil, nil), Nodes: view, Dial: view.Dial, Secrets: secrets,
 		Store: &engine.MemoryStore{}, Lease: engine.FileLease{}, Executor: runs.ExecutorPrefix + "test",
 		Rollout: fleet.NodesRollout{MaxUnavailable: 1},
 	}, digest

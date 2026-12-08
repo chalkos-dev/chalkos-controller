@@ -32,8 +32,9 @@ const (
 	ReasonNormalMode = "NormalMode"
 	// ReasonFingerprintMismatch: the node presents another certificate than spec.fingerprint names.
 	ReasonFingerprintMismatch = "FingerprintMismatch"
-	// ReasonOSCARefused: the node's image, or the pool's, trusts another OS CA than the store's.
-	ReasonOSCARefused = "OSCARefused"
+	// ReasonBootstrapRefused: the node's image, or the pool's, carries a Bootstrap CA that issued
+	// none of the client certificates the controller presents.
+	ReasonBootstrapRefused = "BootstrapRefused"
 	// ReasonNameNotIssuable: the machine's name is retired, or its cutoff lies ahead.
 	ReasonNameNotIssuable = "NameNotIssuable"
 	// ReasonConfigFailed: the node's config does not build.
@@ -56,7 +57,7 @@ const (
 )
 
 // Error is an install that did not happen. Its message carries no Secret value of the node's
-// config. A Permanent one stands until the fleet's objects or the machine change; the others may
+// config. A Permanent one stands until the cluster's objects or the machine change; the others may
 // pass when tried again.
 type Error struct {
 	Reason    string
@@ -70,9 +71,10 @@ func (e *Error) Error() string { return e.Message }
 type InstallRequest struct {
 	// Address is where the node's chalkd answers, and Node the machine's name.
 	Address, Node string
-	// Cluster is the node's cluster of the fleet, whose images and documents the install takes.
+	// Cluster is the node's cluster, whose images and documents the install takes.
 	Cluster *deliver.Cluster
-	// Secrets are the secrets store's, and Certificate an admin certificate of their OS CA.
+	// Secrets are the cluster's secrets store's, and Certificate an admin certificate of their
+	// cluster CA.
 	Secrets     clustersecrets.Secrets
 	Certificate *tls.Certificate
 	// Fingerprint, when set, is the only certificate fingerprint the node may present; empty
@@ -117,9 +119,10 @@ func Install(ctx context.Context, r InstallRequest) error {
 	// A preset fingerprint pins the first dial already, so a node that presents another
 	// certificate never gets a call; without one the node is trusted on first use.
 	want := pki.NormalizeFingerprint(r.Fingerprint)
-	trust := sdk.Trust{Fingerprint: want, Insecure: want == ""}
-	conn, info, fp, err := sdk.DialMaintenance(dctx, r.Address, trust, r.Certificate)
-	if want != "" && err != nil && !errors.Is(err, sdk.ErrInstalled) && !errors.Is(err, sdk.ErrOSCARefused) {
+	certs := []tls.Certificate{*r.Certificate}
+	trust := sdk.Trust{Fingerprint: want, Insecure: want == "", ClientCertificates: certs}
+	conn, info, fp, err := sdk.DialMaintenance(dctx, r.Address, trust)
+	if want != "" && err != nil && !errors.Is(err, sdk.ErrInstalled) && !errors.Is(err, sdk.ErrBootstrapRefused) {
 		if presented := presentedFingerprint(dctx, r.Address, want, r.Certificate); presented != "" && presented != want {
 			return fail(ReasonFingerprintMismatch, true, fmt.Errorf("the node at %s presents a certificate of fingerprint %s, not %s as spec.fingerprint says; a node in maintenance mode makes a new certificate each time it boots, so read the fingerprint off its console again", r.Address, presented, want))
 		}
@@ -128,8 +131,8 @@ func Install(ctx context.Context, r InstallRequest) error {
 	switch {
 	case errors.Is(err, sdk.ErrInstalled):
 		return fail(ReasonNormalMode, false, fmt.Errorf("the node at %s answers in normal mode", r.Address))
-	case errors.Is(err, sdk.ErrOSCARefused):
-		return fail(ReasonOSCARefused, true, fmt.Errorf("the node at %s runs an image that trusts another OS CA than the secrets store, so it refuses the controller's certificate; build the image again with the store's OS CA", r.Address))
+	case errors.Is(err, sdk.ErrBootstrapRefused):
+		return fail(ReasonBootstrapRefused, true, fmt.Errorf("the node at %s runs an image whose Bootstrap CA issued none of the controller's client certificates, so it refuses the controller: %w", r.Address, err))
 	case err != nil:
 		return fail(ReasonUnreachable, false, fmt.Errorf("reach %s at %s: %w", r.Node, r.Address, err))
 	}
@@ -150,7 +153,7 @@ func Install(ctx context.Context, r InstallRequest) error {
 		return fail(ReasonImageUnreadable, false, fmt.Errorf("read the image %s: %w", nc.ImageOCI, err))
 	}
 	req := sdk.InstallRequest{
-		Node: r.Node, Cluster: deliver.SecretsCluster(r.Cluster, r.Secrets), Secrets: r.Secrets,
+		Node: r.Node, Secrets: r.Secrets, ClientCertificates: certs,
 		Flavors: r.Cluster.Flavors(), Now: now, Image: a.Reference, OntoDisk: info.GetInstaller(),
 	}
 	var ct sdk.Contract
@@ -202,8 +205,8 @@ func Install(ctx context.Context, r InstallRequest) error {
 	switch {
 	case err == nil, sdk.InstalledAndReboots(err):
 		return nil
-	case errors.Is(err, sdk.ErrOSCARefused):
-		return fail(ReasonOSCARefused, true, err)
+	case errors.Is(err, sdk.ErrBootstrapRefused):
+		return fail(ReasonBootstrapRefused, true, err)
 	case refused(err):
 		return fail(ReasonConfigRefused, true, err)
 	default:

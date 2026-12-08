@@ -76,7 +76,7 @@ func newUpLab(t *testing.T) *upLab {
 	delivertest.WriteFile(t, filepath.Join(image, "orchestration.json"), bootstrapDescriptor)
 	delivertest.WriteFile(t, filepath.Join(image, "hooks.json"), string(table))
 	delivertest.WriteFile(t, filepath.Join(image, imagecontract.SecretsFile), string(declared))
-	set, fc := delivertest.Load(t, path)
+	fc := delivertest.Load(t, path)
 	var nodes []*simnode.Node
 	for _, n := range []string{"cp1", "w1"} {
 		nodes = append(nodes, &simnode.Node{Name: n, Version: "v0",
@@ -89,7 +89,7 @@ func newUpLab(t *testing.T) *upLab {
 	}
 	view := l.sim.View(runs.ExecutorPrefix + "test")
 	l.env = runs.Env{
-		Cluster: deliver.NewCluster(set, fc, nil, nil), Nodes: view, Dial: view.Dial, Secrets: &secrets,
+		Cluster: deliver.NewCluster(fc, nil, nil), Nodes: view, Dial: view.Dial, Secrets: &secrets,
 		UpdateSecrets: func(_ context.Context, change func(*clustersecrets.Secrets) (bool, error)) (clustersecrets.Secrets, error) {
 			s, err := l.stored.Clone()
 			if err != nil {
@@ -131,10 +131,10 @@ func TestExecuteBringsUpAndRecordsTheBootstrap(t *testing.T) {
 		if !l.bootstrapped() {
 			t.Error("no bootstrap")
 		}
-		if i := l.stored.InitializedOf("lab"); i == nil || i.ID != "c1" || l.writes != 1 {
+		if i := l.stored.Initialized; i == nil || i.ID != "c1" || l.writes != 1 {
 			t.Errorf("stored initialized %+v after %d writes", i, l.writes)
 		}
-		if i := l.env.Secrets.InitializedOf("lab"); i == nil || i.ID != "c1" {
+		if i := l.env.Secrets.Initialized; i == nil || i.ID != "c1" {
 			t.Errorf("the run's secrets record %+v", i)
 		}
 	})
