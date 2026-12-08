@@ -30,10 +30,10 @@ lists every field of the five kinds.
 
 | Kind | Holds | Status |
 |---|---|---|
-| Fleet | the image catalogue, the documents every node gets, where secrets are | conditions |
-| Cluster | the flavor, dependencies, the documents its nodes get, run defaults | members, conditions |
+| Fleet | the image catalogue, the documents every node gets, where secrets are | pinned images, conditions |
+| Cluster | the flavor, dependencies, the documents its nodes get, run defaults | members, last run, conditions |
 | MachinePool | the image and documents of part of a cluster, a per-node template, inline machines | conditions |
-| Machine | one node: its pool, address, facts and own documents | phase, OS, config versions, conditions |
+| Machine | one node: its pool, address, facts and own documents | phase, OS, config versions, place in a run, conditions |
 | MachineConfig | config documents as multi-document YAML | none |
 
 `kubectl get chalkos` lists the objects of every kind. `cmach` is the short name of Machine.
@@ -66,7 +66,8 @@ spec:
 Without `secrets`, the controller keeps the secrets in a Secret it creates, named
 `<fleet>-secrets`. [The secrets store](nodes.md#the-secrets-store) describes both. The Fleet's
 `SecretsReady` condition tells whether the store holds every cluster and the materials their
-images declare.
+images declare. The controller pins each image's tag to a digest in `status.images`;
+[Pinned images](runs.md#pinned-images) describes how a moved tag is picked up.
 
 ## Cluster
 
@@ -85,6 +86,10 @@ spec:
   rollout: {maxUnavailable: 1, trial: 10m}
   paused: false
 ```
+
+`status.run` records the cluster's last run, and the `Progressing` condition says whether a run
+goes on and why. [How the controller runs changes on a cluster](runs.md) describes when the
+controller starts a run and what `paused` does to one.
 
 ## MachinePool
 
@@ -151,7 +156,10 @@ status:
 
 `phase` is one of `Pending`, `Maintenance`, `Installing`, `Running`, `Updating`, `Removing`,
 `Unreachable` and `Failed`. The config versions are hashes of the node's documents, with each secret value replaced by
-its hash. When `desired` equals `running`, the node runs its desired config.
+its hash. When `desired` equals `running`, the node runs its desired config. `status.update` says
+where the node stands in its cluster's last run, and the phase is `Updating` while a run changes
+it; [Where is a run recorded?](runs.md#where-is-a-run-recorded) describes both. `locked: true`
+keeps the controller's runs from changing the node.
 [What the controller reads from installed nodes](nodes.md#what-the-controller-reads-from-installed-nodes)
 lists every status field and condition the controller writes.
 

@@ -8,11 +8,13 @@ description: "chalkos-controller, a Kubernetes controller that will manage chalk
 chalkos-controller is a Kubernetes controller that will manage fleets of
 [chalkos](https://chalkos.dev/) nodes. It is in development. The repository has the API, its CRDs
 and a controller that reads a fleet from its objects, keeps its secrets and reads every installed
-node's status, and installs nodes that wait in maintenance mode.
+node's status, installs nodes that wait in maintenance mode, and delivers config and upgrades
+images on installed nodes.
 [Kinds](kinds.md) describes the API, the [API reference](reference/api.md) lists its fields, and
 [How the controller reads a fleet](fleet.md) what the controller does with it.
 [How the controller keeps secrets and reaches nodes](nodes.md) describes where the controller keeps
-a fleet's secrets.
+a fleet's secrets, and [How the controller runs changes on a cluster](runs.md) when and how it
+changes installed nodes.
 
 [chalkos's documentation](https://chalkos.dev/) describes how to install, configure and operate
 chalkos nodes. The [Kubernetes flavor](https://k8s.chalkos.dev/) and the

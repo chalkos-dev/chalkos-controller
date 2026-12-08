@@ -138,7 +138,8 @@ not have. A source that names one of them, or a Secret or key the namespace lack
 empty with the reason `SecretSources`. The controller tries such a node again every minute, so a
 Secret created after the fleet's objects is picked up without another change.
 
-The controller also reads the metadata of each pool's image from its registry and writes the
+The controller also reads the metadata of each pool's image from its registry, by the digest the
+Fleet's `status.images` pins as [Pinned images](runs.md#pinned-images) describes, and writes the
 image's root hash to the Machine's `status.os.desiredRootHash`. It reads each image once per
 reconcile, and works on up to `--machine-concurrency` Clusters at once, so a registry that does
 not answer holds up one Cluster. An image that cannot be read leaves `desiredRootHash` as it was,
