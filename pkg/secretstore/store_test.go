@@ -168,3 +168,31 @@ func TestSaveMovesTheVersionOn(t *testing.T) {
 		t.Errorf("saved store version %d, clusters %v", got.StoreVersion, got.ClusterNames())
 	}
 }
+
+// TestLoadRefusesAManagedSecretItDidNotCreate refuses <fleet>-secrets without the controller's
+// type and label: it is not the controller's to read or write.
+func TestLoadRefusesAManagedSecretItDidNotCreate(t *testing.T) {
+	s := generate(t)
+	data, err := s.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, meta := range map[string]struct {
+		typ    corev1.SecretType
+		labels map[string]string
+	}{
+		"no label":      {secretstore.Type, nil},
+		"another fleet": {secretstore.Type, map[string]string{secretstore.LabelFleet: "other"}},
+		"another type":  {corev1.SecretTypeOpaque, map[string]string{secretstore.LabelFleet: "site"}},
+	} {
+		c := newClient(t, &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: "site-secrets", Namespace: "fleet-site", Labels: meta.labels},
+			Type:       meta.typ,
+			Data:       map[string][]byte{secretstore.Key: data},
+		})
+		_, err := secretstore.Load(t.Context(), c, fleetObj(""))
+		if !errors.Is(err, secretstore.ErrInvalid) || !strings.Contains(err.Error(), "the controller did not create it for the Fleet site") {
+			t.Errorf("%s: Load = %v, want ErrInvalid", name, err)
+		}
+	}
+}
