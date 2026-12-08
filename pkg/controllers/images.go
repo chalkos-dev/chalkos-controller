@@ -39,6 +39,9 @@ const (
 	ReasonImagesNotPinned = "ImagesNotPinned"
 )
 
+// headTimeout bounds a registry's answer to the digest of a tag.
+const headTimeout = 30 * time.Second
+
 // pinImages pins each image of f's spec in f's status.images and returns the ImagesPinned
 // condition. A reference by digest pins that digest. A tag pins the digest it names when the
 // controller first reads it, again when the spec gives another reference, and when resolve is
@@ -94,7 +97,10 @@ func digestOf(ctx context.Context, ref string) (string, error) {
 	if d, ok := r.(name.Digest); ok {
 		return d.DigestStr(), nil
 	}
-	// One attempt: the Fleet reconciler tries again after its Retry, and holds no worker meanwhile.
+	// One attempt, bounded: the Fleet reconciler tries again after its Retry, and a registry that
+	// does not answer holds no worker meanwhile.
+	ctx, cancel := context.WithTimeout(ctx, headTimeout)
+	defer cancel()
 	desc, err := remote.Head(r, remote.WithContext(ctx), remote.WithAuthFromKeychain(authn.DefaultKeychain),
 		remote.WithRetryBackoff(remote.Backoff{Steps: 1}))
 	if err != nil {
