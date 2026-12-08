@@ -9,27 +9,45 @@
 ## fleet.chalkos.dev/v1alpha1
 
 Package v1alpha1 holds the fleet.chalkos.dev/v1alpha1 kinds the chalkos controller serves:
-Fleet, Cluster, MachinePool, Machine and MachineConfig. Their specs carry the fields of the
-fleet documents chalkctl reads, with the same names, plus the fields only the controller reads.
+Cluster, MachinePool, Machine and MachineConfig. Their specs carry the fields of the cluster
+documents chalkctl reads, with the same names, plus the fields only the controller reads.
 Where chalkctl takes a file path, the controller takes a MachineConfig. Package
-github.com/chalkos-dev/chalkos/pkg/fleet/kube builds a fleet from these objects.
+github.com/chalkos-dev/chalkos/pkg/fleet/kube builds one cluster from these objects.
 
 
 ### Resource Types
 - [Cluster](#cluster)
-- [Fleet](#fleet)
 - [Machine](#machine)
 - [MachineConfig](#machineconfig)
 - [MachinePool](#machinepool)
 
 
 
+#### CAExpiry
+
+
+
+CAExpiry is when a CA that issues now expires.
+
+
+
+_Appears in:_
+- [ClusterTrust](#clustertrust)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `target` _string_ | Target is the rotation target that replaces the CA, as prod/ca. |  |  |
+| `notAfter` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ |  |  |  |
+| `renewAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | RenewAt is from when its rotation is due, two thirds into its lifetime. |  |  |
+
+
 #### Cluster
 
 
 
-Cluster is a cluster of the fleet: the flavor its images carry, the config its nodes get and
-its defaults for runs. Its nodes are the Machines of the MachinePools that name it.
+Cluster is a cluster: the flavor its images carry, the images, the config its nodes get, where
+its secrets are and its defaults for runs. Its nodes are the Machines of the MachinePools that
+name it. A namespace holds any number of Clusters, each managed on its own.
 
 
 
@@ -109,10 +127,11 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `flavor` _string_ | Flavor is the flavor every image of the cluster carries; left out for images without one. |  | Pattern: `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$` <br />Optional: \{\} <br /> |
-| `dependsOn` _[LocalRef](#localref) array_ | DependsOn are clusters that runs over the whole fleet bring up to date first. |  | Optional: \{\} <br /> |
-| `files` _[File](#file) array_ | Files are config documents every node of the cluster gets, after the Fleet's and before its<br />pool's and its own. |  | Optional: \{\} <br /> |
+| `images` _object (keys:string, values:[Image](#image))_ | Images are the images the cluster's nodes run, by name, which its pools name in imageName. |  | Optional: \{\} <br /> |
+| `files` _[File](#file) array_ | Files are config documents every node of the cluster gets, before its pool's and its own. |  | Optional: \{\} <br /> |
+| `secrets` _[SecretsSource](#secretssource)_ | Secrets is where the cluster's secrets are. Without it the controller keeps them in a Secret<br />it creates, named <cluster>-secrets. |  | Optional: \{\} <br /> |
 | `rollout` _[Rollout](#rollout)_ | Rollout are the defaults of the cluster's runs, which a pool narrows. |  | Optional: \{\} <br /> |
-| `rotationPolicy` _[RotationPolicy](#rotationpolicy)_ | RotationPolicy says whether the controller rotates the cluster's material in its renewal<br />window, over the Fleet's. |  | Optional: \{\} <br /> |
+| `rotationPolicy` _[RotationPolicy](#rotationpolicy)_ | RotationPolicy says whether the controller rotates the cluster's CAs and materials in their<br />renewal window. |  | Optional: \{\} <br /> |
 | `paused` _boolean_ | Paused stops the controller from acting on the cluster. |  | Optional: \{\} <br /> |
 
 
@@ -131,8 +150,33 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `observedGeneration` _integer_ | ObservedGeneration is the generation of the spec the status describes. |  | Optional: \{\} <br /> |
 | `members` _[ClusterMember](#clustermember) array_ | Members are the machines of every pool of the cluster. |  | Optional: \{\} <br /> |
+| `images` _object (keys:string, values:[ResolvedImage](#resolvedimage))_ | Images are the cluster's images pinned to the digests their references named when the<br />controller resolved them, by the name of spec.images. |  | Optional: \{\} <br /> |
+| `trust` _[ClusterTrust](#clustertrust)_ | Trust is the cluster's trust as its secrets store records it. Nothing in it is secret. |  | Optional: \{\} <br /> |
 | `run` _[ClusterRun](#clusterrun)_ | Run is the record of the cluster's last run. |  | Optional: \{\} <br /> |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#condition-v1-meta) array_ | Conditions are the cluster's conditions. |  | Optional: \{\} <br /> |
+
+
+#### ClusterTrust
+
+
+
+ClusterTrust is a cluster's trust as its secrets store records it.
+
+
+
+_Appears in:_
+- [ClusterStatus](#clusterstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `generation` _integer_ | Generation is the trust generation, which every change of the lists or the cluster's CAs<br />moves on. |  |  |
+| `caFingerprints` _string array_ | CAFingerprints are the fingerprints of the cluster CAs nodes trust, the one that issues<br />first. |  | Optional: \{\} <br /> |
+| `revocationsVersion` _integer_ | RevocationsVersion is the version of the revocation list. |  | Optional: \{\} <br /> |
+| `revoked` _[RevokedName](#revokedname) array_ | Revoked are the names with a cutoff. |  | Optional: \{\} <br /> |
+| `retired` _string array_ | Retired are the names retired for good. |  | Optional: \{\} <br /> |
+| `pending` _[PendingRevocation](#pendingrevocation) array_ | Pending are the revocations the cluster's flavor has not taken yet. |  | Optional: \{\} <br /> |
+| `rotation` _[RecordedRotation](#recordedrotation)_ | Rotation is the rotation the store records, if one runs. |  | Optional: \{\} <br /> |
+| `expiries` _[CAExpiry](#caexpiry) array_ | Expiries are when the CAs that issue now expire, and from when their rotation is due. |  | Optional: \{\} <br /> |
 
 
 #### File
@@ -146,7 +190,6 @@ a MachineConfig.
 
 _Appears in:_
 - [ClusterSpec](#clusterspec)
-- [FleetSpec](#fleetspec)
 - [MachinePoolSpec](#machinepoolspec)
 - [MachineSettings](#machinesettings)
 - [MachineSpec](#machinespec)
@@ -156,74 +199,16 @@ _Appears in:_
 | `machineConfigRef` _[LocalRef](#localref)_ | MachineConfigRef names the MachineConfig that holds the documents. |  |  |
 
 
-#### Fleet
-
-
-
-Fleet is the fleet: the images its nodes run, the config every node gets and where its
-secrets are. A namespace holds one fleet: one Fleet, and the Clusters, MachinePools, Machines
-and MachineConfigs of that fleet.
-
-
-
-
-
-| Field | Description | Default | Validation |
-| --- | --- | --- | --- |
-| `apiVersion` _string_ | `fleet.chalkos.dev/v1alpha1` | | |
-| `kind` _string_ | `Fleet` | | |
-| `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
-| `spec` _[FleetSpec](#fleetspec)_ |  |  |  |
-| `status` _[FleetStatus](#fleetstatus)_ |  |  |  |
-
-
-#### FleetSpec
-
-
-
-FleetSpec is a Fleet's spec.
-
-
-
-_Appears in:_
-- [Fleet](#fleet)
-
-| Field | Description | Default | Validation |
-| --- | --- | --- | --- |
-| `images` _object (keys:string, values:[Image](#image))_ | Images are the images the nodes run, by name, which pools name in imageName. |  | Optional: \{\} <br /> |
-| `files` _[File](#file) array_ | Files are config documents every node of the fleet gets, before those of its cluster, its<br />pool and its own. |  | Optional: \{\} <br /> |
-| `secrets` _[SecretsSource](#secretssource)_ | Secrets is where the fleet's secrets are. Without it the controller keeps them in a Secret<br />it creates, named <fleet>-secrets. |  | Optional: \{\} <br /> |
-| `rotationPolicy` _[RotationPolicy](#rotationpolicy)_ | RotationPolicy says whether the controller rotates material in its renewal window. |  | Optional: \{\} <br /> |
-| `paused` _boolean_ | Paused stops the controller from acting on the fleet. |  | Optional: \{\} <br /> |
-
-
-#### FleetStatus
-
-
-
-FleetStatus is a Fleet's status.
-
-
-
-_Appears in:_
-- [Fleet](#fleet)
-
-| Field | Description | Default | Validation |
-| --- | --- | --- | --- |
-| `images` _object (keys:string, values:[ResolvedImage](#resolvedimage))_ | Images are the fleet's images pinned to the digests their references named when the<br />controller resolved them, by the name of spec.images. |  | Optional: \{\} <br /> |
-| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#condition-v1-meta) array_ | Conditions are the fleet's conditions. |  | Optional: \{\} <br /> |
-
-
 #### Image
 
 
 
-Image is an image of the fleet's catalogue.
+Image is an image of the cluster's catalogue.
 
 
 
 _Appears in:_
-- [FleetSpec](#fleetspec)
+- [ClusterSpec](#clusterspec)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -256,7 +241,6 @@ LocalRef names an object of the same namespace.
 
 
 _Appears in:_
-- [ClusterSpec](#clusterspec)
 - [File](#file)
 - [MachinePoolSpec](#machinepoolspec)
 - [MachineSpec](#machinespec)
@@ -293,7 +277,7 @@ owns such a Machine, and the controller keeps it in line with the entry.
 
 
 
-MachineConfig holds config documents that a Fleet, Cluster, MachinePool or Machine names in its
+MachineConfig holds config documents that a Cluster, MachinePool or Machine names in its
 files.
 
 
@@ -422,7 +406,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `clusterRef` _[LocalRef](#localref)_ | ClusterRef names the cluster the pool's machines belong to. |  |  |
-| `imageName` _string_ | ImageName is the image the pool's machines run, of the Fleet's images. |  | Pattern: `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$` <br /> |
+| `imageName` _string_ | ImageName is the image the pool's machines run, of its Cluster's images. |  | Pattern: `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$` <br /> |
 | `files` _[File](#file) array_ | Files are config documents every machine of the pool gets, after its cluster's and before<br />its own. |  | Optional: \{\} <br /> |
 | `rollout` _[Rollout](#rollout)_ | Rollout are defaults of runs over the pool's machines, which narrow the cluster's. |  | Optional: \{\} <br /> |
 | `nodeTemplate` _[TemplateDocument](#templatedocument) array_ | NodeTemplate are config documents rendered for each machine of the pool. A string that is<br />exactly $\{expr\} becomes the value of the CEL expression expr; $\{expr\} inside text becomes<br />its value as text. Expressions read machine: metadata.name, spec.poolRef.name,<br />spec.address, spec.facts and spec.locked. |  | Optional: \{\} <br /> |
@@ -480,6 +464,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
+| `clusterRef` _[LocalRef](#localref)_ | ClusterRef names the cluster the machine belongs to, which its pool's clusterRef names too.<br />It lets the cluster's objects be found by the cluster alone. |  |  |
 | `poolRef` _[LocalRef](#localref)_ | PoolRef names the pool the machine belongs to, which gives it its cluster, image and shared<br />config. |  |  |
 | `address` _string_ | Address is where the node's chalkd answers: a host or host:port. Empty until known. |  | MinLength: 1 <br />Optional: \{\} <br /> |
 | `files` _[File](#file) array_ | Files are the machine's own config documents, which it gets last. |  | Optional: \{\} <br /> |
@@ -530,24 +515,79 @@ _Appears in:_
 | `error` _string_ | Error is why the node failed in the run. |  | Optional: \{\} <br /> |
 
 
+#### PendingRevocation
+
+
+
+PendingRevocation is a revocation the cluster's flavor has not taken yet.
+
+
+
+_Appears in:_
+- [ClusterTrust](#clustertrust)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ |  |  |  |
+| `retired` _boolean_ |  |  | Optional: \{\} <br /> |
+| `recorded` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ |  |  |  |
+
+
+#### RecordedRotation
+
+
+
+RecordedRotation is a rotation the secrets store records.
+
+
+
+_Appears in:_
+- [ClusterTrust](#clustertrust)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `target` _string_ | Target is <cluster>/<name>, as chalkctl rotate takes it. |  |  |
+| `phase` _string_ |  |  |  |
+| `applied` _boolean_ |  |  | Optional: \{\} <br /> |
+| `begun` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ |  |  |  |
+
+
 #### ResolvedImage
 
 
 
-ResolvedImage is an image of the fleet's catalogue pinned to a digest. The controller resolves
+ResolvedImage is an image of a cluster's catalogue pinned to a digest. The controller resolves
 an image's reference once and upgrades to that digest; when the tag moves later, it reports the
 move and keeps the pinned digest until the operator asks it to resolve the reference again.
 
 
 
 _Appears in:_
-- [FleetStatus](#fleetstatus)
+- [ClusterStatus](#clusterstatus)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `reference` _string_ | Reference is the reference the digest was resolved from, as ghcr.io/example/node-metal:v1. |  |  |
 | `digest` _string_ | Digest is the digest of the image's manifest the reference named, as sha256:3f1c…. |  |  |
 | `resolvedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | ResolvedAt is when the controller resolved the reference. |  | Optional: \{\} <br /> |
+
+
+#### RevokedName
+
+
+
+RevokedName is a name with a cutoff: its certificates issued before IssuedBefore are refused.
+
+
+
+_Appears in:_
+- [ClusterTrust](#clustertrust)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ |  |  |  |
+| `issuedBefore` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ |  |  |  |
+| `reason` _string_ |  |  | Optional: \{\} <br /> |
 
 
 #### Rollout
@@ -581,7 +621,6 @@ RotationPolicy says whether the controller rotates material in its renewal windo
 
 _Appears in:_
 - [ClusterSpec](#clusterspec)
-- [FleetSpec](#fleetspec)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -592,13 +631,13 @@ _Appears in:_
 
 
 
-SecretsSource is where the fleet's secrets are. The controller reads a Kubernetes Secret alone;
+SecretsSource is where the cluster's secrets are: a Kubernetes Secret of the namespace.
 chalkctl also takes a secrets file.
 
 
 
 _Appears in:_
-- [FleetSpec](#fleetspec)
+- [ClusterSpec](#clusterspec)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |

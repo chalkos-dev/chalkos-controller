@@ -25,8 +25,8 @@ kubectl patch cluster site -n fleet-site --type merge -p '{"spec":{"paused":true
 
 ## When does a run start?
 
-The controller decides about each Cluster each time it reconciles it: after a change to any fleet
-object of the namespace, after the controller read one of the cluster's nodes anew, when a run
+The controller decides about each Cluster each time it reconciles it: after a change to the
+Cluster or to one of its objects, after the controller read one of the cluster's nodes anew, when a run
 ends, and at least every `--observe-interval`. It compares what each node runs, as its Machine's
 `status.os.rootHash` and `status.config.running` say, with what it should run,
 `status.os.desiredRootHash` and `status.config.desired`. It then starts one of three runs:
@@ -79,7 +79,7 @@ $ kubectl get cluster site -n fleet-site -o jsonpath='{.status.conditions[?(@.ty
 | `Resume` | `True` | The controller resumed its own unfinished run, named in the message. |
 | `Running` | `True` | A run goes on. |
 | `SpecChanged` | `True` | The desired images or config changed while a run went on; the run stops at its next safe point and the controller plans again. |
-| `Paused` | `True` or `False` | The Fleet or the Cluster is paused: a run that goes on stops at its next safe point (`True`), and no run starts (`False`). |
+| `Paused` | `True` or `False` | The Cluster is paused: a run that goes on stops at its next safe point (`True`), and no run starts (`False`). |
 | `UpToDate` | `False` | Every node the controller reaches runs its desired image and config, or a run just succeeded and the controller waits to read its nodes again. The message names an unfinished run of the controller that this leaves with nothing to do. |
 | `RetryWait` | `False` | A run failed, was fenced out or failed to start; the controller tries again after `--run-retry`. |
 | `Degraded` | `False` | The cluster's health is not OK: the engine refused to start the run, or the run paused for longer than its maximum pause. The controller tries again after `--run-retry`. |
@@ -87,7 +87,7 @@ $ kubectl get cluster site -n fleet-site -o jsonpath='{.status.conditions[?(@.ty
 | `TrialWait` | `False` | An unfinished run of an earlier target left a config trial open. The controller starts a new run once the trial's deadline passed and the node rolled back. |
 | `ForeignRun` | `False` | `status.run` holds an unfinished run of another executor; see [Runs of another executor](#runs-of-another-executor). |
 | `LeaseHeld` | `False` | Another executor holds the cluster's Lease; see [The cluster's Lease](#the-clusters-lease). |
-| `ImagesNotPinned` | `False` | An image of the Fleet is not pinned to a digest yet; see [Pinned images](#pinned-images). |
+| `ImagesNotPinned` | `False` | An image of the Cluster is not pinned to a digest yet; see [Pinned images](#pinned-images). |
 | `DesiredUnknown` | `False`, or `True` with `Running` | The desired image or config of a node is not known; the controller neither starts nor stops a run. |
 | `NodeConfigFailed` | `False` | The config of some nodes does not build. The Cluster's `Ready` condition gives the error. |
 
@@ -201,10 +201,10 @@ node is part way through, the Machine's phase is `Updating`:
 
 ```text
 $ kubectl get cmach -n fleet-site
-NAME    POOL      ADDRESS        PHASE      UP-TO-DATE   AGE
-node1   servers   192.168.1.11   Running    True         3d
-node2   servers   192.168.1.12   Updating   False        3d
-node3   servers   192.168.1.13   Running    False        3d
+NAME    CLUSTER   POOL      ADDRESS        PHASE      UP-TO-DATE   AGE
+node1   site      servers   192.168.1.11   Running    True         3d
+node2   site      servers   192.168.1.12   Updating   False        3d
+node3   site      servers   192.168.1.13   Running    False        3d
 $ kubectl get cmach node2 -n fleet-site -o jsonpath='{.status.update}' | jq .
 {
   "run": "site-20261208-42",
@@ -244,7 +244,7 @@ LAST SEEN   TYPE      REASON          OBJECT         MESSAGE
 | `RunFenced` | Warning | A node accepted a newer token from another executor; the message names it. |
 | `RunRolledBack` | Warning | The delivery's trial was rolled back. |
 | `RunFailed` | Warning | The run failed; the message names the node and the error. |
-| `RunNotStarted` | Warning | The controller could not prepare the run, as when the namespace's fleet does not build or the secrets store cannot be read. |
+| `RunNotStarted` | Warning | The controller could not prepare the run, as when the cluster's objects do not build it or the secrets store cannot be read. |
 
 ### The trail in the log
 
@@ -298,7 +298,7 @@ A run stops only at a safe point: between waves, or where a node waits with noth
 node that reboots finishes its boot first, and a config on trial stays on trial and rolls back at
 its deadline unless a later run confirms it.
 
-`paused: true` on the Fleet or the Cluster asks the run to stop at its next safe point. The run
+`paused: true` on the Cluster asks the run to stop at its next safe point. The run
 ends `Stopped` with reason `requested`, and no run starts while the pause lasts:
 
 ```text
@@ -319,7 +319,7 @@ done and resumes nothing; see [Handing a cluster to chalkctl](#handing-a-cluster
 paused cluster still has its nodes read into their Machines.
 
 A change of the desired state while a run goes on, such as an edited MachineConfig, a new image
-in the Fleet, or a node locked or unlocked, changes the cluster's target. The controller asks the
+in the Cluster, or a node locked or unlocked, changes the cluster's target. The controller asks the
 run to stop at its next safe point (`SpecChanged`), and then plans a new run from what the nodes
 run. The stopped run is not resumed, as its plan was made for the old target.
 
@@ -376,9 +376,9 @@ another run replaced that one in `status.run`, and can be removed then.
 
 ## Pinned images
 
-The controller upgrades nodes to images by digest. The Fleet reconciler resolves each image of
-`spec.images` once and pins the digest in the Fleet's `status.images`; a reference by digest pins
-that digest. The controller reads the images, computes the root hashes it compares and upgrades
+The controller upgrades nodes to images by digest. The Cluster reconciler resolves each image of
+the Cluster's `spec.images` once and pins the digest in its `status.images`; a reference by
+digest pins that digest. The controller reads the images, computes the root hashes it compares and upgrades
 to, by the pinned digests:
 
 ```yaml
@@ -396,15 +396,15 @@ status:
 ```
 
 The controller reads each tag again every `--observe-interval`. A tag that names another digest
-later does not move the nodes: the pin stays, the Fleet's `ImagesPinned` condition turns `False`
-with reason `TagMoved`, and the Fleet gets a `TagMoved` warning event:
+later does not move the nodes: the pin stays, the Cluster's `ImagesPinned` condition turns
+`False` with reason `TagMoved`, and the Cluster gets a `TagMoved` warning event:
 
 ```text
-$ kubectl get fleet site -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="ImagesPinned")].message}'
-the tag registry.site.local/chalkos/node-metal:v1 of the image node-metal names sha256:9b2e4c7a1d05 now; the nodes keep sha256:3f1c9e8b2a47; annotate the Fleet with fleet.chalkos.dev/resolve-images to pin the new digests
+$ kubectl get cluster site -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="ImagesPinned")].message}'
+the tag registry.site.local/chalkos/node-metal:v1 of the image node-metal names sha256:9b2e4c7a1d05 now; the nodes keep sha256:3f1c9e8b2a47; annotate the Cluster with fleet.chalkos.dev/resolve-images to pin the new digests
 ```
 
-To move the nodes to the digest the tag names now, annotate the Fleet with
+To move the nodes to the digest the tag names now, annotate the Cluster with
 `fleet.chalkos.dev/resolve-images`. The controller resolves every image again and pins what each
 reference names now. The annotation stays until every image is pinned, so an image whose registry
 does not answer is tried again every `--retry-interval`. Once all are pinned, the controller
@@ -412,25 +412,25 @@ records an `ImagesResolved` event and removes the annotation. The new pins chang
 desired root hashes, and the next decision starts an upgrade:
 
 ```text
-$ kubectl annotate fleet site -n fleet-site fleet.chalkos.dev/resolve-images=
-fleet.fleet.chalkos.dev/site annotated
-$ kubectl events -n fleet-site --for fleet/site
-LAST SEEN   TYPE      REASON           OBJECT       MESSAGE
-40m         Warning   TagMoved         Fleet/site   the tag registry.site.local/chalkos/node-metal:v1 of the image node-metal names sha256:9b2e4c7a1d05 now; …
-3s          Normal    ImagesResolved   Fleet/site   resolved the images again: node-metal sha256:9b2e4c7a1d05
+$ kubectl annotate cluster site -n fleet-site fleet.chalkos.dev/resolve-images=
+cluster.fleet.chalkos.dev/site annotated
+$ kubectl events -n fleet-site --for cluster.fleet.chalkos.dev/site
+LAST SEEN   TYPE      REASON           OBJECT         MESSAGE
+40m         Warning   TagMoved         Cluster/site   the tag registry.site.local/chalkos/node-metal:v1 of the image node-metal names sha256:9b2e4c7a1d05 now; …
+3s          Normal    ImagesResolved   Cluster/site   resolved the images again: node-metal sha256:9b2e4c7a1d05
 ```
 
 A change of an image's reference in `spec.images` pins the new reference at once, without the
 annotation.
 
-Until every image of the Fleet is pinned, as before the controller first reached the registry or
+Until every image of the Cluster is pinned, as before the controller first reached the registry or
 after a reference changed to one it cannot read, `ImagesPinned` is `False` with reason
-`ImagesUnread`. Every Cluster of the fleet then sets `Progressing=False` with reason
-`ImagesNotPinned`, and the controller starts no run of it. A run that goes on is not stopped.
+`ImagesUnread`. The Cluster then sets `Progressing=False` with reason `ImagesNotPinned`, and the
+controller starts no run of it. A run that goes on is not stopped.
 
 ## Handing a cluster between chalkctl and the controller
 
-chalkctl run from fleet document files and a secrets file takes its own run lock in its run
+chalkctl run from cluster document files and a secrets file takes its own run lock in its run
 directory, not the cluster's Lease, and keeps its run record there, not in `status.run`. The two
 executors meet only on the nodes, through the fencing tokens: whichever took the newer token
 wins, and the other one's next change is refused. If chalkctl takes over a cluster whose
@@ -439,7 +439,7 @@ under a newer token, which fences chalkctl out in turn. Pause the cluster first.
 
 To work on a cluster with chalkctl:
 
-1. Pause the Cluster, or the whole Fleet, and wait until its run is no longer `Running`:
+1. Pause the Cluster and wait until its run is no longer `Running`:
 
    ```sh
    kubectl patch cluster site -n fleet-site --type merge -p '{"spec":{"paused":true}}'
@@ -448,8 +448,8 @@ To work on a cluster with chalkctl:
 
    A cluster whose last run had ended, or that has no run record, has nothing to wait for.
 
-2. Take the secrets file out of the store, and run chalkctl with it and with fleet documents that
-   describe the same fleet:
+2. Take the secrets file out of the store, and run chalkctl with it and with cluster documents
+   that describe the same cluster:
 
    ```sh
    kubectl get secret site-secrets -n fleet-site -o json > site-secrets.json
@@ -458,13 +458,13 @@ To work on a cluster with chalkctl:
 
    `site-secrets.json` keeps the Secret's `resourceVersion`, which the write-back below checks.
 
-   Both files hold the OS CA's key. Delete them with `shred -u secrets.json site-secrets.json`
+   Both files hold the cluster CA's key. Delete them with `shred -u secrets.json site-secrets.json`
    once the store has them back.
 
 To hand the cluster back:
 
 1. Write what chalkctl changed into the objects. The controller delivers the config its
-   MachineConfigs give and upgrades to the images its Fleet pins, so a change made with chalkctl
+   MachineConfigs give and upgrades to the images its Cluster pins, so a change made with chalkctl
    alone is undone by the next run.
 2. If chalkctl changed the secrets file, as a bring-up, a revocation or a certificate renewal
    does, write it back into the store:
@@ -474,8 +474,8 @@ To hand the cluster back:
      | kubectl replace -f -
    ```
 
-   The store belongs to the whole Fleet, and the controller may have written it for another
-   cluster in the meantime. `kubectl replace` sends the exported `resourceVersion`, so the API
+   The controller may have written the store in the meantime, as when it synced the materials
+   of a new image. `kubectl replace` sends the exported `resourceVersion`, so the API
    server refuses the write with a conflict if the store changed. Then export the store again,
    bring chalkctl's changes into the new copy, and replace it from there.
 
@@ -513,7 +513,7 @@ To hand the cluster back:
 | `--run-retry` | `5m` | How long the controller waits before it resumes a run that failed, paused or was fenced out, or starts again a run that failed to start or was refused on a degraded cluster. |
 | `--run-poll` | `3s` | How often a run looks at a node it waits for, such as one that reboots. |
 | `--leader-elect` | `true` | Elect a leader among the controller's replicas, so that one of them acts. Turn it off only for local development. |
-| `--observe-interval` | `2m` | Also how often the controller looks at a cluster without a change, and reads the tags of the Fleet's images. |
+| `--observe-interval` | `2m` | Also how often the controller looks at a cluster without a change, and reads the tags of its images. |
 
 Leader election is on by default, so one replica of the controller or several can run. The
 run manager runs on the leader alone. Turn it off with `--leader-elect=false` only for local
@@ -531,5 +531,6 @@ would still race.
 - It does not start a run on a degraded cluster, as it gives no reason for `--allow-degraded`.
 - It does not read `rollout.stopOnFailure`: a run stops at its first failed node.
 - It does not change locked nodes or nodes it does not reach.
-- It does not take a fleet-wide Lease. Rotations and revocations over the whole fleet are not
-  run by the controller yet.
+- It starts no rotation of a cluster's CAs or materials and no revocation. Run those with
+  chalkctl against the store, as [Handing a cluster between chalkctl and the
+  controller](#handing-a-cluster-between-chalkctl-and-the-controller) describes.

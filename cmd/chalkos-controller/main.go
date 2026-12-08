@@ -1,4 +1,4 @@
-// Command chalkos-controller runs the controller that manages chalkos fleets: a controller-runtime
+// Command chalkos-controller runs the controller that manages chalkos clusters: a controller-runtime
 // manager with the fleet.chalkos.dev kinds in its scheme, health and readiness probes and optional
 // leader election, and the reconcilers of package controllers.
 package main
@@ -117,14 +117,11 @@ func run(args []string, out io.Writer) error {
 		return fmt.Errorf("add the run manager: %w", err)
 	}
 	observations := &controllers.Observations{}
-	clusters := &controllers.ClusterReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Concurrency: timing.Concurrency,
-		Runs: jobs, Observations: observations, RetryAfter: runTiming.retry, LeaseRetry: runTiming.lease / 2, Resync: timing.Observe}
+	clusters := &controllers.ClusterReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Recorder: rec, Concurrency: timing.Concurrency,
+		Runs: jobs, Observations: observations, Retry: retry, RetryAfter: runTiming.retry, LeaseRetry: runTiming.lease / 2, Resync: timing.Observe}
 	jobs.Ended = clusters.JobEnded
 	if err := clusters.SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the Cluster reconciler: %w", err)
-	}
-	if err := (&controllers.FleetReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Recorder: rec, Retry: retry, Resync: timing.Observe}).SetupWithManager(mgr); err != nil {
-		return fmt.Errorf("set up the Fleet reconciler: %w", err)
 	}
 	timing.Retry = retry
 	if err := (&controllers.MachineReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Recorder: rec, Timing: timing,

@@ -24,7 +24,7 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/controllers"
 )
 
-// fakeClient is a fake client of the objects, with Fleet status as a subresource.
+// fakeClient is a fake client of the objects, with Cluster status as a subresource.
 func fakeClient(t *testing.T, funcs *interceptor.Funcs, objs ...client.Object) client.WithWatch {
 	t.Helper()
 	s := runtime.NewScheme()
@@ -34,38 +34,38 @@ func fakeClient(t *testing.T, funcs *interceptor.Funcs, objs ...client.Object) c
 	if err := v1.AddToScheme(s); err != nil {
 		t.Fatal(err)
 	}
-	b := fake.NewClientBuilder().WithScheme(s).WithObjects(objs...).WithStatusSubresource(&v1.Fleet{})
+	b := fake.NewClientBuilder().WithScheme(s).WithObjects(objs...).WithStatusSubresource(&v1.Cluster{})
 	if funcs != nil {
 		b = b.WithInterceptorFuncs(*funcs)
 	}
 	return b.Build()
 }
 
-// bareFleet is a Fleet f of the namespace ns without clusters or files.
-func bareFleet(paused bool) *v1.Fleet {
-	return &v1.Fleet{ObjectMeta: metav1.ObjectMeta{Name: "f", Namespace: "ns", Generation: 1}, Spec: v1.FleetSpec{Paused: paused}}
+// bareCluster is a Cluster c of the namespace ns without images, pools or files.
+func bareCluster(paused bool) *v1.Cluster {
+	return &v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "ns", Generation: 1}, Spec: v1.ClusterSpec{Paused: paused}}
 }
 
-func reconcileFleet(t *testing.T, c client.Client, reader client.Reader) ctrl.Result {
+func reconcileCluster(t *testing.T, c client.Client, reader client.Reader) ctrl.Result {
 	t.Helper()
-	r := &controllers.FleetReconciler{Client: c, SecretReader: reader, Recorder: events.NewFakeRecorder(10), Retry: retry}
-	res, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKey{Namespace: "ns", Name: "f"}})
+	r := &controllers.ClusterReconciler{Client: c, SecretReader: reader, Recorder: events.NewFakeRecorder(10), Retry: retry}
+	res, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKey{Namespace: "ns", Name: "c"}})
 	if err != nil {
 		t.Fatalf("Reconcile = %v, want no error", err)
 	}
 	return res
 }
 
-// TestAFleetPausedInFlightIsNotWritten creates no store when the Fleet, read again past the
+// TestAClusterPausedInFlightIsNotWritten creates no store when the Cluster, read again past the
 // cache right before the write, is paused, though the cached copy is not.
-func TestAFleetPausedInFlightIsNotWritten(t *testing.T) {
-	c := fakeClient(t, nil, bareFleet(false))
-	reader := fakeClient(t, nil, bareFleet(true))
-	if res := reconcileFleet(t, c, reader); res.RequeueAfter == 0 {
+func TestAClusterPausedInFlightIsNotWritten(t *testing.T) {
+	c := fakeClient(t, nil, bareCluster(false))
+	reader := fakeClient(t, nil, bareCluster(true))
+	if res := reconcileCluster(t, c, reader); res.RequeueAfter == 0 {
 		t.Errorf("Reconcile = %+v, want a requeue", res)
 	}
-	if err := c.Get(t.Context(), client.ObjectKey{Namespace: "ns", Name: "f-secrets"}, &corev1.Secret{}); !apierrors.IsNotFound(err) {
-		t.Errorf("Secret f-secrets: %v, want none", err)
+	if err := c.Get(t.Context(), client.ObjectKey{Namespace: "ns", Name: "c-secrets"}, &corev1.Secret{}); !apierrors.IsNotFound(err) {
+		t.Errorf("Secret c-secrets: %v, want none", err)
 	}
 }
 
@@ -76,8 +76,8 @@ func TestAWriteConflictRequeues(t *testing.T) {
 	c := fakeClient(t, &interceptor.Funcs{Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
 		created++
 		return apierrors.NewAlreadyExists(schema.GroupResource{Resource: "secrets"}, obj.GetName())
-	}}, bareFleet(false))
-	if res := reconcileFleet(t, c, c); res.RequeueAfter == 0 || created != 1 {
+	}}, bareCluster(false))
+	if res := reconcileCluster(t, c, c); res.RequeueAfter == 0 || created != 1 {
 		t.Errorf("Reconcile = %+v after %d creates, want a requeue after 1", res, created)
 	}
 }
@@ -89,19 +89,19 @@ func TestAResolveWaitsForEveryImage(t *testing.T) {
 		w.WriteHeader(http.StatusInternalServerError)
 		return true
 	})
-	f := bareFleet(false)
-	f.Annotations = map[string]string{controllers.AnnotationResolveImages: "now"}
-	f.Spec.Images = map[string]v1.Image{"img": {Source: v1.ImageSource{OCI: down + "/img:v1"}}}
-	c := fakeClient(t, nil, f)
+	cl := bareCluster(false)
+	cl.Annotations = map[string]string{controllers.AnnotationResolveImages: "now"}
+	cl.Spec.Images = map[string]v1.Image{"img": {Source: v1.ImageSource{OCI: down + "/img:v1"}}}
+	c := fakeClient(t, nil, cl)
 	rec := events.NewFakeRecorder(10)
-	r := &controllers.FleetReconciler{Client: c, SecretReader: c, Recorder: rec, Retry: retry}
-	if _, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(f)}); err != nil {
+	r := &controllers.ClusterReconciler{Client: c, SecretReader: c, Recorder: rec, Retry: retry}
+	if _, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(cl)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Get(t.Context(), client.ObjectKeyFromObject(f), f); err != nil {
+	if err := c.Get(t.Context(), client.ObjectKeyFromObject(cl), cl); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := f.Annotations[controllers.AnnotationResolveImages]; !ok {
+	if _, ok := cl.Annotations[controllers.AnnotationResolveImages]; !ok {
 		t.Error("the annotation is gone, though the image was not read")
 	}
 	close(rec.Events)

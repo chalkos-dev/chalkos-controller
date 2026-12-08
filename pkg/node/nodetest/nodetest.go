@@ -1,5 +1,5 @@
 // Package nodetest serves in-process chalkd nodes for the controller's tests: an installed node of
-// a fleet's secrets, a node in maintenance mode that records the installs it is sent, and an
+// a cluster's secrets, a node in maintenance mode that records the installs it is sent, and an
 // image in an in-process registry. The nodes' and the image's schemas are chalkos's test fixtures,
 // which its schematest embeds.
 package nodetest
@@ -42,39 +42,34 @@ import (
 // RootHash is the root hash a test node runs.
 var RootHash = strings.Repeat("ab", 32)
 
-// Secrets is a new secrets file of the clusters, unflavored.
-func Secrets(t testing.TB, clusters ...string) clustersecrets.Secrets {
+// Secrets is a new secrets file of the cluster, unflavored.
+func Secrets(t testing.TB, cluster string) clustersecrets.Secrets {
 	t.Helper()
-	s, err := clustersecrets.Generate(time.Now())
+	s, err := clustersecrets.Generate(cluster, "", time.Now())
 	if err != nil {
 		t.Fatal(err)
-	}
-	for _, c := range clusters {
-		if err := s.AddCluster(c, "", time.Now()); err != nil {
-			t.Fatal(err)
-		}
 	}
 	return s
 }
 
 // Installed serves the installed node name of the cluster of secrets, which runs RootHash and no
 // config.
-func Installed(t testing.TB, secrets clustersecrets.Secrets, cluster, name string) sdktest.Node {
+func Installed(t testing.TB, secrets clustersecrets.Secrets, name string) sdktest.Node {
 	t.Helper()
-	return Running(t, secrets, cluster, name, "")
+	return Running(t, secrets, name, "")
 }
 
 // Running is Installed with the config of the version running, as Status reports it; "" runs
 // none.
-func Running(t testing.TB, secrets clustersecrets.Secrets, cluster, name, version string) sdktest.Node {
+func Running(t testing.TB, secrets clustersecrets.Secrets, name, version string) sdktest.Node {
 	t.Helper()
-	return running(t, secrets, cluster, name, version, nil)
+	return running(t, secrets, name, version, nil)
 }
 
 // Delivered is Running with the storage section STATE records of the documents on the image of
 // tag, as a node installed with them holds it: a delivery of documents of the same SystemDisk
 // changes no disk.
-func Delivered(t testing.TB, secrets clustersecrets.Secrets, cluster, name, version, tag, documents string) sdktest.Node {
+func Delivered(t testing.TB, secrets clustersecrets.Secrets, name, version, tag, documents string) sdktest.Node {
 	t.Helper()
 	docs, err := config.Parse(strings.NewReader(documents))
 	if err != nil {
@@ -96,7 +91,7 @@ func Delivered(t testing.TB, secrets clustersecrets.Secrets, cluster, name, vers
 	if err != nil {
 		t.Fatal(err)
 	}
-	return running(t, secrets, cluster, name, version, func(s *chalkd.Server) {
+	return running(t, secrets, name, version, func(s *chalkd.Server) {
 		writeFile(t, filepath.Join(s.Paths.StateDir, "storage", "storage.json"), string(section))
 		// The node applies a config: it renders its outputs in place and keeps its hostname.
 		s.Loader.Render.Run = outputs.Direct{}
@@ -105,12 +100,8 @@ func Delivered(t testing.TB, secrets clustersecrets.Secrets, cluster, name, vers
 }
 
 // running is Running, with setup changing the server before it serves.
-func running(t testing.TB, secrets clustersecrets.Secrets, cluster, name, version string, setup func(*chalkd.Server)) sdktest.Node {
+func running(t testing.TB, secrets clustersecrets.Secrets, name, version string, setup func(*chalkd.Server)) sdktest.Node {
 	t.Helper()
-	nodeCA, err := secrets.NodeCAOf(cluster)
-	if err != nil {
-		t.Fatal(err)
-	}
 	root := t.TempDir()
 	s := &chalkd.Server{
 		Mode:       nodev1.Mode_MODE_NORMAL,
@@ -125,7 +116,7 @@ func running(t testing.TB, secrets clustersecrets.Secrets, cluster, name, versio
 	if setup != nil {
 		setup(s)
 	}
-	n := sdktest.Serve(t, s, secrets.OSCA, nodeCA, name, nil)
+	n := sdktest.Serve(t, s, secrets.CA.Current.CertKey(), secrets.NodeIssuer.Current.CertKey(), name, nil)
 	if version != "" {
 		dir, err := s.Loader.Slot()
 		if err != nil {
@@ -254,10 +245,10 @@ func (installHandler) Info(context.Context, *nodev1.InfoRequest) (*nodev1.InfoRe
 	return &nodev1.InfoResponse{Mode: nodev1.Mode_MODE_NORMAL}, nil
 }
 
-// Maintenance serves a node in maintenance mode whose image trusts the OS CA of secrets: it
-// accepts no client without a certificate of that CA. It runs the image of RootHash, answers
-// every install as installed and keeps answering in maintenance mode; Installs has the headers
-// it received.
+// Maintenance serves a node in maintenance mode whose image carries the cluster CA of secrets as
+// its Bootstrap CA: it accepts no client without a certificate of that CA. It runs the image of
+// RootHash, answers every install as installed and keeps answering in maintenance mode; Installs
+// has the headers it received.
 func Maintenance(t testing.TB, secrets clustersecrets.Secrets) (sdktest.Node, *Installs) {
 	t.Helper()
 	return serveMaintenance(t, secrets, sdktest.Maintenance())
@@ -274,7 +265,7 @@ func Installer(t testing.TB, secrets clustersecrets.Secrets) (sdktest.Node, *Ins
 func serveMaintenance(t testing.TB, secrets clustersecrets.Secrets, s *chalkd.Server) (sdktest.Node, *Installs) {
 	t.Helper()
 	installs := &Installs{}
-	node := sdktest.Serve(t, s, secrets.OSCA, pki.CertKey{}, "", func(h http.Handler) http.Handler {
+	node := sdktest.Serve(t, s, secrets.CA.Current.CertKey(), pki.CertKey{}, "", func(h http.Handler) http.Handler {
 		server := connect.NewServer()
 		nodev1connect.RegisterNodeServiceHandler(server, installHandler{got: installs})
 		in := http.NewServeMux()

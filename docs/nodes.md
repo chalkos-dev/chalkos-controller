@@ -1,95 +1,99 @@
 ---
 title: "How the controller keeps secrets and reaches nodes"
-description: "Where the chalkos controller keeps a fleet's secrets, what it reads from installed nodes into their Machines, and how it installs and trusts a node that waits in maintenance mode"
+description: "Where the chalkos controller keeps a cluster's secrets, what trust it reports, what it reads from installed nodes into their Machines, and how it installs and trusts a node that waits in maintenance mode"
 ---
 
 # How the controller keeps secrets and reaches nodes
 
-The controller reaches nodes with the fleet's secrets, as chalkctl does with its secrets file. This
-page describes where the controller keeps them, what it reads from installed nodes, and how it
-installs a node that waits in maintenance mode.
+The controller reaches a cluster's nodes with the cluster's secrets, as chalkctl does with its
+secrets file. This page describes where the controller keeps them, what trust it reports, what it
+reads from installed nodes, and how it installs a node that waits in maintenance mode.
 
 ## The secrets store
 
-A fleet's secrets are what chalkctl keeps in its secrets file: the OS CA, the recovery secret,
-each cluster's node CA and the materials its images declare. The controller keeps the same file,
-unencrypted, in a Kubernetes Secret of the fleet's namespace under the key `secrets.json`. That
-Secret is the fleet's secrets store.
+A cluster's secrets are what chalkctl keeps in the cluster's secrets file: the cluster CA, its node
+issuer, the recovery secret, the signed revocation lists and the materials the cluster's images
+declare. Each cluster has a file of its own, and no two clusters share a CA. The controller keeps
+the same file, unencrypted, in a Kubernetes Secret of the cluster's namespace under the key
+`secrets.json`. That Secret is the cluster's secrets store.
 
-`spec.secrets.secretRef` names the Secret. Without `spec.secrets`, the controller creates one
-named `<fleet>-secrets` with a new OS CA, as `chalkctl gen secrets` does for a new fleet. The
-Secret has the type `fleet.chalkos.dev/secrets` and the label `fleet.chalkos.dev/fleet: <fleet>`:
+`spec.secrets.secretRef` on the Cluster names the Secret. Without `spec.secrets`, the controller
+creates one named `<cluster>-secrets` with a new cluster CA, as `chalkctl gen secrets --cluster`
+does for a new cluster. The Secret has the type `fleet.chalkos.dev/secrets` and the label
+`fleet.chalkos.dev/cluster: <cluster>`:
 
 ```text
-$ kubectl get secret -n fleet-site -l fleet.chalkos.dev/fleet=site
+$ kubectl get secret -n fleet-site -l fleet.chalkos.dev/cluster
 NAME           TYPE                        DATA   AGE
-site-secrets   fleet.chalkos.dev/secrets   1      2m
-$ kubectl get fleet site -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="SecretsReady")].message}'
-the secrets store site-secrets holds every cluster of the fleet and the materials their images declare
+core-secrets   fleet.chalkos.dev/secrets   1      2m
+edge-secrets   fleet.chalkos.dev/secrets   1      2m
+$ kubectl get cluster core -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="SecretsReady")].message}'
+the secrets store core-secrets holds the materials the cluster's images declare
 ```
 
 ### Keeping the store in step
 
-The controller keeps the store in step with the fleet, as `chalkctl secrets sync` does, each time
-it reconciles the Fleet:
+The controller keeps the store in step with the cluster, as `chalkctl secrets sync` does, each
+time it reconciles the Cluster:
 
-- It adds each cluster the store lacks, with a node CA of its own.
-- It generates every material a cluster's images declare that the store lacks.
-- It marks orphaned a material that no image of its cluster declares any more, and keeps it.
+- It generates every material the cluster's images declare that the store lacks.
+- It marks orphaned a material that no image of the cluster declares any more, and keeps it.
 
-It never replaces or removes a value, and it keeps a cluster that left the fleet. To remove
-orphaned materials, run `chalkctl secrets prune` against the file.
+It never replaces or removes a value. To remove orphaned materials, run `chalkctl secrets prune`
+against the file.
 
 Each write moves the file's `storeVersion` on. A write fails when the Secret changed since the
 controller read it; the controller then reads the Secret again and retries. Right before a write
-it reads the Fleet again too, and writes nothing when the Fleet was paused or changed meanwhile. A Fleet event records
-each write with the names of the materials it changed, never their values:
+it reads the Cluster again too, and writes nothing when the Cluster was paused or changed
+meanwhile. A Cluster event records each write with the names of the materials it changed, never
+their values:
 
 ```text
-$ kubectl events -n fleet-site --for fleet/site
-LAST SEEN   TYPE     REASON           OBJECT       MESSAGE
-2m          Normal   SecretsCreated   Fleet/site   created the secrets store site-secrets with a new OS CA and the clusters edge
-5s          Normal   SecretsSynced    Fleet/site   synced the secrets store site-secrets: core/nodeCA generated, core/clusterToken generated, edge/joinKey orphaned
+$ kubectl events -n fleet-site --for cluster.fleet.chalkos.dev/core
+LAST SEEN   TYPE     REASON           OBJECT         MESSAGE
+2m          Normal   SecretsCreated   Cluster/core   created the secrets store core-secrets with a new cluster CA
+5s          Normal   SecretsSynced    Cluster/core   synced the secrets store core-secrets: clusterToken generated, joinKey orphaned
 ```
 
 To read what an image declares, the controller reads the image from its registry. When it cannot,
-it still adds the cluster with its node CA, and reads the image again every `--retry-interval`
-(30 seconds by default).
+it still creates the store with its cluster CA and node issuer, and reads the image again every
+`--retry-interval` (30 seconds by default).
 
-### A fleet that chalkctl runs
+### A cluster that chalkctl runs
 
-A fleet that chalkctl already runs keeps its secrets file. Put the decrypted file into a Secret and
-name it in `spec.secrets.secretRef`:
+A cluster that chalkctl already runs keeps its secrets file. Put the decrypted file into a Secret
+and name it in the Cluster's `spec.secrets.secretRef`:
 
 ```sh
-age -d -i key.txt secrets.age > secrets.json
-kubectl create secret generic site-secrets -n fleet-site --from-file=secrets.json
+age -d -i key.txt core.age > secrets.json
+kubectl create secret generic core-secrets -n fleet-site --from-file=secrets.json
 shred -u secrets.json
 ```
 
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1
-kind: Fleet
-metadata: {name: site, namespace: fleet-site}
+kind: Cluster
+metadata: {name: core, namespace: fleet-site}
 spec:
   secrets:
-    secretRef: {name: site-secrets}
+    secretRef: {name: core-secrets}
 ```
 
-A Secret you name can have any type. The controller reads and writes the key `secrets.json` alone
-and leaves the Secret's other keys as they are.
+The file must be the secrets file of that cluster: one of another cluster turns `SecretsReady` to
+`False` with reason `SecretsInvalid`. A Secret you name can have any type. The controller reads and
+writes the key `secrets.json` alone and leaves the Secret's other keys as they are.
 
 ### Who can read the store
 
-The store holds the OS CA's key. Whoever can read the Secret can install and administer every node
-of the fleet, so grant `get` on it to the controller and the fleet's administrators alone. The
-controller reads it with one `get` per reconcile. It neither lists, watches nor caches Secrets, and
-never writes a value from the store into a status, an event or a log.
+The store holds the cluster CA's key. Whoever can read the Secret can install and administer every
+node of the cluster, so grant `get` on it to the controller and the cluster's administrators
+alone. The controller reads it with one `get` per reconcile. It neither lists, watches nor caches
+Secrets, and never writes a value from the store into a status, an event or a log.
 
 The controller's ClusterRole in `config/rbac/` grants `get`, `create` and `update` on Secrets.
 Bound with a ClusterRoleBinding, that holds in every namespace: a rule's `resourceNames` cannot
-name `<fleet>-secrets` for every fleet, and `create` takes no resource name at all. To confine
-the controller to the namespaces of its fleets, bind the ClusterRole with a RoleBinding in each
+name `<cluster>-secrets` for every cluster, and `create` takes no resource name at all. To confine
+the controller to the namespaces of its clusters, bind the ClusterRole with a RoleBinding in each
 of them instead:
 
 ```sh
@@ -97,55 +101,88 @@ kubectl create rolebinding chalkos-controller -n fleet-site \
   --clusterrole=chalkos-controller --serviceaccount=<namespace>:<service account>
 ```
 
-The controller still lists and watches the fleet kinds in every namespace. For that, copy those
-rules into a ClusterRole of their own and bind it with a ClusterRoleBinding.
+The controller still lists and watches the `fleet.chalkos.dev` kinds in every namespace. For that,
+copy those rules into a ClusterRole of their own and bind it with a ClusterRoleBinding.
 
-The controller takes no Secret named `<fleet>-secrets` that it did not create: one without the
-type `fleet.chalkos.dev/secrets` and the label `fleet.chalkos.dev/fleet: <fleet>` turns
+The controller takes no Secret named `<cluster>-secrets` that it did not create: one without the
+type `fleet.chalkos.dev/secrets` and the label `fleet.chalkos.dev/cluster: <cluster>` turns
 `SecretsReady` to `False` with reason `SecretsInvalid`, and the controller leaves it as it is.
 To use such a Secret as the store, name it in `spec.secrets.secretRef`.
 
-### Deleting a Fleet
+### Deleting a Cluster
 
-Deleting a Fleet keeps its store: the controller creates `<fleet>-secrets` without an owner. Every
-installed node trusts the OS CA in it, and a new store would leave them unreachable. Delete the
-Secret yourself once the fleet's nodes are gone.
+Deleting a Cluster keeps its store: the controller creates `<cluster>-secrets` without an owner.
+Every installed node of the cluster trusts the cluster CA in it, and a new store would leave them
+unreachable. Delete the Secret yourself once the cluster's nodes are gone.
 
-### Pausing a fleet
+### Pausing a cluster
 
-A paused fleet's store is read and never changed. A paused fleet without a store gets none until
-it is unpaused.
+A paused cluster's store is read and never changed. A paused cluster without a store gets none
+until it is unpaused.
 
 ### The SecretsReady condition
 
-The Fleet's `SecretsReady` condition gives the store's state:
+The Cluster's `SecretsReady` condition gives the store's state:
 
 | Status | Reason | Meaning |
 |---|---|---|
-| `True` | `Synced` | The store holds every cluster and the materials their images declare. |
-| `True` | `Paused` | The fleet is paused. The controller reads the store and does not change it. |
-| `False` | `ImagesUnread` | An image of a cluster cannot be read, so the store lacks what it declares. The cluster and its node CA are there. The message names the image and the error. |
+| `True` | `Synced` | The store holds the materials the cluster's images declare. |
+| `True` | `Paused` | The cluster is paused. The controller reads the store and does not change it. |
+| `False` | `ImagesUnread` | An image of the cluster cannot be read, so the store lacks what it declares. Its cluster CA and node issuer are there. The message names the image and the error. |
 | `False` | `SecretNotFound` | The Secret `spec.secrets.secretRef` names does not exist. |
-| `False` | `SecretsInvalid` | The Secret has no key `secrets.json` or holds a file this chalkos does not read, or a `<fleet>-secrets` exists that the controller did not create. |
-| `False` | `SyncFailed` | The images declare what the store cannot take, such as two pools of one cluster whose images declare different materials, a material whose type changed, or a cluster the store holds with another flavor. |
-| `False` | `Paused` | The fleet is paused and has no store, so the controller creates none. |
-| `Unknown` | `BuildFailed` | The namespace's objects build no fleet. |
+| `False` | `SecretsInvalid` | The Secret has no key `secrets.json`, holds a file this chalkos does not read or the file of another cluster, or a `<cluster>-secrets` exists that the controller did not create. |
+| `False` | `SyncFailed` | The images declare what the store cannot take, such as two pools whose images declare different materials, a material whose type changed, or a store of another flavor than the cluster's. |
+| `False` | `Paused` | The cluster is paused and has no store, so the controller creates none. |
+| `Unknown` | `BuildFailed` | The cluster's objects do not build it. The controller reads an existing store and does not sync it, and creates none. |
 
 The controller tries again every `--retry-interval` after `ImagesUnread`, `SecretNotFound` and
 `SecretsInvalid`, so a Secret created later or a registry back up is picked up without another
-change. A change to the fleet's objects fixes `SyncFailed`.
+change. A change to the cluster's objects fixes `SyncFailed`.
 
 ```text
-$ kubectl get fleet site -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="SecretsReady")].message}'
-Cluster edge: the image k8s-metal cannot be read: GET https://registry.site.local/v2/chalkos/k8s-metal/manifests/v1: …
+$ kubectl get cluster core -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="SecretsReady")].message}'
+the image k8s-metal cannot be read: GET https://registry.site.local/v2/chalkos/k8s-metal/manifests/v1: …
 ```
+
+## The trust status
+
+The Cluster's `status.trust` shows the trust the store records, with nothing secret in it. The
+controller writes it each time it reads the store, so it follows a sync, a rotation or a
+revocation that chalkctl or a run writes into the store:
+
+```yaml
+status:
+  trust:
+    generation: 4
+    caFingerprints: [5c1f0a7e9b3d…]
+    revocationsVersion: 2
+    revoked:
+      - {name: node7, issuedBefore: "2026-12-01T10:00:00Z", reason: decommissioned}
+    retired: [node9]
+    expiries:
+      - {target: core/ca, notAfter: "2036-12-08T10:00:00Z", renewAt: "2033-08-08T10:00:00Z"}
+      - {target: core/node-issuer, notAfter: "2031-12-08T10:00:00Z", renewAt: "2030-04-08T10:00:00Z"}
+```
+
+| Field | Meaning |
+|---|---|
+| `generation` | The trust generation, which every change of the lists or the cluster's CAs moves on. A Machine's `status.os.trustGeneration` is the one its node holds. |
+| `caFingerprints` | The fingerprints of the cluster CAs nodes trust, the one that issues first. A rotation of the cluster CA lists two. |
+| `revocationsVersion`, `revoked` | The version of the revocation list, and each revoked name with its cutoff. |
+| `retired` | The names retired for good, which are never issued again. |
+| `pending` | Revocations the cluster's flavor has not taken yet. The next run takes them. |
+| `rotation` | The rotation the store records, if one runs: its target, phase and start. |
+| `expiries` | When the cluster CA, the node issuer and each CA material the cluster's images declare expire, and from when their rotation is due. |
+
+`kubectl get cluster -o wide` shows the generation in the `TRUST` column. A store the controller
+cannot read leaves `status.trust` as it was; `SecretsReady` says why.
 
 ## What the controller reads from installed nodes
 
-For each Machine with an address, the controller dials chalkd with an admin certificate it issues
-from the store's OS CA. The certificate lives for an hour and stays in the controller's memory.
-The controller verifies the node's certificate with the OS CA and the cluster's node CA, for the
-Machine's name, as `chalkctl status` does. It then reads the node's status into the Machine:
+For each Machine with an address, the controller reads the store of the Cluster its `clusterRef`
+names, and dials chalkd with an admin certificate it issues from the store's cluster CA. The
+certificate lives for an hour and stays in the controller's memory. The controller verifies the
+node's certificate with the cluster CA, for the Machine's name, as `chalkctl status` does. It then reads the node's status into the Machine:
 
 ```yaml
 status:
@@ -172,16 +209,16 @@ A node that does not answer is tried again after `--retry-interval` (30 seconds 
 after as long as it has been unreachable, so the wait doubles with each failure, up to
 `--observe-interval`. A few dead nodes thus do not keep the workers from the nodes that answer.
 
-When the controller does not reach the node, or the node answers as another node of the fleet, the
+When the controller does not reach the node, or the node answers as another node of the cluster, the
 phase turns `Unreachable`, `Ready` turns `False` and `UpToDate` turns `Unknown`. `os` and
 `config.running` keep what the controller read last. The next read that succeeds sets the phase
 it observes again, such as `Running`:
 
 ```text
 $ kubectl get cmach -n fleet-site
-NAME    POOL      ADDRESS        PHASE         UP-TO-DATE   AGE
-node1   servers   192.168.1.11   Running       True         3d
-node2   servers   192.168.1.12   Unreachable   Unknown      3d
+NAME    CLUSTER   POOL      ADDRESS        PHASE         UP-TO-DATE   AGE
+node1   site      servers   192.168.1.11   Running       True         3d
+node2   site      servers   192.168.1.12   Unreachable   Unknown      3d
 ```
 
 `UpToDate` compares the image and the config the node runs with its pool's image and its desired
@@ -194,7 +231,7 @@ config:
 | `False` | `ConfigDrift` | The node runs another config, and its pool's image once the controller has read that image. The message names both versions. |
 | `Unknown` | `NotObserved` | The controller has not read the config the node runs, or its last read failed. The message names the config it last read, if any. |
 
-[Members and desired config versions](fleet.md#members-and-desired-config-versions) lists the
+[Members and desired config versions](clusters.md#members-and-desired-config-versions) lists the
 reasons that leave `desired` unknown.
 
 `Ready` says whether the controller reaches the node:
@@ -202,13 +239,12 @@ reasons that leave `desired` unknown.
 | Status | Reason | Meaning |
 |---|---|---|
 | `True` | `Reachable` | The node answers with its node certificate. |
-| `False` | `Unreachable` | The node does not answer, or presents a certificate the fleet's CAs did not issue. The message gives the error. |
-| `False` | `OtherNode` | The node at the address is another node of the fleet. |
+| `False` | `Unreachable` | The node does not answer, or presents a certificate the cluster's CA did not issue. The message gives the error. |
+| `False` | `OtherNode` | The node at the address is another node of the cluster. |
 | `False` | `Installing`, `Rebooting` and the reasons of [an install that did not happen](#installing-a-node-from-maintenance-mode) | The node says it waits in maintenance mode, and the controller installs it. |
 | `False` | `SecretsBehind` | The node holds a newer trust generation than the store, so the store is an older copy. Restore the newer one. |
-| `False` | `NoCluster` | The Machine's pool does not exist. |
-| `False` | `NoFleet` | The namespace holds no Fleet, or several. |
-| `False` | `NoSecrets` | The secrets store cannot be read. The message gives the error. |
+| `False` | `NoCluster` | The Cluster the Machine's `clusterRef` names does not exist. |
+| `False` | `NoSecrets` | The cluster's secrets store cannot be read. The message gives the error. |
 
 A Machine without an address stays `Pending` with `AddressKnown=False`, reason `NoAddress`.
 
@@ -227,10 +263,10 @@ way, the controller installs it, as `chalkctl install` does:
    [Trusting the node](#trusting-the-node) describes.
 2. It writes that certificate's fingerprint to `status.os.fingerprint` and sets the phase to
    `Installing`, before the node gets anything.
-3. It reads the pool's image from its registry, by the digest the Fleet's `status.images` pins,
+3. It reads the pool's image from its registry, by the digest the Cluster's `status.images` pins,
    or resolved from its tag while none is pinned, and checks the node's documents against it:
-   the Fleet's, the Cluster's, the pool's and the Machine's MachineConfigs,
-   the pool's `nodeTemplate`, and Secret sources resolved from Kubernetes Secrets.
+   the Cluster's, the pool's and the Machine's MachineConfigs, the pool's `nodeTemplate`, and
+   Secret sources resolved from Kubernetes Secrets.
 4. It reads the secrets store again and starts over if its `storeVersion` moved on meanwhile, so
    the node's certificate and trust come from the store as it is.
 5. It sends the install over the pinned connection. A node that runs the installer installs the
@@ -243,10 +279,10 @@ controller reads it like any installed node and the phase turns `Running`:
 
 ```text
 $ kubectl get cmach -n fleet-site -w
-NAME    POOL      ADDRESS        PHASE         UP-TO-DATE   AGE
-node4   servers   192.168.1.14   Pending                    1s
-node4   servers   192.168.1.14   Installing                 2s
-node4   servers   192.168.1.14   Running       True         2m
+NAME    CLUSTER   POOL      ADDRESS        PHASE         UP-TO-DATE   AGE
+node4   site      servers   192.168.1.14   Pending                    1s
+node4   site      servers   192.168.1.14   Installing                 2s
+node4   site      servers   192.168.1.14   Running       True         2m
 $ kubectl events -n fleet-site --for machine.fleet.chalkos.dev/node4
 LAST SEEN   TYPE     REASON              OBJECT          MESSAGE
 2m          Normal   FingerprintPinned   Machine/node4   trusted the node's certificate fingerprint 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 on first use; compare it with the node's console
@@ -254,7 +290,7 @@ LAST SEEN   TYPE     REASON              OBJECT          MESSAGE
 5s          Normal   Installed           Machine/node4   the node runs its installed image 3b0c51e2a7d4…
 ```
 
-The controller installs nothing while the Fleet or the Cluster has `paused: true`; the Machine
+The controller installs nothing while the Cluster has `paused: true`; the Machine
 stays in `Maintenance` with `Installed=False, reason Paused`. It never wipes a disk: the installer
 takes an empty disk or continues an earlier install of the same node. Installs of different
 Machines run side by side, up to `--machine-concurrency`. Each may take up to `--install-timeout`
@@ -276,18 +312,18 @@ is picked up without touching the Machine:
 | `Unreachable` | no | The node does not answer. The phase turns `Unreachable`. |
 | `NormalMode` | no | The node answered in normal mode, as right after it rebooted into an install. The phase stays as it was; the next read observes the node. |
 | `FingerprintMismatch` | yes | The node presents another certificate than `spec.fingerprint` names. Nothing was sent. |
-| `OSCARefused` | yes | The node's image, or the pool's, trusts another OS CA than the secrets store. Build the image again with the store's OS CA. |
+| `BootstrapRefused` | yes | The node's image, or the pool's, carries a Bootstrap CA that issued none of the client certificates the controller presents. The message names the CAs the node accepts. |
 | `NameNotIssuable` | yes | The machine's name is retired, or its cutoff lies ahead. Give the machine a new name. |
 | `ConfigFailed` | yes | The node's config does not build. |
 | `ImageUnreadable` | no | The pool's image cannot be read from its registry. |
 | `PlatformMismatch` | yes | The node runs an image of another platform than its pool's image. |
-| `SecretsMissing` | no | The pool's image declares materials the store lacks; the Fleet reconciler adds them. |
+| `SecretsMissing` | no | The pool's image declares materials the store lacks; the Cluster reconciler adds them. |
 | `ConfigRefused` | yes | The pool's image refuses the node's config. The message says why. |
 | `PasswordFallback` | yes | The node's storage falls back to a password, which the controller cannot ask for. Use the fallback `recovery-key` or `none`, or install the node with `chalkctl install`. |
 | `StoreChanged` | no | The secrets store moved on while the install was prepared. |
 | `InstallFailed` | no | The node failed the install, such as an installer that finds the system disk holding another node; the controller never wipes it. The next attempt continues the install. |
-| `BuildFailed` | no | The namespace's objects build no fleet. |
-| `NotInCluster` | yes | The machine is no node of its pool's cluster. |
+| `BuildFailed` | no | The cluster's objects do not build it. |
+| `NotInCluster` | yes | The machine is no node of its cluster, as when its pool no longer lists it. |
 
 ## Trusting the node
 
@@ -335,11 +371,12 @@ with reason `FingerprintMismatch`, and the message names the fingerprint the nod
 a reboot, read the new fingerprint off the console. A match records a `FingerprintVerified`
 event.
 
-An image built with the fleet's OS CA (`osCA` of `mkImages`) adds the other direction: in
-maintenance mode it accepts only clients with a certificate of that CA, so only the controller,
-or someone with the secrets, can install it. It does not make the node's own certificate
-verifiable, so the controller pins and records the fingerprint for such an image too. A
-controller-made store has a new OS CA; build such images from it.
+An image built with a Bootstrap CA (`bootstrapCA` of `mkImages`) adds the other direction: in
+maintenance mode it accepts only installers whose client certificate that CA issued. The
+controller presents the admin certificate of the cluster's store, so it installs such an image
+only when the image's Bootstrap CA is the cluster CA; any other turns the Machine `Failed` with
+reason `BootstrapRefused`. A Bootstrap CA does not make the node's own certificate verifiable, so
+the controller pins and records the fingerprint for such an image too.
 
 The admin certificate the controller presents is issued from the store for one reconcile, lives
 an hour and stays in the controller's memory. The install, with the node's certificate, key and

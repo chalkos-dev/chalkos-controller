@@ -36,17 +36,15 @@ rules:
   - fleet.chalkos.dev
   resources:
   - clusters
-  - machineconfigs
-  - machinepools
   verbs:
   - get
   - list
+  - patch
   - watch
 - apiGroups:
   - fleet.chalkos.dev
   resources:
   - clusters/status
-  - fleets/status
   - machinepools/status
   - machines/status
   verbs:
@@ -56,11 +54,11 @@ rules:
 - apiGroups:
   - fleet.chalkos.dev
   resources:
-  - fleets
+  - machineconfigs
+  - machinepools
   verbs:
   - get
   - list
-  - patch
   - watch
 - apiGroups:
   - fleet.chalkos.dev

@@ -75,7 +75,7 @@ func TestDecide(t *testing.T) {
 	}
 }
 
-// A job that runs is stopped when its fleet or cluster is paused or its target changed, and left
+// A job that runs is stopped when its cluster is paused or its target changed, and left
 // alone otherwise.
 func TestDecideWithAJobRunning(t *testing.T) {
 	s := state(current("n1"))

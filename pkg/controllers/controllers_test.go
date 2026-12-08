@@ -100,13 +100,10 @@ func start(ctx context.Context, cfg *rest.Config, done chan<- error) error {
 		return err
 	}
 	observations := &controllers.Observations{}
-	cr := &controllers.ClusterReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Concurrency: 4,
-		Runs: jobs, Observations: observations, RetryAfter: time.Second, LeaseRetry: time.Second, Resync: time.Second}
+	cr := &controllers.ClusterReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Recorder: rec, Concurrency: 4,
+		Runs: jobs, Observations: observations, Retry: retry, RetryAfter: time.Second, LeaseRetry: time.Second, Resync: time.Second}
 	jobs.Ended = cr.JobEnded
 	if err := cr.SetupWithManager(mgr); err != nil {
-		return err
-	}
-	if err := (&controllers.FleetReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Recorder: rec, Retry: retry, Resync: time.Second}).SetupWithManager(mgr); err != nil {
 		return err
 	}
 	timing := controllers.Timing{Observe: time.Second, Retry: retry, Call: 2 * time.Second, Install: 30 * time.Second, Concurrency: 4}
@@ -132,13 +129,19 @@ func eventually(t *testing.T, check func() error) {
 	}
 }
 
-// namespace creates a namespace of its own for the test, as each holds one fleet.
+// namespace creates a namespace of its own for the test. Its Clusters are deleted when the test
+// ends, so the reconcilers stop working on them: envtest runs no namespace controller.
 func namespace(t *testing.T) string {
 	t.Helper()
 	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "fleet-"}}
 	if err := k8sClient.Create(t.Context(), ns); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := k8sClient.DeleteAllOf(context.Background(), &v1.Cluster{}, client.InNamespace(ns.Name)); err != nil {
+			t.Errorf("delete the Clusters of %s: %v", ns.Name, err)
+		}
+	})
 	return ns.Name
 }
 
@@ -197,10 +200,19 @@ func machineConfig(name, documents string) *v1.MachineConfig {
 	return &v1.MachineConfig{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: v1.MachineConfigSpec{Documents: documents}}
 }
 
-func fleetObj(name string) *v1.Fleet {
-	return &v1.Fleet{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: v1.FleetSpec{
+// clusterObj is a Cluster of the name whose image img is in a registry nobody reads, and whose
+// nodes get the MachineConfig a.
+func clusterObj(name string) *v1.Cluster {
+	return &v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: v1.ClusterSpec{
 		Images: map[string]v1.Image{"img": {Source: v1.ImageSource{OCI: "registry.example/img:v1"}}},
 		Files:  ref("a"),
+	}}
+}
+
+// machineOf is a Machine of the cluster c written by hand, of the pool and with the settings.
+func machineOf(name, pool string, settings v1.MachineSettings) *v1.Machine {
+	return &v1.Machine{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: v1.MachineSpec{
+		ClusterRef: v1.LocalRef{Name: "c"}, PoolRef: v1.LocalRef{Name: pool}, MachineSettings: settings,
 	}}
 }
 
@@ -237,7 +249,7 @@ func TestPoolCreatesAndDeletesMachines(t *testing.T) {
 		}
 		for _, m := range l.Items {
 			want := p.Spec.Machines[m.Name]
-			if !metav1.IsControlledBy(&m, p) || m.Labels[v1.LabelCluster] != "c" || m.Spec.PoolRef.Name != "p" ||
+			if !metav1.IsControlledBy(&m, p) || m.Labels[v1.LabelCluster] != "c" || m.Spec.ClusterRef.Name != "c" || m.Spec.PoolRef.Name != "p" ||
 				m.Spec.Address != want.Address || m.Spec.Locked != want.Locked || !slices.Equal(m.Spec.Files, want.Files) {
 				return fmt.Errorf("Machine %s: %+v %+v", m.Name, m.ObjectMeta, m.Spec)
 			}
@@ -277,9 +289,7 @@ func TestPoolCreatesAndDeletesMachines(t *testing.T) {
 // does not own it, and takes the name once the Machine is gone.
 func TestPoolRefusesAMachineItDoesNotOwn(t *testing.T) {
 	ns := namespace(t)
-	hand := &v1.Machine{ObjectMeta: metav1.ObjectMeta{Name: "n1"}, Spec: v1.MachineSpec{
-		PoolRef: v1.LocalRef{Name: "other"}, MachineSettings: v1.MachineSettings{Address: "10.0.0.9"},
-	}}
+	hand := machineOf("n1", "other", v1.MachineSettings{Address: "10.0.0.9"})
 	create(t, ns, hand)
 	p := pool("p", map[string]v1.MachineSettings{"n1": {Address: "10.0.0.1"}})
 	create(t, ns, p)
@@ -319,12 +329,11 @@ func TestPoolRefusesAMachineItDoesNotOwn(t *testing.T) {
 // own, and writes each Machine's desired config version, which follows its MachineConfigs.
 func TestClusterStatus(t *testing.T) {
 	ns := namespace(t)
-	n2 := &v1.Machine{ObjectMeta: metav1.ObjectMeta{Name: "n2"}, Spec: v1.MachineSpec{
-		PoolRef: v1.LocalRef{Name: "p"}, MachineSettings: v1.MachineSettings{Address: "10.0.0.2", Files: ref("e")},
-	}}
+	n2 := machineOf("n2", "p", v1.MachineSettings{Address: "10.0.0.2", Files: ref("e")})
+	c := clusterObj("c")
+	c.Spec.Files = append(c.Spec.Files, ref("b")...)
 	create(t, ns,
-		fleetObj("f"),
-		&v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "c"}, Spec: v1.ClusterSpec{Files: ref("b")}},
+		c,
 		machineConfig("a", secretDoc("a")), machineConfig("b", secretDoc("b")),
 		machineConfig("c", secretDoc("c")), machineConfig("d", secretDoc("d")),
 		machineConfig("e", sourceDoc("e", "kubernetes://site/k")),
@@ -348,13 +357,6 @@ func TestClusterStatus(t *testing.T) {
 		if err := ready(c.Status.Conditions, metav1.ConditionTrue, controllers.ReasonBuilt, ""); err != nil {
 			return err
 		}
-		var f v1.Fleet
-		if err := get(t, ns, "f", &f); err != nil {
-			return err
-		}
-		if err := ready(f.Status.Conditions, metav1.ConditionTrue, controllers.ReasonBuilt, ""); err != nil {
-			return fmt.Errorf("Fleet: %w", err)
-		}
 		if err := desired(t, ns, "n1", want, controllers.ReasonNotObserved, ""); err != nil {
 			return err
 		}
@@ -377,8 +379,7 @@ func sourceDoc(name, uri string) string {
 func TestSecretSourcesThatDoNotResolve(t *testing.T) {
 	ns := namespace(t)
 	create(t, ns,
-		fleetObj("f"),
-		&v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "c"}},
+		clusterObj("c"),
 		machineConfig("a", secretDoc("a")), machineConfig("c", secretDoc("c")),
 		machineConfig("file", sourceDoc("s", "file://s.txt")),
 		machineConfig("missing", sourceDoc("s", "kubernetes://missing/k")),
@@ -419,40 +420,25 @@ func desired(t *testing.T, ns, name, version, reason, msg string) error {
 	return nil
 }
 
-// TestClusterNotReady makes the Cluster and the Fleet not ready with the error of a fleet that
-// does not build, and a second Fleet makes both Fleets not ready.
+// TestClusterNotReady makes the Cluster not ready with the error of objects that do not build it,
+// and leaves another Cluster of the namespace ready: each Cluster builds on its own.
 func TestClusterNotReady(t *testing.T) {
+	const notBuilt = "MachinePool/p: MachinePool p: imageName names nope, which the images of Cluster c do not define"
 	ns := namespace(t)
 	p := pool("p", nil)
 	p.Spec.ImageName = "nope"
-	create(t, ns, fleetObj("f"), &v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "c"}}, machineConfig("c", secretDoc("c")), p)
-	notReady := func(msg string, fleets ...string) error {
-		var c v1.Cluster
-		if err := get(t, ns, "c", &c); err != nil {
+	other := pool("q", nil)
+	other.Spec.ClusterRef.Name = "d"
+	create(t, ns, clusterObj("c"), clusterObj("d"), machineConfig("a", secretDoc("a")), machineConfig("c", secretDoc("c")), p, other)
+	eventually(t, func() error {
+		if err := clusterReady(t, ns, metav1.ConditionFalse, controllers.ReasonBuildFailed, notBuilt, "c"); err != nil {
 			return err
 		}
-		if err := ready(c.Status.Conditions, metav1.ConditionFalse, controllers.ReasonBuildFailed, msg); err != nil {
-			return fmt.Errorf("Cluster: %w", err)
-		}
-		for _, name := range fleets {
-			var f v1.Fleet
-			if err := get(t, ns, name, &f); err != nil {
-				return err
-			}
-			if err := ready(f.Status.Conditions, metav1.ConditionFalse, controllers.ReasonBuildFailed, msg); err != nil {
-				return fmt.Errorf("Fleet %s: %w", name, err)
-			}
-		}
-		return nil
-	}
-	eventually(t, func() error {
-		return notReady("MachinePool/p: MachinePool p: imageName names nope, which the Fleet's images do not define", "f")
+		return clusterReady(t, ns, metav1.ConditionTrue, controllers.ReasonBuilt, "", "d")
 	})
 
-	create(t, ns, fleetObj("e"))
-	eventually(t, func() error {
-		return notReady("the namespace holds 2 Fleets, e, f; a namespace holds exactly one", "e", "f")
-	})
+	update(t, ns, "p", &v1.MachinePool{}, func(p *v1.MachinePool) { p.Spec.ImageName = "img" })
+	eventually(t, func() error { return clusterReady(t, ns, metav1.ConditionTrue, controllers.ReasonBuilt, "", "c", "d") })
 }
 
 // clusterReady checks the Ready condition of each Cluster of ns.
@@ -469,69 +455,12 @@ func clusterReady(t *testing.T, ns string, status metav1.ConditionStatus, reason
 	return nil
 }
 
-// fleetReady checks the Ready condition of each Fleet of ns.
-func fleetReady(t *testing.T, ns string, status metav1.ConditionStatus, reason, msg string, fleets ...string) error {
-	for _, name := range fleets {
-		var f v1.Fleet
-		if err := get(t, ns, name, &f); err != nil {
-			return err
-		}
-		if err := ready(f.Status.Conditions, status, reason, msg); err != nil {
-			return fmt.Errorf("Fleet %s: %w", name, err)
-		}
-	}
-	return nil
-}
-
-// TestAClusterChangeReconcilesTheNamespace makes every Cluster and the Fleet not ready when one
-// Cluster breaks the fleet, ready again once it is fixed, and not ready when a Cluster that a pool
-// names is deleted.
-func TestAClusterChangeReconcilesTheNamespace(t *testing.T) {
-	ns := namespace(t)
-	create(t, ns, fleetObj("f"), machineConfig("a", secretDoc("a")), machineConfig("c", secretDoc("c")),
-		&v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "c"}},
-		&v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "d"}},
-		pool("p", map[string]v1.MachineSettings{"n1": {}}),
-	)
-	built := func() error {
-		if err := clusterReady(t, ns, metav1.ConditionTrue, controllers.ReasonBuilt, "", "c", "d"); err != nil {
-			return err
-		}
-		return fleetReady(t, ns, metav1.ConditionTrue, controllers.ReasonBuilt, "", "f")
-	}
-	eventually(t, built)
-
-	update(t, ns, "c", &v1.Cluster{}, func(c *v1.Cluster) { c.Spec.DependsOn = []v1.LocalRef{{Name: "d"}} })
-	update(t, ns, "d", &v1.Cluster{}, func(c *v1.Cluster) { c.Spec.DependsOn = []v1.LocalRef{{Name: "c"}} })
-	const cycle = "Cluster/c: Cluster c: dependsOn forms a cycle: c → d → c"
-	eventually(t, func() error {
-		if err := clusterReady(t, ns, metav1.ConditionFalse, controllers.ReasonBuildFailed, cycle, "c", "d"); err != nil {
-			return err
-		}
-		return fleetReady(t, ns, metav1.ConditionFalse, controllers.ReasonBuildFailed, cycle, "f")
-	})
-
-	update(t, ns, "d", &v1.Cluster{}, func(c *v1.Cluster) { c.Spec.DependsOn = nil })
-	eventually(t, built)
-
-	if err := k8sClient.Delete(t.Context(), &v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: ns}}); err != nil {
-		t.Fatal(err)
-	}
-	const gone = "MachinePool/p: MachinePool p: clusterRef names the cluster c, which the fleet does not declare"
-	eventually(t, func() error {
-		if err := clusterReady(t, ns, metav1.ConditionFalse, controllers.ReasonBuildFailed, gone, "d"); err != nil {
-			return err
-		}
-		return fleetReady(t, ns, metav1.ConditionFalse, controllers.ReasonBuildFailed, gone, "f")
-	})
-}
-
 // TestAnOrphanedMachineIsADocument reads a Machine its pool no longer owns as a document of its
-// own, which the pool's entry of the same name makes a second declaration: the fleet does not
+// own, which the pool's entry of the same name makes a second declaration: the cluster does not
 // build, and the Machine keeps its desired version with UpToDate unknown for that reason.
 func TestAnOrphanedMachineIsADocument(t *testing.T) {
 	ns := namespace(t)
-	create(t, ns, fleetObj("f"), &v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "c"}},
+	create(t, ns, clusterObj("c"),
 		machineConfig("a", secretDoc("a")), machineConfig("c", secretDoc("c")),
 		pool("p", map[string]v1.MachineSettings{"n1": {Address: "10.0.0.1"}}),
 	)
@@ -555,41 +484,22 @@ func TestAnOrphanedMachineIsADocument(t *testing.T) {
 	})
 }
 
-// TestTwoFleetsWithoutAClusterAreNotReady makes both Fleets of a namespace not ready, with no
-// Cluster in it.
-func TestTwoFleetsWithoutAClusterAreNotReady(t *testing.T) {
-	ns := namespace(t)
-	create(t, ns, fleetObj("f"))
-	eventually(t, func() error { return fleetReady(t, ns, metav1.ConditionTrue, controllers.ReasonBuilt, "", "f") })
-	create(t, ns, fleetObj("e"))
-	eventually(t, func() error {
-		return fleetReady(t, ns, metav1.ConditionFalse, controllers.ReasonBuildFailed,
-			"the namespace holds 2 Fleets, e, f; a namespace holds exactly one", "e", "f")
-	})
-}
-
-// TestMachinesAreLabelledWithTheirCluster labels a hand-written Machine with its pool's cluster,
-// follows a change of the pool's clusterRef, and drops the label when the pool is gone.
+// TestMachinesAreLabelledWithTheirCluster labels a hand-written Machine with the cluster its
+// clusterRef names, and sets the label again when it changes.
 func TestMachinesAreLabelledWithTheirCluster(t *testing.T) {
 	ns := namespace(t)
-	create(t, ns, pool("p", nil), &v1.Machine{ObjectMeta: metav1.ObjectMeta{Name: "n1"}, Spec: v1.MachineSpec{PoolRef: v1.LocalRef{Name: "p"}}})
-	label := func(want string) func() error {
-		return func() error {
-			var m v1.Machine
-			if err := get(t, ns, "n1", &m); err != nil {
-				return err
-			}
-			if got, ok := m.Labels[v1.LabelCluster]; got != want || ok != (want != "") {
-				return fmt.Errorf("labels %v, want cluster %q", m.Labels, want)
-			}
-			return nil
+	create(t, ns, pool("p", nil), machineOf("n1", "p", v1.MachineSettings{}))
+	labelled := func() error {
+		var m v1.Machine
+		if err := get(t, ns, "n1", &m); err != nil {
+			return err
 		}
+		if got := m.Labels[v1.LabelCluster]; got != "c" {
+			return fmt.Errorf("labels %v, want cluster c", m.Labels)
+		}
+		return nil
 	}
-	eventually(t, label("c"))
-	update(t, ns, "p", &v1.MachinePool{}, func(p *v1.MachinePool) { p.Spec.ClusterRef.Name = "d" })
-	eventually(t, label("d"))
-	if err := k8sClient.Delete(t.Context(), &v1.MachinePool{ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: ns}}); err != nil {
-		t.Fatal(err)
-	}
-	eventually(t, label(""))
+	eventually(t, labelled)
+	update(t, ns, "n1", &v1.Machine{}, func(m *v1.Machine) { m.Labels[v1.LabelCluster] = "d" })
+	eventually(t, labelled)
 }

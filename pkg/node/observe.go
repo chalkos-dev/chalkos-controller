@@ -1,4 +1,4 @@
-// Package node reaches a fleet's nodes for the controller through chalkos's SDK. It knows nothing
+// Package node reaches a cluster's nodes for the controller through chalkos's SDK. It knows nothing
 // of Kubernetes objects; the reconcilers write what it returns.
 package node
 
@@ -28,11 +28,11 @@ type Observation struct {
 	Running, Staged string
 }
 
-// Observe reads the installed node name of the cluster at addr, verified by the OS CAs and the
-// cluster's node CA of s, presenting cert, as sdk.DialInstalled does: a node in maintenance mode
-// fails with sdk.ErrNotInstalled, one installed under another name with sdk.ErrOtherNode.
-func Observe(ctx context.Context, addr string, s clustersecrets.Secrets, cluster, name string, cert *tls.Certificate) (Observation, error) {
-	conn, info, err := sdk.DialInstalled(ctx, addr, s, cluster, name, cert)
+// Observe reads the installed node name at addr, verified by the cluster CAs of s, the cluster's
+// secrets, presenting cert, as sdk.DialInstalled does: a node in maintenance mode fails with
+// sdk.ErrNotInstalled, one installed under another name with sdk.ErrOtherNode.
+func Observe(ctx context.Context, addr string, s clustersecrets.Secrets, name string, cert *tls.Certificate) (Observation, error) {
+	conn, info, err := sdk.DialInstalled(ctx, addr, s, name, cert)
 	if err != nil {
 		return Observation{}, err
 	}

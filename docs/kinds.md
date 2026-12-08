@@ -1,14 +1,14 @@
 ---
 title: "Kinds"
-description: "The fleet.chalkos.dev/v1alpha1 kinds the chalkos controller serves: Fleet, Cluster, MachinePool, Machine and MachineConfig, with one example each"
+description: "The fleet.chalkos.dev/v1alpha1 kinds the chalkos controller serves: Cluster, MachinePool, Machine and MachineConfig, with one example each"
 ---
 
 # Kinds
 
-The controller serves five kinds in the API group `fleet.chalkos.dev`, version `v1alpha1`. All five
-are namespaced. Fleet, Cluster, MachinePool and Machine have the same fields as the fleet documents
-that chalkctl reads, so a fleet means the same in both tools. The controller adds a few fields of
-its own, such as `paused`.
+The controller serves four kinds in the API group `fleet.chalkos.dev`, version `v1alpha1`. All four
+are namespaced. Cluster, MachinePool and Machine have the same fields as the cluster documents that
+chalkctl reads, so a cluster means the same in both tools. The controller adds a few fields of its
+own, such as `paused`.
 
 Three things differ, because the controller reads nothing from local files:
 
@@ -17,23 +17,22 @@ Three things differ, because the controller reads nothing from local files:
 - An image source is `oci` alone; chalkctl also takes an image build's `directory`.
 - `secrets` is `secretRef` alone; chalkctl also takes a secrets `file`.
 
-A namespace holds one fleet: one Fleet, and the Clusters, MachinePools, Machines and
-MachineConfigs of that fleet. A second fleet goes into a namespace of its own.
+A namespace holds any number of Clusters. Each MachinePool and each Machine names its Cluster in
+`clusterRef`, and the controller manages each Cluster on its own.
 
 The controller creates the Machines of a pool's inline machines, and writes each cluster's members
-and each machine's desired config version; [How the controller reads a fleet](fleet.md) describes
-how. It keeps each fleet's secrets in a Kubernetes Secret, which
+and each machine's desired config version; [How the controller builds a cluster](clusters.md)
+describes how. It keeps each cluster's secrets in a Kubernetes Secret, which
 [How the controller keeps secrets and reaches nodes](nodes.md) describes along with what it reads
 from installed nodes. The CRDs are in `config/crd/`, and `kubectl apply -f config/crd/`
 installs them. The controller's ClusterRole is in `config/rbac/`. The [API reference](reference/api.md)
-lists every field of the five kinds.
+lists every field of the four kinds.
 
 | Kind | Holds | Status |
 |---|---|---|
-| Fleet | the image catalogue, the documents every node gets, where secrets are | pinned images, conditions |
-| Cluster | the flavor, dependencies, the documents its nodes get, run defaults | members, last run, conditions |
+| Cluster | the flavor, the image catalogue, the documents its nodes get, where its secrets are, run defaults | members, pinned images, trust, last run, conditions |
 | MachinePool | the image and documents of part of a cluster, a per-node template, inline machines | conditions |
-| Machine | one node: its pool, address, facts and own documents | phase, OS, config versions, place in a run, conditions |
+| Machine | one node: its cluster, pool, address, facts and own documents | phase, OS, config versions, place in a run, conditions |
 | MachineConfig | config documents as multi-document YAML | none |
 
 `kubectl get chalkos` lists the objects of every kind. `cmach` is the short name of Machine.
@@ -42,37 +41,12 @@ Cluster API also has kinds named Cluster, Machine and MachinePool. On a manageme
 runs both, `kubectl get machines` may pick either group, so name the group in full, as in
 `kubectl get machines.fleet.chalkos.dev`, or use `kubectl get chalkos` or `cmach`.
 
-## Fleet
-
-A Fleet names the images its nodes run, the documents every node gets and where its secrets are.
-It is the one Fleet of its namespace. `paused: true` stops the controller from acting on the
-fleet.
-
-```yaml
-apiVersion: fleet.chalkos.dev/v1alpha1
-kind: Fleet
-metadata: {name: site-a, namespace: fleet-prod}
-spec:
-  images:
-    k8s-metal: {source: {oci: registry.site.local/chalkos/k8s-metal@sha256:4c…}}
-  files:
-    - machineConfigRef: {name: site}
-  secrets:
-    secretRef: {name: site-a-secrets}
-  rotationPolicy: {auto: true}
-  paused: false
-```
-
-Without `secrets`, the controller keeps the secrets in a Secret it creates, named
-`<fleet>-secrets`. [The secrets store](nodes.md#the-secrets-store) describes both. The Fleet's
-`SecretsReady` condition tells whether the store holds every cluster and the materials their
-images declare. The controller pins each image's tag to a digest in `status.images`;
-[Pinned images](runs.md#pinned-images) describes how a moved tag is picked up.
-
 ## Cluster
 
-A Cluster holds what all of its nodes share. Its nodes are the Machines of the MachinePools that name
-it. `status.members` lists them, whichever pool they come from.
+A Cluster holds what all of its nodes share: the flavor its images carry, the images its pools
+name, the documents every node gets, where its secrets are and its run defaults. Its nodes are the
+Machines of the MachinePools that name it. `status.members` lists them, whichever pool they come
+from. `paused: true` stops the controller from acting on the cluster.
 
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1
@@ -80,12 +54,24 @@ kind: Cluster
 metadata: {name: prod, namespace: fleet-prod}
 spec:
   flavor: kubernetes
-  dependsOn: [{name: edge}]
+  images:
+    k8s-metal: {source: {oci: registry.site.local/chalkos/k8s-metal@sha256:4c…}}
   files:
     - machineConfigRef: {name: prod-cluster}
+  secrets:
+    secretRef: {name: prod-secrets}
   rollout: {maxUnavailable: 1, trial: 10m}
+  rotationPolicy: {auto: true}
   paused: false
 ```
+
+Without `secrets`, the controller keeps the cluster's secrets in a Secret it creates, named
+`<cluster>-secrets`. [The secrets store](nodes.md#the-secrets-store) describes both. The
+`SecretsReady` condition tells whether the store holds the materials the cluster's images declare,
+and `status.trust` shows the trust the store records:
+[The trust status](nodes.md#the-trust-status) lists its fields. The controller pins each image's
+tag to a digest in `status.images`; [Pinned images](runs.md#pinned-images) describes how a moved
+tag is picked up.
 
 `status.run` records the cluster's last run, and the `Progressing` condition says whether a run
 goes on and why. [How the controller runs changes on a cluster](runs.md) describes when the
@@ -126,7 +112,8 @@ Machine names follow the same rules as node names: lower-case letters, digits, `
 ## Machine
 
 A Machine is one node. Its name is the node's name, which install writes into the node's
-certificate, so a Machine is never renamed. `facts` holds free-form values that the pool's
+certificate, so a Machine is never renamed. `clusterRef` names its cluster, the same one its
+pool's `clusterRef` names, and never changes. `facts` holds free-form values that the pool's
 `nodeTemplate` reads. `fingerprint` pins the certificate the node presents in maintenance mode;
 [Trusting the node](nodes.md#trusting-the-node) describes it. The controller writes `status`. A Machine is written by hand, or created by
 the controller from an entry of its pool's `machines`; the pool owns such a Machine.
@@ -136,6 +123,7 @@ apiVersion: fleet.chalkos.dev/v1alpha1
 kind: Machine
 metadata: {name: prod-workers-7xk2p, namespace: fleet-prod}
 spec:
+  clusterRef: {name: prod}
   poolRef: {name: prod-workers}
   address: 10.244.3.17
   facts: {rootDisk: /dev/vda, rack: r12}
@@ -165,17 +153,17 @@ lists every status field and condition the controller writes.
 
 ```text
 $ kubectl get cmach -n fleet-prod
-NAME                 POOL           ADDRESS       PHASE     UP-TO-DATE   AGE
-prod-workers-7xk2p   prod-workers   10.244.3.17   Running   True         3d
+NAME                 CLUSTER   POOL           ADDRESS       PHASE     UP-TO-DATE   AGE
+prod-workers-7xk2p   prod      prod-workers   10.244.3.17   Running   True         3d
 ```
 
 ## MachineConfig
 
 A MachineConfig holds config documents as multi-document YAML, the same text chalkctl reads from a
-file. A Fleet, Cluster, MachinePool or Machine names it in `files`. Secret values never go in a
+file. A Cluster, MachinePool or Machine names it in `files`. Secret values never go in a
 MachineConfig: Secret documents name their sources, such as `kubernetes://<secret>/<key>` for a
-key of a Kubernetes Secret in the same namespace. [How the controller reads a
-fleet](fleet.md#members-and-desired-config-versions) says how the controller resolves them.
+key of a Kubernetes Secret in the same namespace. [How the controller builds a
+cluster](clusters.md#members-and-desired-config-versions) says how the controller resolves them.
 
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1

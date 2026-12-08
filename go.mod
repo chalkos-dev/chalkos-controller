@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	connectrpc.com/connect/v2 v2.0.2
-	github.com/chalkos-dev/chalkos v0.21.1-0.20261208114455-24ff21e1c405
+	github.com/chalkos-dev/chalkos v0.23.1-0.20261208221107-9b7209ee1306
 	github.com/go-logr/logr v1.4.3
 	github.com/google/go-containerregistry v0.22.1
 	google.golang.org/protobuf v1.36.12

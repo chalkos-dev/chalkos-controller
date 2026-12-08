@@ -20,6 +20,10 @@ spec:
     - jsonPath: .spec.flavor
       name: Flavor
       type: string
+    - jsonPath: .status.trust.generation
+      name: Trust
+      priority: 1
+      type: integer
     - jsonPath: .status.conditions[?(@.type=="Ready")].status
       name: Ready
       type: string
@@ -36,8 +40,9 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          Cluster is a cluster of the fleet: the flavor its images carry, the config its nodes get and
-          its defaults for runs. Its nodes are the Machines of the MachinePools that name it.
+          Cluster is a cluster: the flavor its images carry, the images, the config its nodes get, where
+          its secrets are and its defaults for runs. Its nodes are the Machines of the MachinePools that
+          name it. A namespace holds any number of Clusters, each managed on its own.
         properties:
           apiVersion:
             description: |-
@@ -59,24 +64,9 @@ spec:
           spec:
             description: ClusterSpec is a Cluster's spec.
             properties:
-              dependsOn:
-                description: DependsOn are clusters that runs over the whole fleet
-                  bring up to date first.
-                items:
-                  description: LocalRef names an object of the same namespace.
-                  properties:
-                    name:
-                      description: Name of the object.
-                      minLength: 1
-                      type: string
-                  required:
-                  - name
-                  type: object
-                type: array
               files:
-                description: |-
-                  Files are config documents every node of the cluster gets, after the Fleet's and before its
-                  pool's and its own.
+                description: Files are config documents every node of the cluster
+                  gets, before its pool's and its own.
                 items:
                   description: |-
                     File is a source of config documents. chalkctl takes a path or glob there; the controller takes
@@ -102,6 +92,31 @@ spec:
                   left out for images without one.
                 pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
                 type: string
+              images:
+                additionalProperties:
+                  description: Image is an image of the cluster's catalogue.
+                  properties:
+                    source:
+                      description: Source is where the image comes from.
+                      properties:
+                        oci:
+                          description: |-
+                            OCI is the image's reference in an OCI registry, with a tag or a digest, such as
+                            ghcr.io/example/node-metal:v1.
+                          minLength: 1
+                          type: string
+                      required:
+                      - oci
+                      type: object
+                  required:
+                  - source
+                  type: object
+                description: Images are the images the cluster's nodes run, by name,
+                  which its pools name in imageName.
+                type: object
+                x-kubernetes-validations:
+                - message: image names are lower-case letters, digits, '-' and '.'
+                  rule: self.all(k, k.matches('^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'))
               paused:
                 description: Paused stops the controller from acting on the cluster.
                 type: boolean
@@ -131,8 +146,8 @@ spec:
                 type: object
               rotationPolicy:
                 description: |-
-                  RotationPolicy says whether the controller rotates the cluster's material in its renewal
-                  window, over the Fleet's.
+                  RotationPolicy says whether the controller rotates the cluster's CAs and materials in their
+                  renewal window.
                 properties:
                   auto:
                     description: Auto rotates material in its renewal window without
@@ -140,6 +155,25 @@ spec:
                     type: boolean
                 required:
                 - auto
+                type: object
+              secrets:
+                description: |-
+                  Secrets is where the cluster's secrets are. Without it the controller keeps them in a Secret
+                  it creates, named <cluster>-secrets.
+                properties:
+                  secretRef:
+                    description: SecretRef names a Kubernetes Secret that holds the
+                      secrets.
+                    properties:
+                      name:
+                        description: Name of the object.
+                        minLength: 1
+                        type: string
+                    required:
+                    - name
+                    type: object
+                required:
+                - secretRef
                 type: object
             type: object
           status:
@@ -205,6 +239,34 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              images:
+                additionalProperties:
+                  description: |-
+                    ResolvedImage is an image of a cluster's catalogue pinned to a digest. The controller resolves
+                    an image's reference once and upgrades to that digest; when the tag moves later, it reports the
+                    move and keeps the pinned digest until the operator asks it to resolve the reference again.
+                  properties:
+                    digest:
+                      description: Digest is the digest of the image's manifest the
+                        reference named, as sha256:3f1c….
+                      type: string
+                    reference:
+                      description: Reference is the reference the digest was resolved
+                        from, as ghcr.io/example/node-metal:v1.
+                      type: string
+                    resolvedAt:
+                      description: ResolvedAt is when the controller resolved the
+                        reference.
+                      format: date-time
+                      type: string
+                  required:
+                  - digest
+                  - reference
+                  type: object
+                description: |-
+                  Images are the cluster's images pinned to the digests their references named when the
+                  controller resolved them, by the name of spec.images.
+                type: object
               members:
                 description: Members are the machines of every pool of the cluster.
                 items:
@@ -304,6 +366,117 @@ spec:
                       saves only over the version it read.
                     format: int64
                     type: integer
+                type: object
+              trust:
+                description: Trust is the cluster's trust as its secrets store records
+                  it. Nothing in it is secret.
+                properties:
+                  caFingerprints:
+                    description: |-
+                      CAFingerprints are the fingerprints of the cluster CAs nodes trust, the one that issues
+                      first.
+                    items:
+                      type: string
+                    type: array
+                  expiries:
+                    description: Expiries are when the CAs that issue now expire,
+                      and from when their rotation is due.
+                    items:
+                      description: CAExpiry is when a CA that issues now expires.
+                      properties:
+                        notAfter:
+                          format: date-time
+                          type: string
+                        renewAt:
+                          description: RenewAt is from when its rotation is due, two
+                            thirds into its lifetime.
+                          format: date-time
+                          type: string
+                        target:
+                          description: Target is the rotation target that replaces
+                            the CA, as prod/ca.
+                          type: string
+                      required:
+                      - notAfter
+                      - renewAt
+                      - target
+                      type: object
+                    type: array
+                  generation:
+                    description: |-
+                      Generation is the trust generation, which every change of the lists or the cluster's CAs
+                      moves on.
+                    format: int64
+                    type: integer
+                  pending:
+                    description: Pending are the revocations the cluster's flavor
+                      has not taken yet.
+                    items:
+                      description: PendingRevocation is a revocation the cluster's
+                        flavor has not taken yet.
+                      properties:
+                        name:
+                          type: string
+                        recorded:
+                          format: date-time
+                          type: string
+                        retired:
+                          type: boolean
+                      required:
+                      - name
+                      - recorded
+                      type: object
+                    type: array
+                  retired:
+                    description: Retired are the names retired for good.
+                    items:
+                      type: string
+                    type: array
+                  revocationsVersion:
+                    description: RevocationsVersion is the version of the revocation
+                      list.
+                    format: int64
+                    type: integer
+                  revoked:
+                    description: Revoked are the names with a cutoff.
+                    items:
+                      description: 'RevokedName is a name with a cutoff: its certificates
+                        issued before IssuedBefore are refused.'
+                      properties:
+                        issuedBefore:
+                          format: date-time
+                          type: string
+                        name:
+                          type: string
+                        reason:
+                          type: string
+                      required:
+                      - issuedBefore
+                      - name
+                      type: object
+                    type: array
+                  rotation:
+                    description: Rotation is the rotation the store records, if one
+                      runs.
+                    properties:
+                      applied:
+                        type: boolean
+                      begun:
+                        format: date-time
+                        type: string
+                      phase:
+                        type: string
+                      target:
+                        description: Target is <cluster>/<name>, as chalkctl rotate
+                          takes it.
+                        type: string
+                    required:
+                    - begun
+                    - phase
+                    - target
+                    type: object
+                required:
+                - generation
                 type: object
             type: object
         type: object

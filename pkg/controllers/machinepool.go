@@ -1,7 +1,8 @@
 // Package controllers holds the controller's reconcilers: MachinePool, which creates the Machines
-// of a pool's inline machines; Machine, which labels each Machine with its cluster and reads its node into its status; Cluster,
-// which builds its namespace's fleet and writes the members and desired config versions it gives;
-// and Fleet, which says whether the namespace's objects build a fleet.
+// of a pool's inline machines; Machine, which labels each Machine with its cluster and reads its
+// node into its status; and Cluster, which builds a Cluster from the objects that name it, pins
+// its images, keeps its secrets store and writes the members and desired config versions it
+// gives.
 package controllers
 
 import (
@@ -121,10 +122,10 @@ func (r *MachinePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	return ctrl.Result{}, patchStatus(ctx, r.Client, &pool, client.MergeFrom(before), before.Status, pool.Status)
 }
 
-// apply applies the Machine of a pool's entry: its spec from the entry, the label of the pool's
-// cluster and the pool as its controller.
+// apply applies the Machine of a pool's entry: its spec from the entry, the pool's cluster as its
+// clusterRef and label, and the pool as its controller.
 func (r *MachinePoolReconciler) apply(ctx context.Context, pool *v1.MachinePool, name string, settings v1.MachineSettings) error {
-	spec, err := object(v1.MachineSpec{PoolRef: v1.LocalRef{Name: pool.Name}, MachineSettings: settings})
+	spec, err := object(v1.MachineSpec{ClusterRef: pool.Spec.ClusterRef, PoolRef: v1.LocalRef{Name: pool.Name}, MachineSettings: settings})
 	if err != nil {
 		return err
 	}

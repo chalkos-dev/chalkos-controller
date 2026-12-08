@@ -41,10 +41,9 @@ func machine(t *testing.T, ns, name string, check func(m *v1.Machine) error) err
 func TestObserveAnInstalledNode(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
-	n := nodetest.Installed(t, secrets, "c", "n1")
+	n := nodetest.Installed(t, secrets, "n1")
 	create(t, ns,
-		storeSecret(t, "site-secrets", secrets), withStore(fleetObj("f"), "site-secrets"),
-		&v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "c"}},
+		storeSecret(t, "site-secrets", secrets), withStore(clusterObj("c"), "site-secrets"),
 		machineConfig("a", secretDoc("a")), machineConfig("c", secretDoc("c")),
 		pool("p", map[string]v1.MachineSettings{"n1": {Address: n.Addr}}),
 	)
@@ -72,11 +71,10 @@ func TestObserveNodesNotInstalledOrUnreachable(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
 	maintenance, _ := nodetest.Maintenance(t, secrets)
-	other := nodetest.Installed(t, secrets, "c", "n9")
+	other := nodetest.Installed(t, secrets, "n9")
 	silent := nodetest.Silent(t)
 	create(t, ns,
-		storeSecret(t, "site-secrets", secrets), withStore(fleetObj("f"), "site-secrets"),
-		&v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "c"}},
+		storeSecret(t, "site-secrets", secrets), withStore(clusterObj("c"), "site-secrets"),
 		machineConfig("a", secretDoc("a")), machineConfig("c", secretDoc("c")),
 		pool("p", map[string]v1.MachineSettings{
 			"n1": {Address: "127.0.0.1:1"}, "n2": {}, "n3": {Address: maintenance.Addr}, "n4": {Address: other.Addr}, "n5": {Address: silent},
@@ -128,14 +126,13 @@ func TestUpToDateComparesTheRunningConfig(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
 	want := version(t, secretDoc("a"), secretDoc("c"))
-	n1 := nodetest.Running(t, secrets, "c", "n1", want)
-	n2 := nodetest.Running(t, secrets, "c", "n2", "v0")
-	// The fleet is paused, so no run delivers n2's desired config.
-	f := withStore(fleetObj("f"), "site-secrets")
-	f.Spec.Paused = true
+	n1 := nodetest.Running(t, secrets, "n1", want)
+	n2 := nodetest.Running(t, secrets, "n2", "v0")
+	// The cluster is paused, so no run delivers n2's desired config.
+	c := withStore(clusterObj("c"), "site-secrets")
+	c.Spec.Paused = true
 	create(t, ns,
-		storeSecret(t, "site-secrets", secrets), f,
-		&v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "c"}},
+		storeSecret(t, "site-secrets", secrets), c,
 		machineConfig("a", secretDoc("a")), machineConfig("c", secretDoc("c")),
 		pool("p", map[string]v1.MachineSettings{"n1": {Address: n1.Addr}, "n2": {Address: n2.Addr}}),
 	)
@@ -184,9 +181,9 @@ func TestDesiredRootHashFromThePoolsImage(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
 	tag, _ := nodetest.Image(t, otherRootHash)
 	// A node that runs a config: one without compares nothing (NotObserved).
-	n := nodetest.Running(t, secrets, "c", "n1", "sha256:running")
-	// The fleet is paused, so no run upgrades n1.
-	installFleet(t, ns, tag, secrets, v1.MachineSettings{Address: n.Addr}, true)
+	n := nodetest.Running(t, secrets, "n1", "sha256:running")
+	// The cluster is paused, so no run upgrades n1.
+	installCluster(t, ns, tag, secrets, v1.MachineSettings{Address: n.Addr}, true)
 	eventually(t, func() error {
 		return machine(t, ns, "n1", func(m *v1.Machine) error {
 			if m.Status.OS == nil || m.Status.OS.DesiredRootHash != otherRootHash {
@@ -197,12 +194,11 @@ func TestDesiredRootHashFromThePoolsImage(t *testing.T) {
 	})
 }
 
-// TestNoSecretsStore makes a Machine not ready while the fleet's secrets store is missing.
+// TestNoSecretsStore makes a Machine not ready while the cluster's secrets store is missing.
 func TestNoSecretsStore(t *testing.T) {
 	ns := namespace(t)
-	n := nodetest.Installed(t, nodetest.Secrets(t, "c"), "c", "n1")
-	create(t, ns, withStore(fleetObj("f"), "missing"),
-		&v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "c"}},
+	n := nodetest.Installed(t, nodetest.Secrets(t, "c"), "n1")
+	create(t, ns, withStore(clusterObj("c"), "missing"),
 		machineConfig("a", secretDoc("a")), machineConfig("c", secretDoc("c")),
 		pool("p", map[string]v1.MachineSettings{"n1": {Address: n.Addr}}),
 	)

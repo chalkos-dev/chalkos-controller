@@ -73,7 +73,7 @@ type Job struct {
 
 // State is what Decide decides from.
 type State struct {
-	// Paused is set when the cluster's Fleet or the Cluster is paused.
+	// Paused is set when the Cluster is paused.
 	Paused  bool
 	Members []Member
 	// BringUp is set while the cluster's images declare a bootstrap the secrets store does not
@@ -155,8 +155,8 @@ type Decision struct {
 
 // Decide decides what the controller does about a cluster, one run at a time:
 //
-//   - A job that runs is asked to stop, at its next safe point, once the fleet or the cluster is
-//     paused or the cluster's target is not the one it was planned from; otherwise it goes on.
+//   - A job that runs is asked to stop, at its next safe point, once the cluster is paused or its
+//     target is not the one it was planned from; otherwise it goes on.
 //   - Nothing starts on a paused cluster.
 //   - An unfinished run another executor left, such as chalkctl, is neither resumed nor replaced
 //     until the operator finishes it or marks it abandoned.
@@ -188,14 +188,14 @@ func decide(s State) Decision {
 	if a := s.Active; a != nil {
 		switch {
 		case s.Paused:
-			return Decision{Action: Stop, Reason: ReasonPaused, Message: "the fleet or the cluster is paused: the run stops at its next safe point"}
+			return Decision{Action: Stop, Reason: ReasonPaused, Message: "the cluster is paused: the run stops at its next safe point"}
 		case a.Target != s.Target:
 			return Decision{Action: Stop, Reason: ReasonSpecChanged, Message: "the desired images or config changed: the run stops at its next safe point and is planned again"}
 		}
 		return Decision{Action: Nothing, Reason: ReasonRunning, Message: "a run changes the cluster's nodes"}
 	}
 	if s.Paused {
-		return Decision{Action: Nothing, Reason: ReasonPaused, Message: "the fleet or the cluster is paused, so the controller starts no run"}
+		return Decision{Action: Nothing, Reason: ReasonPaused, Message: "the cluster is paused, so the controller starts no run"}
 	}
 	job := Job{Target: s.Target}
 	var image, config, left []string
