@@ -3,16 +3,20 @@
 package nodetest
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	nodev1 "github.com/chalkos-dev/chalkos/pkg/api/node/v1"
 	"github.com/chalkos-dev/chalkos/pkg/chalkd"
 	"github.com/chalkos-dev/chalkos/pkg/clustersecrets"
+	"github.com/chalkos-dev/chalkos/pkg/config/slot"
 	"github.com/chalkos-dev/chalkos/pkg/contract"
+	"github.com/chalkos-dev/chalkos/pkg/nodeconfig"
 	"github.com/chalkos-dev/chalkos/pkg/pki"
 	"github.com/chalkos-dev/chalkos/pkg/sdk/sdktest"
 	"github.com/chalkos-dev/chalkos/pkg/tool/tooltest"
@@ -36,8 +40,16 @@ func Secrets(t testing.TB, clusters ...string) clustersecrets.Secrets {
 	return s
 }
 
-// Installed serves the installed node name of the cluster of secrets, which runs RootHash.
+// Installed serves the installed node name of the cluster of secrets, which runs RootHash and no
+// config.
 func Installed(t testing.TB, secrets clustersecrets.Secrets, cluster, name string) sdktest.Node {
+	t.Helper()
+	return Running(t, secrets, cluster, name, "")
+}
+
+// Running is Installed with the config of the version running, as Status reports it; "" runs
+// none.
+func Running(t testing.TB, secrets clustersecrets.Secrets, cluster, name, version string) sdktest.Node {
 	t.Helper()
 	nodeCA, err := secrets.NodeCAOf(cluster)
 	if err != nil {
@@ -50,9 +62,64 @@ func Installed(t testing.TB, secrets clustersecrets.Secrets, cluster, name strin
 		Run:        &tooltest.Runner{},
 		RebootNode: sdktest.StayUp,
 	}
-	// sdktest.Serve writes these: the image test-metal, booting RootHash.
-	s.Paths.OSRelease, s.Paths.Cmdline = "", ""
-	return sdktest.Serve(t, withContract(t, s), secrets.OSCA, nodeCA, name, nil)
+	s.Loader = nodeconfig.LoaderUnder(root)
+	// The image test-metal, booting RootHash.
+	writeFile(t, s.Paths.OSRelease, "IMAGE_ID=chalkos\nIMAGE_VERSION=\"\"\nCHALKOS_IMAGE=test-metal\nCHALKOS_PLATFORM=metal\n")
+	writeFile(t, s.Paths.Cmdline, "init=/x usrhash="+RootHash+"\n")
+	n := sdktest.Serve(t, withContract(t, s), secrets.OSCA, nodeCA, name, nil)
+	if version != "" {
+		dir, err := s.Loader.Slot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := slot.Write(dir, slot.Stored{Version: version, Identity: []byte("{}")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return n
+}
+
+// writeFile writes content to the file at path, creating its directory.
+func writeFile(t testing.TB, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Silent listens on an address that accepts connections and never answers, as a node that hangs
+// does, until the test ends, and returns the address.
+func Silent(t testing.TB) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var conns []net.Conn
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			conns = append(conns, c)
+			mu.Unlock()
+		}
+	}()
+	t.Cleanup(func() {
+		ln.Close()
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range conns {
+			c.Close()
+		}
+	})
+	return ln.Addr().String()
 }
 
 // Maintenance serves a node in maintenance mode whose image trusts the OS CA of secrets: it
