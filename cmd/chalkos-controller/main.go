@@ -64,7 +64,7 @@ func run(args []string, out io.Writer) error {
 	fs.BoolVar(&leaderElect, "leader-elect", false, "Elect a leader, so that only one of several replicas acts.")
 	fs.DurationVar(&retry, "retry-interval", 30*time.Second, "How soon the controller tries again what it could not do, such as reading an image or a secrets store.")
 	fs.DurationVar(&timing.Observe, "observe-interval", 2*time.Minute, "How often the controller reads the status of an installed node.")
-	fs.DurationVar(&timing.Call, "node-call-timeout", 30*time.Second, "How long a read of a node's status may take.")
+	fs.DurationVar(&timing.Call, "node-call-timeout", 10*time.Second, "How long a read of a node's status may take.")
 	fs.IntVar(&timing.Concurrency, "machine-concurrency", 4, "How many Machines the controller works on at once.")
 	zapOpts := zap.Options{}
 	zapOpts.BindFlags(fs)

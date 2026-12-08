@@ -167,23 +167,23 @@ func desired(fc *fleet.Cluster, node string, secrets secretsource.Resolver) (ver
 
 // machineStatus writes the Machine's desired config version, without version keeping the one it
 // has, and its UpToDate condition: compared with the running version when the version is known,
-// unknown for the reason otherwise.
+// unknown for the reason otherwise. m is the Machine the version was computed from; when the
+// Machine changed since, the reconcile its change starts writes the status instead.
 func (r *ClusterReconciler) machineStatus(ctx context.Context, m *v1.Machine, version *string, reason, msg string) error {
-	before := m.DeepCopy()
-	if version != nil {
-		if m.Status.Config == nil {
-			m.Status.Config = &v1.MachineConfigVersions{}
+	return setMachineStatus(ctx, r.Client, client.ObjectKeyFromObject(m), func(now *v1.Machine) {
+		if now.Generation != m.Generation {
+			return
 		}
-		m.Status.Config.Desired = *version
-	}
-	m.Status.ObservedGeneration = m.Generation
-	cond := metav1.Condition{Type: v1.ConditionUpToDate, Status: metav1.ConditionUnknown, Reason: reason, Message: msg, ObservedGeneration: m.Generation}
-	if reason == ReasonNotObserved {
-		// The desired version is known: compare it with what the node runs.
-		cond = upToDate(m)
-	}
-	meta.SetStatusCondition(&m.Status.Conditions, cond)
-	return patchStatus(ctx, r.Client, m, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}), before.Status, m.Status)
+		if version != nil {
+			if now.Status.Config == nil {
+				now.Status.Config = &v1.MachineConfigVersions{}
+			}
+			now.Status.Config.Desired = *version
+		}
+		now.Status.ObservedGeneration = now.Generation
+		// With the reason NotObserved, setMachineStatus compares the versions.
+		condition(now, v1.ConditionUpToDate, metav1.ConditionUnknown, reason, msg)
+	})
 }
 
 // clusterStatus writes the Cluster's members and its Ready condition.

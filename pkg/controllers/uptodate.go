@@ -30,6 +30,9 @@ func upToDate(m *v1.Machine) metav1.Condition {
 	switch {
 	case v == nil || v.Running == "":
 		c.Status, c.Reason, c.Message = metav1.ConditionUnknown, ReasonNotObserved, "the controller has not read the config the node runs"
+	case !reached(m):
+		c.Status, c.Reason = metav1.ConditionUnknown, ReasonNotObserved
+		c.Message = fmt.Sprintf("the controller does not reach the node; it last read the config %s", short(v.Running))
 	case v.Running == v.Desired:
 		c.Status, c.Reason, c.Message = metav1.ConditionTrue, ReasonUpToDate, "the node runs its desired config"
 	default:
@@ -44,6 +47,13 @@ func upToDate(m *v1.Machine) metav1.Condition {
 func desiredKnown(m *v1.Machine) bool {
 	c := meta.FindStatusCondition(m.Status.Conditions, v1.ConditionUpToDate)
 	return m.Status.Config != nil && m.Status.Config.Desired != "" && c != nil && slices.Contains(compared, c.Reason)
+}
+
+// reached reports whether the controller's last read of m's node succeeded, so its running
+// config is current.
+func reached(m *v1.Machine) bool {
+	c := meta.FindStatusCondition(m.Status.Conditions, v1.ConditionReady)
+	return c != nil && (c.Reason == ReasonReachable || c.Reason == ReasonSecretsBehind)
 }
 
 // short is a version cut to its first 12 characters, for messages.
