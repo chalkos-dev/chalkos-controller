@@ -286,7 +286,9 @@ func TestInvalidSecretsStore(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			ns := namespace(t)
-			create(t, ns, c.fleet, &v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "c"}}, machineConfig("a", secretDoc("a")), c.secret)
+			// The Secret first: the controller creates a missing <fleet>-secrets as soon as it sees
+			// the Fleet.
+			create(t, ns, c.secret, c.fleet, &v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "c"}}, machineConfig("a", secretDoc("a")))
 			eventually(t, secretsReady(t, ns, metav1.ConditionFalse, controllers.ReasonSecretsInvalid))
 			var now corev1.Secret
 			if err := get(t, ns, c.secret.Name, &now); err != nil {

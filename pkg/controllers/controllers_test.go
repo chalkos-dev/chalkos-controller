@@ -91,7 +91,7 @@ func start(ctx context.Context, cfg *rest.Config, done chan<- error) error {
 	if err := (&controllers.MachinePoolReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
 		return err
 	}
-	if err := (&controllers.ClusterReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader()}).SetupWithManager(mgr); err != nil {
+	if err := (&controllers.ClusterReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Concurrency: 4}).SetupWithManager(mgr); err != nil {
 		return err
 	}
 	rec := mgr.GetEventRecorder("chalkos-controller")

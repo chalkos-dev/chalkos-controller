@@ -220,6 +220,11 @@ spec:
                       expires.
                     format: date-time
                     type: string
+                  desiredRootHash:
+                    description: |-
+                      DesiredRootHash is the root hash of the image the machine's pool names, which the controller
+                      upgrades the node to.
+                    type: string
                   fingerprint:
                     description: Fingerprint is the fingerprint of the node's chalkd
                       certificate.
@@ -249,6 +254,36 @@ spec:
                 - Unreachable
                 - Failed
                 type: string
+              update:
+                description: Update is where the node stands in its cluster's last
+                  run.
+                properties:
+                  delivery:
+                    description: 'Delivery is how the run changes the node: live for
+                      config alone, reboot for an image.'
+                    type: string
+                  dispatched:
+                    description: Dispatched is when the run sent the node its last
+                      change.
+                    format: date-time
+                    type: string
+                  error:
+                    description: Error is why the node failed in the run.
+                    type: string
+                  run:
+                    description: Run is the ID of the run.
+                    type: string
+                  state:
+                    description: State is the node's state in the run, such as Pending,
+                      Staging, Rebooting, Trial or Done.
+                    type: string
+                  step:
+                    description: Step is the ensure step the node is in, as ensure-booted.
+                    type: string
+                required:
+                - run
+                - state
+                type: object
             type: object
         required:
         - spec

@@ -174,6 +174,25 @@ func TestUpToDateComparesTheRunningConfig(t *testing.T) {
 	})
 }
 
+// TestDesiredRootHashFromThePoolsImage reads the root hash of each pool's image into its
+// Machines' status, and a node that runs another image is not up to date.
+func TestDesiredRootHashFromThePoolsImage(t *testing.T) {
+	ns := namespace(t)
+	secrets := nodetest.Secrets(t, "c")
+	tag, _ := nodetest.Image(t, otherRootHash)
+	// A node that runs a config: one without compares nothing (NotObserved).
+	n := nodetest.Running(t, secrets, "c", "n1", "sha256:running")
+	installFleet(t, ns, tag, secrets, v1.MachineSettings{Address: n.Addr}, false)
+	eventually(t, func() error {
+		return machine(t, ns, "n1", func(m *v1.Machine) error {
+			if m.Status.OS == nil || m.Status.OS.DesiredRootHash != otherRootHash {
+				return fmt.Errorf("os %+v", m.Status.OS)
+			}
+			return condition(m.Status.Conditions, v1.ConditionUpToDate, metav1.ConditionFalse, controllers.ReasonImageDrift)
+		})
+	})
+}
+
 // TestNoSecretsStore makes a Machine not ready while the fleet's secrets store is missing.
 func TestNoSecretsStore(t *testing.T) {
 	ns := namespace(t)
