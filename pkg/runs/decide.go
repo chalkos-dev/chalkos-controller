@@ -1,0 +1,265 @@
+// Package runs runs config delivery, upgrades and bring-up on a cluster's installed nodes for the
+// controller, through chalkos's SDK, as chalkctl config apply and chalkctl upgrade run them:
+// Decide says when to run what. It knows nothing of Kubernetes objects.
+package runs
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/chalkos-dev/chalkos/pkg/sdk/engine"
+	"github.com/chalkos-dev/chalkos/pkg/strs"
+)
+
+// ExecutorPrefix starts the executor name of every run the controller starts.
+const ExecutorPrefix = "controller/"
+
+// Member is what Decide reads of a node of the cluster.
+type Member struct {
+	Name string
+	// Locked leaves the node out of runs over the cluster.
+	Locked bool
+	// Reached is set when the controller's last read of the node succeeded.
+	Reached bool
+	// Config and DesiredConfig are the version of the config the node runs and of the one it
+	// should run; Image and DesiredImage the root hashes. Empty is unknown.
+	Config, DesiredConfig string
+	Image, DesiredImage   string
+}
+
+// eligible reports whether a run over the cluster changes the node.
+func (m Member) eligible() bool { return m.Reached && !m.Locked }
+
+func (m Member) imageDrift() bool {
+	return m.Image != "" && m.DesiredImage != "" && m.Image != m.DesiredImage
+}
+
+func (m Member) configDrift() bool { return m.DesiredConfig != "" && m.Config != m.DesiredConfig }
+
+// TargetOf is the digest of what the members should run: each one's desired image, desired config
+// and lock. A run planned from one target is stale once the cluster's target is another.
+func TargetOf(members []Member) string {
+	lines := make([]string, 0, len(members))
+	for _, m := range members {
+		lines = append(lines, fmt.Sprintf("%s %s %s %t", m.Name, m.DesiredImage, m.DesiredConfig, m.Locked))
+	}
+	slices.Sort(lines)
+	sum := sha256.Sum256([]byte(strings.Join(lines, "\n")))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// Job is a run of a cluster's nodes the controller executes.
+type Job struct {
+	// Kind is engine.KindUpgrade or engine.KindDeliver; empty brings the cluster up and runs
+	// nothing else.
+	Kind engine.Kind
+	// Nodes are the nodes the run changes: the unlocked ones the controller reaches, in name
+	// order. All are every node of the cluster, whose fences the run raises.
+	Nodes, All []string
+	// Target is the cluster's target the job was planned from.
+	Target string
+	// Resume is the unfinished run the job resumes; nil starts a new one.
+	Resume *engine.Record
+}
+
+// State is what Decide decides from.
+type State struct {
+	// Paused is set when the cluster's Fleet or the Cluster is paused.
+	Paused  bool
+	Members []Member
+	// BringUp is set while the cluster's images declare a bootstrap the secrets store does not
+	// record.
+	BringUp bool
+	// Target is the cluster's target, TargetOf its members.
+	Target string
+	// Last is the record of the cluster's last run, LastTarget the target it was planned from.
+	Last       *engine.Record
+	LastTarget string
+	// Abandoned is the ID of a run the operator marked abandoned, which Decide treats as over.
+	Abandoned string
+	// Active is the job that runs on the cluster now; nil without one.
+	Active *Job
+	// Now is the time of the decision, and RetryAfter how long a failed or paused run waits
+	// before it is resumed.
+	Now        time.Time
+	RetryAfter time.Duration
+}
+
+// Action is what Decide asks of the controller.
+type Action string
+
+const (
+	// Nothing changes: the cluster is up to date, paused, or a job runs as it should.
+	Nothing Action = "Nothing"
+	// Start starts the decision's Job.
+	Start Action = "Start"
+	// Stop asks the job that runs to stop at its next safe point.
+	Stop Action = "Stop"
+	// Wait looks again after the decision's After.
+	Wait Action = "Wait"
+)
+
+// The reasons of decisions, which the Cluster's Progressing condition carries.
+const (
+	ReasonUpToDate    = "UpToDate"
+	ReasonPaused      = "Paused"
+	ReasonRunning     = "Running"
+	ReasonSpecChanged = "SpecChanged"
+	ReasonBringUp     = "BringUp"
+	ReasonConfigDrift = "ConfigDrift"
+	ReasonImageDrift  = "ImageDrift"
+	ReasonResume      = "Resume"
+	ReasonRetryWait   = "RetryWait"
+	ReasonRolledBack  = "RolledBack"
+	ReasonForeignRun  = "ForeignRun"
+	ReasonTrialWait   = "TrialWait"
+	// ReasonDegraded is a run that waits for its cluster's health, which is not OK.
+	ReasonDegraded = "Degraded"
+)
+
+// Decision is what the controller does about a cluster.
+type Decision struct {
+	Action Action
+	// Job is the job to start, for Start.
+	Job Job
+	// Reason and Message say why, for the Cluster's Progressing condition.
+	Reason, Message string
+	// After is how long to wait, for Wait.
+	After time.Duration
+}
+
+// Decide decides what the controller does about a cluster, one run at a time:
+//
+//   - A job that runs is asked to stop, at its next safe point, once the fleet or the cluster is
+//     paused or the cluster's target is not the one it was planned from; otherwise it goes on.
+//   - Nothing starts on a paused cluster.
+//   - An unfinished run another executor left, such as chalkctl, is neither resumed nor replaced
+//     until the operator finishes it or marks it abandoned.
+//   - The controller's own unfinished run of the cluster's target is resumed, a failed or paused
+//     one once RetryAfter passed since it ended.
+//   - Its unfinished run of another target is not resumed, but a new run waits for the trials it
+//     left open to end, as the nodes roll them back by themselves.
+//   - A delivery whose trial rolled back is not tried again until the target changes.
+//   - Otherwise a node that runs another image than its pool's starts an upgrade, else a node
+//     that runs another config than its desired one starts a delivery, else a cluster to bring up
+//     starts a bring-up alone. Only the unlocked nodes the controller reaches count, and only they
+//     are changed.
+func Decide(s State) Decision {
+	if a := s.Active; a != nil {
+		switch {
+		case s.Paused:
+			return Decision{Action: Stop, Reason: ReasonPaused, Message: "the fleet or the cluster is paused: the run stops at its next safe point"}
+		case a.Target != s.Target:
+			return Decision{Action: Stop, Reason: ReasonSpecChanged, Message: "the desired images or config changed: the run stops at its next safe point and is planned again"}
+		}
+		return Decision{Action: Nothing, Reason: ReasonRunning, Message: "a run changes the cluster's nodes"}
+	}
+	if s.Paused {
+		return Decision{Action: Nothing, Reason: ReasonPaused, Message: "the fleet or the cluster is paused, so the controller starts no run"}
+	}
+	job := Job{Target: s.Target}
+	var image, config, left []string
+	for _, m := range s.Members {
+		job.All = append(job.All, m.Name)
+		if !m.eligible() {
+			if !m.Locked && (m.imageDrift() || m.configDrift()) {
+				left = append(left, m.Name)
+			}
+			continue
+		}
+		job.Nodes = append(job.Nodes, m.Name)
+		switch {
+		case m.imageDrift():
+			image = append(image, m.Name)
+		case m.configDrift():
+			config = append(config, m.Name)
+		}
+	}
+	slices.Sort(job.All)
+	slices.Sort(job.Nodes)
+	note := ""
+	if len(left) > 0 {
+		slices.Sort(left)
+		note = fmt.Sprintf("; %s not reached and left out", strs.And(left))
+	}
+	l := s.Last
+	if l != nil && s.Abandoned != "" && l.ID == s.Abandoned {
+		l = nil
+	}
+	if l.Unfinished() {
+		if !strings.HasPrefix(l.Executor, ExecutorPrefix) {
+			return Decision{Action: Nothing, Reason: ReasonForeignRun,
+				Message: fmt.Sprintf("run %s of %s is unfinished (%s); the controller starts no run until it is finished with chalkctl or marked abandoned", l.ID, l.Executor, l.State)}
+		}
+		if s.LastTarget == s.Target {
+			if l.State == engine.Failed || l.State == engine.Paused {
+				if wait := l.Updated.Add(s.RetryAfter).Sub(s.Now); wait > 0 {
+					return retryWait(l, wait)
+				}
+			}
+			job.Kind, job.Resume = l.Kind, l
+			return Decision{Action: Start, Job: job, Reason: ReasonResume, Message: fmt.Sprintf("resuming run %s (%s)", l.ID, l.State)}
+		}
+		if end := trialsEnd(l); end.After(s.Now) {
+			wait := end.Sub(s.Now)
+			return Decision{Action: Wait, After: wait, Reason: ReasonTrialWait,
+				Message: fmt.Sprintf("run %s left a trial open until %s, which its node rolls back by itself; the controller starts a new run once it ends", l.ID, end.UTC().Format(time.RFC3339))}
+		}
+	}
+	if l != nil && l.State == engine.RolledBack && s.LastTarget == s.Target {
+		return Decision{Action: Nothing, Reason: ReasonRolledBack,
+			Message: fmt.Sprintf("run %s ended with its trial rolled back; the controller tries again once the desired config changes", l.ID)}
+	}
+	switch {
+	case len(image) > 0:
+		job.Kind = engine.KindUpgrade
+		return Decision{Action: Start, Job: job, Reason: ReasonImageDrift, Message: fmt.Sprintf("upgrading: %s %s another image than its pool's%s", strs.And(image), runsVerb(image), note)}
+	case len(config) > 0:
+		job.Kind = engine.KindDeliver
+		return Decision{Action: Start, Job: job, Reason: ReasonConfigDrift, Message: fmt.Sprintf("delivering config: %s %s another config than the desired one%s", strs.And(config), runsVerb(config), note)}
+	case s.BringUp:
+		return Decision{Action: Start, Job: job, Reason: ReasonBringUp, Message: "bringing the cluster up" + note}
+	}
+	return Decision{Action: Nothing, Reason: ReasonUpToDate, Message: "every node the controller reaches runs its desired image and config" + note}
+}
+
+// retryWait waits before the failed or paused run l is resumed; a run paused for its cluster's
+// health says so.
+func retryWait(l *engine.Record, wait time.Duration) Decision {
+	in := wait.Round(time.Second)
+	if l.State == engine.Paused && l.Reason == engine.PausedDegraded {
+		health := "is not OK"
+		if l.Health != nil {
+			health = "says " + l.Health.String()
+		}
+		return Decision{Action: Wait, After: wait, Reason: ReasonDegraded,
+			Message: fmt.Sprintf("run %s paused: the cluster's health %s; the controller resumes it in %s", l.ID, health, in)}
+	}
+	return Decision{Action: Wait, After: wait, Reason: ReasonRetryWait,
+		Message: fmt.Sprintf("run %s %s; the controller resumes it in %s", l.ID, strings.ToLower(string(l.State)), in)}
+}
+
+// trialsEnd is the latest deadline of the trials the run l left open on its nodes; zero without
+// one.
+func trialsEnd(l *engine.Record) time.Time {
+	var end time.Time
+	for _, st := range l.Plan {
+		for _, n := range st.Nodes {
+			if n.State == engine.Trial && n.Trial != nil && n.Trial.Deadline.After(end) {
+				end = n.Trial.Deadline
+			}
+		}
+	}
+	return end
+}
+
+func runsVerb(nodes []string) string {
+	if len(nodes) == 1 {
+		return "runs"
+	}
+	return "run"
+}
