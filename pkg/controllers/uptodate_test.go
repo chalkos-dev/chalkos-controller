@@ -70,3 +70,19 @@ func TestDesiredKnown(t *testing.T) {
 		t.Error("known while a Secret source does not resolve")
 	}
 }
+
+// short keeps 12 hex characters of a version, a root hash or a digest, after a digest's
+// algorithm.
+func TestShort(t *testing.T) {
+	hex := strings.Repeat("0123456789ab", 6)
+	for in, want := range map[string]string{
+		hex:             "0123456789ab…",
+		"sha256:" + hex: "sha256:0123456789ab…",
+		"v1":            "v1",
+		"sha256:abc":    "sha256:abc",
+	} {
+		if got := short(in); got != want {
+			t.Errorf("short(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

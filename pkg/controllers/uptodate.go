@@ -3,6 +3,7 @@ package controllers
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -69,10 +70,12 @@ func reached(m *v1.Machine) bool {
 	return c != nil && (c.Reason == ReasonReachable || c.Reason == ReasonSecretsBehind)
 }
 
-// short is a version cut to its first 12 characters, for messages.
+// short is a version, a root hash or a digest cut to its first 12 hex characters, after a
+// digest's algorithm, for messages.
 func short(v string) string {
-	if len(v) > 12 {
-		return v[:12] + "…"
+	hex := v[strings.Index(v, ":")+1:]
+	if len(hex) > 12 {
+		return v[:len(v)-len(hex)+12] + "…"
 	}
 	return v
 }
