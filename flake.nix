@@ -1,5 +1,5 @@
 {
-  description = "chalkos-controller: a Kubernetes controller that manages chalkos fleets";
+  description = "chalkos-controller: a Kubernetes controller that manages chalkos clusters";
 
   # chalkos pinned to a commit of its main branch, and its nixpkgs: the controller builds with
   # chalkos's Go toolchain, and its docs with chalkos's theme. go.mod requires the same commit, and
