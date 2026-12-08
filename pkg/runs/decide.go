@@ -161,7 +161,8 @@ type Decision struct {
 //   - An unfinished run another executor left, such as chalkctl, is neither resumed nor replaced
 //     until the operator finishes it or marks it abandoned.
 //   - The controller's own unfinished run of the cluster's target is resumed, a failed, paused or
-//     fenced one once RetryAfter passed since it ended.
+//     fenced one once RetryAfter passed since it ended. It is taken as done instead once its nodes
+//     run what they should, as after the operator changed them with chalkctl.
 //   - Its unfinished run of another target is not resumed, but a new run waits for the trials it
 //     left open to end, as the nodes roll them back by themselves.
 //   - A delivery whose trial rolled back is not tried again until the target changes, and a run
@@ -231,6 +232,10 @@ func decide(s State) Decision {
 				Message: fmt.Sprintf("run %s of %s is unfinished (%s); the controller starts no run until it is finished with chalkctl or marked abandoned", l.ID, cmp.Or(executor, "an unnamed executor"), l.State)}
 		}
 		if s.LastTarget == s.Target {
+			if done(s, l, job.Nodes, slices.Concat(image, config)) {
+				return Decision{Action: Nothing, Reason: ReasonUpToDate,
+					Message: fmt.Sprintf("run %s is unfinished (%s), but every node the controller reaches runs its desired image and config, so the controller takes it as done%s", l.ID, l.State, note)}
+			}
 			if l.State == engine.Failed || l.State == engine.Paused || l.State == engine.FencedOut {
 				if wait := l.Updated.Add(s.RetryAfter).Sub(s.Now); wait > 0 {
 					return retryWait(l, wait)
@@ -293,6 +298,14 @@ func attemptWait(a *Attempt, wait time.Duration) Decision {
 	}
 	return Decision{Action: Wait, After: wait, Reason: reason,
 		Message: fmt.Sprintf("%s: %s; the controller tries again in %s", what, a.Err, wait.Round(time.Second))}
+}
+
+// done reports whether the unfinished run l of the cluster's target has nothing left to do: no
+// node the controller reaches drifts, each was read after the run ended, no trial of the run is
+// open, and the cluster is not to be brought up. nodes is the nodes the controller reaches, and
+// drift those of them that drift.
+func done(s State, l *engine.Record, nodes, drift []string) bool {
+	return len(drift) == 0 && !s.BringUp && !trialsEnd(l).After(s.Now) && len(readBefore(s.Members, nodes, l.Updated)) == 0
 }
 
 // readBefore is the nodes, of names, the controller last read before since.
