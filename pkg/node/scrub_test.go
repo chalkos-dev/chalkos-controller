@@ -46,3 +46,14 @@ func TestScrubRedactsQuotedValues(t *testing.T) {
 		}
 	}
 }
+
+// TestScrubReplacesOnce leaves the placeholder alone when a value is part of it.
+func TestScrubReplacesOnce(t *testing.T) {
+	docs, err := config.Parse(strings.NewReader("apiVersion: chalkos.dev/v1alpha1\nkind: Secret\nmetadata: {name: k}\nspec: {data: {k: e, l: red}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := Scrub("a red e", docs); got != "a <redacted> <redacted>" {
+		t.Errorf("Scrub = %q", got)
+	}
+}

@@ -255,11 +255,13 @@ func Scrub(msg string, docs []config.Document) string {
 			}
 		}
 	}
+	// One pass, longest value first, so no value is replaced inside a placeholder.
 	slices.SortFunc(values, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
+	pairs := make([]string, 0, 2*len(values))
 	for _, v := range values {
-		msg = strings.ReplaceAll(msg, v, "<redacted>")
+		pairs = append(pairs, v, "<redacted>")
 	}
-	return msg
+	return strings.NewReplacer(pairs...).Replace(msg)
 }
 
 // unquoted is s without its first and last byte, the quotes around a quoted string.
