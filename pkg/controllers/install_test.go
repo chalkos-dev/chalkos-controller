@@ -38,8 +38,9 @@ func installFleet(t *testing.T, ns, tag string, secrets clustersecrets.Secrets, 
 }
 
 // TestInstallFromMaintenance installs a node that waits in maintenance mode: the controller
-// records the fingerprint it trusted first, sends the pool's image by digest, and once the
-// installed node answers at the machine's address, the Machine runs.
+// records the fingerprint it trusted first and sends the pool's image by digest. The node does not
+// answer while it reboots, and once the installed node answers at the machine's address, the
+// Machine runs and its Installed event follows.
 func TestInstallFromMaintenance(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
@@ -69,6 +70,16 @@ func TestInstallFromMaintenance(t *testing.T) {
 		return event(t, ns, "n1", "InstallSent")
 	})
 
+	// The node reboots and does not answer for a while.
+	update(t, ns, "p", &v1.MachinePool{}, func(p *v1.MachinePool) { p.Spec.Machines["n1"] = v1.MachineSettings{Address: "127.0.0.1:1"} })
+	eventually(t, func() error {
+		return machine(t, ns, "n1", func(m *v1.Machine) error {
+			if m.Status.Phase != v1.MachineUnreachable {
+				return fmt.Errorf("phase %s", m.Status.Phase)
+			}
+			return condition(m.Status.Conditions, v1.ConditionInstalled, metav1.ConditionFalse, controllers.ReasonRebooting)
+		})
+	})
 	installed := nodetest.Installed(t, secrets, "c", "n1")
 	update(t, ns, "p", &v1.MachinePool{}, func(p *v1.MachinePool) { p.Spec.Machines["n1"] = v1.MachineSettings{Address: installed.Addr} })
 	eventually(t, func() error {
