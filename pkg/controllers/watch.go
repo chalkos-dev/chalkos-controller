@@ -49,14 +49,18 @@ func inNamespace(c client.Client, newList func() client.ObjectList) handler.Even
 	})
 }
 
+// specOrAnnotations passes a change of an object's spec or its annotations, which ask the
+// controller for something, as to abandon a run.
+var specOrAnnotations = builder.WithPredicates(predicate.Or[client.Object](predicate.GenerationChangedPredicate{}, predicate.AnnotationChangedPredicate{}))
+
 // namespaceWatches has the builder watch every fleet kind of a namespace through h: a change of
-// any of them can change the namespace's fleet.
-func namespaceWatches(b *builder.Builder, h handler.EventHandler) *builder.Builder {
+// any of them can change the namespace's fleet. machines passes the Machine changes to watch.
+func namespaceWatches(b *builder.Builder, h handler.EventHandler, machines predicate.Predicate) *builder.Builder {
 	return b.
-		Watches(&v1.Fleet{}, h, specChanged).
-		Watches(&v1.Cluster{}, h, specChanged).
+		Watches(&v1.Fleet{}, h, specOrAnnotations).
+		Watches(&v1.Cluster{}, h, specOrAnnotations).
 		Watches(&v1.MachinePool{}, h, specChanged).
-		Watches(&v1.Machine{}, h, machineChanged).
+		Watches(&v1.Machine{}, h, builder.WithPredicates(machines)).
 		// A MachineConfig has no status, so each change is one of its documents.
 		Watches(&v1.MachineConfig{}, h)
 }

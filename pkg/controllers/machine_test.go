@@ -130,8 +130,11 @@ func TestUpToDateComparesTheRunningConfig(t *testing.T) {
 	want := version(t, secretDoc("a"), secretDoc("c"))
 	n1 := nodetest.Running(t, secrets, "c", "n1", want)
 	n2 := nodetest.Running(t, secrets, "c", "n2", "v0")
+	// The fleet is paused, so no run delivers n2's desired config.
+	f := withStore(fleetObj("f"), "site-secrets")
+	f.Spec.Paused = true
 	create(t, ns,
-		storeSecret(t, "site-secrets", secrets), withStore(fleetObj("f"), "site-secrets"),
+		storeSecret(t, "site-secrets", secrets), f,
 		&v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "c"}},
 		machineConfig("a", secretDoc("a")), machineConfig("c", secretDoc("c")),
 		pool("p", map[string]v1.MachineSettings{"n1": {Address: n1.Addr}, "n2": {Address: n2.Addr}}),
@@ -182,7 +185,8 @@ func TestDesiredRootHashFromThePoolsImage(t *testing.T) {
 	tag, _ := nodetest.Image(t, otherRootHash)
 	// A node that runs a config: one without compares nothing (NotObserved).
 	n := nodetest.Running(t, secrets, "c", "n1", "sha256:running")
-	installFleet(t, ns, tag, secrets, v1.MachineSettings{Address: n.Addr}, false)
+	// The fleet is paused, so no run upgrades n1.
+	installFleet(t, ns, tag, secrets, v1.MachineSettings{Address: n.Addr}, true)
 	eventually(t, func() error {
 		return machine(t, ns, "n1", func(m *v1.Machine) error {
 			if m.Status.OS == nil || m.Status.OS.DesiredRootHash != otherRootHash {

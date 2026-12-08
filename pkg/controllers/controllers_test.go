@@ -27,6 +27,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	"github.com/chalkos-dev/chalkos-controller/pkg/controllers"
+	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 )
 
@@ -91,15 +92,26 @@ func start(ctx context.Context, cfg *rest.Config, done chan<- error) error {
 	if err := (&controllers.MachinePoolReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
 		return err
 	}
-	if err := (&controllers.ClusterReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Concurrency: 4}).SetupWithManager(mgr); err != nil {
+	rec := mgr.GetEventRecorder("chalkos-controller")
+	runner := &controllers.Runner{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: rec,
+		Executor: runs.ExecutorPrefix + "test", LeaseDuration: 10 * time.Second, Poll: 100 * time.Millisecond}
+	jobs := &runs.Manager{Execute: runner.Execute}
+	if err := mgr.Add(jobs); err != nil {
 		return err
 	}
-	rec := mgr.GetEventRecorder("chalkos-controller")
+	observations := &controllers.Observations{}
+	cr := &controllers.ClusterReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Concurrency: 4,
+		Runs: jobs, Observations: observations, RetryAfter: time.Second, LeaseRetry: time.Second, Resync: time.Second}
+	jobs.Ended = cr.JobEnded
+	if err := cr.SetupWithManager(mgr); err != nil {
+		return err
+	}
 	if err := (&controllers.FleetReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Recorder: rec, Retry: retry}).SetupWithManager(mgr); err != nil {
 		return err
 	}
 	timing := controllers.Timing{Observe: time.Second, Retry: retry, Call: 2 * time.Second, Install: 30 * time.Second, Concurrency: 4}
-	if err := (&controllers.MachineReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Recorder: rec, Timing: timing}).SetupWithManager(mgr); err != nil {
+	if err := (&controllers.MachineReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Recorder: rec, Timing: timing,
+		Observations: observations}).SetupWithManager(mgr); err != nil {
 		return err
 	}
 	go func() { done <- mgr.Start(ctx) }()

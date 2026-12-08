@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"net"
 	"net/http"
 	"os"
@@ -19,17 +20,21 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/google/go-containerregistry/pkg/authn"
 
 	nodev1 "github.com/chalkos-dev/chalkos/pkg/api/node/v1"
 	"github.com/chalkos-dev/chalkos/pkg/api/node/v1/nodev1connect"
 	"github.com/chalkos-dev/chalkos/pkg/chalkd"
 	"github.com/chalkos-dev/chalkos/pkg/clustersecrets"
+	"github.com/chalkos-dev/chalkos/pkg/config"
 	"github.com/chalkos-dev/chalkos/pkg/config/slot"
 	"github.com/chalkos-dev/chalkos/pkg/nodeconfig"
 	"github.com/chalkos-dev/chalkos/pkg/ociimage"
 	"github.com/chalkos-dev/chalkos/pkg/ociimage/ocitest"
+	"github.com/chalkos-dev/chalkos/pkg/outputs"
 	"github.com/chalkos-dev/chalkos/pkg/pki"
 	"github.com/chalkos-dev/chalkos/pkg/schema/schematest"
+	"github.com/chalkos-dev/chalkos/pkg/sdk"
 	"github.com/chalkos-dev/chalkos/pkg/sdk/sdktest"
 	"github.com/chalkos-dev/chalkos/pkg/tool/tooltest"
 )
@@ -63,6 +68,45 @@ func Installed(t testing.TB, secrets clustersecrets.Secrets, cluster, name strin
 // none.
 func Running(t testing.TB, secrets clustersecrets.Secrets, cluster, name, version string) sdktest.Node {
 	t.Helper()
+	return running(t, secrets, cluster, name, version, nil)
+}
+
+// Delivered is Running with the storage section STATE records of the documents on the image of
+// tag, as a node installed with them holds it: a delivery of documents of the same SystemDisk
+// changes no disk.
+func Delivered(t testing.TB, secrets clustersecrets.Secrets, cluster, name, version, tag, documents string) sdktest.Node {
+	t.Helper()
+	docs, err := config.Parse(strings.NewReader(documents))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := ociimage.Read(t.Context(), tag, authn.DefaultKeychain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ct, err := sdk.ArtifactContract(nil, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := sdk.Check(t.Context(), ct, name, docs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	section, err := json.Marshal(d.Identity.Storage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return running(t, secrets, cluster, name, version, func(s *chalkd.Server) {
+		writeFile(t, filepath.Join(s.Paths.StateDir, "storage", "storage.json"), string(section))
+		// The node applies a config: it renders its outputs in place and keeps its hostname.
+		s.Loader.Render.Run = outputs.Direct{}
+		s.Loader.SetHostname = func(string) error { return nil }
+	})
+}
+
+// running is Running, with setup changing the server before it serves.
+func running(t testing.TB, secrets clustersecrets.Secrets, cluster, name, version string, setup func(*chalkd.Server)) sdktest.Node {
+	t.Helper()
 	nodeCA, err := secrets.NodeCAOf(cluster)
 	if err != nil {
 		t.Fatal(err)
@@ -78,6 +122,9 @@ func Running(t testing.TB, secrets clustersecrets.Secrets, cluster, name, versio
 	// The image test-metal, booting RootHash.
 	writeFile(t, s.Paths.OSRelease, "IMAGE_ID=chalkos\nIMAGE_VERSION=\"\"\nCHALKOS_IMAGE=test-metal\nCHALKOS_PLATFORM=metal\n")
 	writeFile(t, s.Paths.Cmdline, "init=/x usrhash="+RootHash+"\n")
+	if setup != nil {
+		setup(s)
+	}
 	n := sdktest.Serve(t, s, secrets.OSCA, nodeCA, name, nil)
 	if version != "" {
 		dir, err := s.Loader.Slot()

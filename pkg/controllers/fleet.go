@@ -68,7 +68,7 @@ type FleetReconciler struct {
 // fleet object of the namespace changes.
 func (r *FleetReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	b := ctrl.NewControllerManagedBy(mgr).Named("fleet")
-	return namespaceWatches(b, inNamespace(r.Client, func() client.ObjectList { return &v1.FleetList{} })).Complete(r)
+	return namespaceWatches(b, inNamespace(r.Client, func() client.ObjectList { return &v1.FleetList{} }), machinePredicate).Complete(r)
 }
 
 // Reconcile builds the Fleet's namespace, keeps its secrets store and sets its conditions.
