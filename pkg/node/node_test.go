@@ -40,7 +40,7 @@ func TestObserveReadsTheInstalledNode(t *testing.T) {
 // TestObserveAMaintenanceNode tells a node in maintenance mode by sdk.ErrNotInstalled.
 func TestObserveAMaintenanceNode(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
-	n := nodetest.Maintenance(t, secrets)
+	n, _ := nodetest.Maintenance(t, secrets)
 	if _, err := node.Observe(t.Context(), n.Addr, secrets, "c", "n1", admin(t, secrets)); !errors.Is(err, sdk.ErrNotInstalled) {
 		t.Errorf("Observe = %v, want ErrNotInstalled", err)
 	}

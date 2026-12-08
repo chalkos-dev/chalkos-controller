@@ -70,7 +70,7 @@ func TestObserveAnInstalledNode(t *testing.T) {
 func TestObserveNodesNotInstalledOrUnreachable(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
-	maintenance := nodetest.Maintenance(t, secrets)
+	maintenance, _ := nodetest.Maintenance(t, secrets)
 	other := nodetest.Installed(t, secrets, "c", "n9")
 	silent := nodetest.Silent(t)
 	create(t, ns,

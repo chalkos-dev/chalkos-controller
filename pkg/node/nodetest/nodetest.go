@@ -1,9 +1,16 @@
 // Package nodetest serves in-process chalkd nodes for the controller's tests: an installed node of
-// a fleet's secrets and a node in maintenance mode.
+// a fleet's secrets, a node in maintenance mode that records the installs it is sent, and an
+// image in an in-process registry. The nodes' and the image's schemas are the copies of chalkos's
+// test fixtures under test/fixtures, which chalkos's schematest finds from this repository's
+// root.
 package nodetest
 
 import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,13 +18,19 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+
 	nodev1 "github.com/chalkos-dev/chalkos/pkg/api/node/v1"
+	"github.com/chalkos-dev/chalkos/pkg/api/node/v1/nodev1connect"
 	"github.com/chalkos-dev/chalkos/pkg/chalkd"
 	"github.com/chalkos-dev/chalkos/pkg/clustersecrets"
 	"github.com/chalkos-dev/chalkos/pkg/config/slot"
-	"github.com/chalkos-dev/chalkos/pkg/contract"
 	"github.com/chalkos-dev/chalkos/pkg/nodeconfig"
+	"github.com/chalkos-dev/chalkos/pkg/ociimage"
+	"github.com/chalkos-dev/chalkos/pkg/ociimage/ocitest"
 	"github.com/chalkos-dev/chalkos/pkg/pki"
+	"github.com/chalkos-dev/chalkos/pkg/schema/schematest"
 	"github.com/chalkos-dev/chalkos/pkg/sdk/sdktest"
 	"github.com/chalkos-dev/chalkos/pkg/tool/tooltest"
 )
@@ -66,7 +79,7 @@ func Running(t testing.TB, secrets clustersecrets.Secrets, cluster, name, versio
 	// The image test-metal, booting RootHash.
 	writeFile(t, s.Paths.OSRelease, "IMAGE_ID=chalkos\nIMAGE_VERSION=\"\"\nCHALKOS_IMAGE=test-metal\nCHALKOS_PLATFORM=metal\n")
 	writeFile(t, s.Paths.Cmdline, "init=/x usrhash="+RootHash+"\n")
-	n := sdktest.Serve(t, withContract(t, s), secrets.OSCA, nodeCA, name, nil)
+	n := sdktest.Serve(t, s, secrets.OSCA, nodeCA, name, nil)
 	if version != "" {
 		dir, err := s.Loader.Slot()
 		if err != nil {
@@ -122,21 +135,91 @@ func Silent(t testing.TB) string {
 	return ln.Addr().String()
 }
 
-// Maintenance serves a node in maintenance mode whose image trusts the OS CA of secrets: it
-// accepts no client without a certificate of that CA, and refuses installs.
-func Maintenance(t testing.TB, secrets clustersecrets.Secrets) sdktest.Node {
-	t.Helper()
-	return sdktest.Serve(t, withContract(t, sdktest.Maintenance()), secrets.OSCA, pki.CertKey{}, "", nil)
+// Installs are the install headers a node of Maintenance received.
+type Installs struct {
+	mu      sync.Mutex
+	headers []*nodev1.InstallHeader
 }
 
-// withContract gives s a contract without schemas. sdktest's default contract copies schemas from
-// chalkos's repository, which a module that depends on chalkos does not have.
-func withContract(t testing.TB, s *chalkd.Server) *chalkd.Server {
+// Headers are the headers received so far, in order.
+func (i *Installs) Headers() []*nodev1.InstallHeader {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return append([]*nodev1.InstallHeader(nil), i.headers...)
+}
+
+// installHandler answers Install as a node that installed, and keeps the header it received.
+type installHandler struct {
+	nodev1connect.UnimplementedNodeServiceHandler
+	got *Installs
+}
+
+func (h installHandler) Install(_ context.Context, stream nodev1connect.NodeServiceInstallServerStream) (*nodev1.InstallResponse, error) {
+	msg, err := stream.Receive()
+	if err != nil {
+		return nil, err
+	}
+	h.got.mu.Lock()
+	h.got.headers = append(h.got.headers, msg.GetHeader())
+	h.got.mu.Unlock()
+	return &nodev1.InstallResponse{}, nil
+}
+
+// Maintenance serves a node in maintenance mode whose image trusts the OS CA of secrets: it
+// accepts no client without a certificate of that CA. It runs the image of RootHash, answers
+// every install as installed and keeps answering in maintenance mode; Installs has the headers
+// it received.
+func Maintenance(t testing.TB, secrets clustersecrets.Secrets) (sdktest.Node, *Installs) {
 	t.Helper()
-	dir := t.TempDir()
-	if err := os.Mkdir(filepath.Join(dir, contract.SchemasDir), 0o755); err != nil {
+	installs := &Installs{}
+	node := sdktest.Serve(t, sdktest.Maintenance(), secrets.OSCA, pki.CertKey{}, "", func(h http.Handler) http.Handler {
+		server := connect.NewServer()
+		nodev1connect.RegisterNodeServiceHandler(server, installHandler{got: installs})
+		in := http.NewServeMux()
+		connecthttp.Mount(in, server)
+		mux := http.NewServeMux()
+		mux.Handle(nodev1connect.NodeServiceInstallProcedure, in)
+		mux.Handle("/", h)
+		return mux
+	})
+	return node, installs
+}
+
+// Reboot has n serve a new self-signed certificate, as a node that boots again in maintenance
+// mode does, and returns its fingerprint.
+func Reboot(t testing.TB, n sdktest.Node) string {
+	t.Helper()
+	ck, err := pki.SelfSigned("chalkd", time.Now())
+	if err != nil {
 		t.Fatal(err)
 	}
-	sdktest.LoadContract(t, s, dir)
-	return s
+	pair, err := tls.X509KeyPair([]byte(ck.Certificate), []byte(ck.Key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.Served.Store(&pair)
+	return pki.Fingerprint(leaf.Raw)
+}
+
+// SystemDisk and Network are documents of a node that the schemas of Image take.
+const (
+	SystemDisk = "apiVersion: storage.chalkos.dev/v1alpha1\nkind: SystemDisk\nmetadata: {name: system}\nspec: {disk: {serial: chalk-target}}\n"
+	Network    = "apiVersion: networkd.chalkos.dev/v1alpha1\nkind: Network\nmetadata: {name: 10-uplink}\nspec: {network: {address: [10.0.0.21/24]}}\n"
+)
+
+// Image pushes the unflavored image test-metal for metal of the root hash, whose schemas take
+// SystemDisk and Network, to a registry served in-process, and returns its reference by tag and
+// by digest. The schemas are this repository's copies of chalkos's test fixtures.
+func Image(t testing.TB, rootHash string) (tag, digest string) {
+	t.Helper()
+	md := `{"schemaVersion": 0, "id": "chalkos", "name": "test-metal", "platform": "metal", "rootHash": "` + rootHash + `", "kinds": []}`
+	img := ocitest.Image(t, ociimage.Header{ImageID: "chalkos", RootHash: rootHash, Architecture: "x86-64", Platform: "metal", Tag: "v1"},
+		ociimage.Contract{Metadata: []byte(md), Schemas: schematest.Files(t, sdktest.Schemas...),
+			Definitions: map[string][]byte{"50-state.conf": []byte("[Partition]\nLabel=state\n")}})
+	tag = ocitest.Registry(t) + "/lab/test-metal:v1"
+	return tag, ocitest.Push(t, img, tag)
 }
