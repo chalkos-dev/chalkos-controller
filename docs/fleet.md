@@ -140,8 +140,9 @@ Secret created after the fleet's objects is picked up without another change.
 
 The controller also reads the metadata of each pool's image from its registry and writes the
 image's root hash to the Machine's `status.os.desiredRootHash`. It reads each image once per
-reconcile. An image that cannot be read leaves `desiredRootHash` as it was, and the controller
-tries again every minute:
+reconcile, and works on up to `--machine-concurrency` Clusters at once, so a registry that does
+not answer holds up one Cluster. An image that cannot be read leaves `desiredRootHash` as it was,
+and the controller tries again every minute:
 
 ```text
 $ kubectl get cmach node1 -n fleet-site -o jsonpath='{.status.os.desiredRootHash}'

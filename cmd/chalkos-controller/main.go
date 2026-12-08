@@ -66,7 +66,7 @@ func run(args []string, out io.Writer) error {
 	fs.DurationVar(&timing.Observe, "observe-interval", 2*time.Minute, "How often the controller reads the status of an installed node.")
 	fs.DurationVar(&timing.Call, "node-call-timeout", 10*time.Second, "How long a read of a node's status, or reaching a node to install it, may take.")
 	fs.DurationVar(&timing.Install, "install-timeout", 30*time.Minute, "How long one install may take, the node's pull of its image included.")
-	fs.IntVar(&timing.Concurrency, "machine-concurrency", 4, "How many Machines the controller works on at once.")
+	fs.IntVar(&timing.Concurrency, "machine-concurrency", 4, "How many Machines, and how many Clusters, the controller works on at once.")
 	zapOpts := zap.Options{}
 	zapOpts.BindFlags(fs)
 	if err := fs.Parse(args); err != nil {
@@ -99,7 +99,7 @@ func run(args []string, out io.Writer) error {
 	if err := (&controllers.MachinePoolReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the MachinePool reconciler: %w", err)
 	}
-	if err := (&controllers.ClusterReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader()}).SetupWithManager(mgr); err != nil {
+	if err := (&controllers.ClusterReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Concurrency: timing.Concurrency}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the Cluster reconciler: %w", err)
 	}
 	rec := mgr.GetEventRecorder("chalkos-controller")
