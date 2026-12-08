@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/events"
@@ -114,6 +116,8 @@ type ClusterReconciler struct {
 	Retry, RetryAfter, LeaseRetry, Resync time.Duration
 
 	ended chan event.GenericEvent
+	// read is when the reconciler last read the tags of each Cluster's images.
+	read sync.Map
 }
 
 // SetupWithManager registers the reconciler. It runs for a Cluster when its spec or annotations
@@ -169,11 +173,14 @@ func rootHashes(m *v1.Machine) string {
 func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var cluster v1.Cluster
 	if err := r.Client.Get(ctx, req.NamespacedName, &cluster); err != nil {
+		if apierrors.IsNotFound(err) {
+			r.read.Delete(req.NamespacedName)
+		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	before := cluster.DeepCopy()
 	_, resolve := cluster.Annotations[AnnotationResolveImages]
-	images := pinImages(ctx, &cluster, resolve, time.Now())
+	images := r.pin(ctx, &cluster, resolve)
 	objs, err := kube.List(ctx, r.Client, req.Namespace, cluster.Name)
 	if err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
@@ -298,6 +305,27 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		result.RequeueAfter = sooner(result.RequeueAfter, after)
 	}
 	return result, nil
+}
+
+// pin pins c's images as pinImages does and returns the ImagesPinned condition. It reads the
+// tags of the images again once Resync passed since it last did, when an image is pinned to no
+// digest or to another reference than its spec gives, and when resolve is set; otherwise it keeps
+// the pins and the condition c has, so a reconcile reads no registry for them.
+func (r *ClusterReconciler) pin(ctx context.Context, c *v1.Cluster, resolve bool) metav1.Condition {
+	key := client.ObjectKeyFromObject(c)
+	now := time.Now()
+	cond := meta.FindStatusCondition(c.Status.Conditions, ConditionImagesPinned)
+	at, ok := r.read.Load(key)
+	due := resolve || !ok || now.Sub(at.(time.Time)) >= r.Resync || cond == nil || cond.Reason == ReasonImagesUnread ||
+		len(c.Status.Images) != len(c.Spec.Images)
+	for n, img := range c.Spec.Images {
+		due = due || c.Status.Images[n].Reference != img.Source.OCI
+	}
+	if !due {
+		return *cond
+	}
+	r.read.Store(key, now)
+	return pinImages(ctx, c, resolve, now)
 }
 
 // sooner is the sooner of two requeue intervals, of which zero is none.
