@@ -42,3 +42,14 @@ func TestRunListsTheRunFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestLeaderElectionIsOnByDefault(t *testing.T) {
+	var out strings.Builder
+	if err := run([]string{"-h"}, &out); !errors.Is(err, flag.ErrHelp) {
+		t.Fatalf("run(-h) = %v", err)
+	}
+	_, help, _ := strings.Cut(out.String(), "  -leader-elect\n")
+	if help, _, _ = strings.Cut(help, "\n  -"); !strings.Contains(help, "(default true)") {
+		t.Errorf("-leader-elect is not on by default:\n%s", out.String())
+	}
+}

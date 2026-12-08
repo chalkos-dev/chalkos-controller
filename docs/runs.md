@@ -512,12 +512,15 @@ To hand the cluster back:
 | `--run-lease-duration` | `1m` | How long the cluster's Lease holds after each renewal. The controller renews it every third of this, and tries a Lease another executor holds again every half of it. |
 | `--run-retry` | `5m` | How long the controller waits before it resumes a run that failed, paused or was fenced out, or starts again a run that failed to start or was refused on a degraded cluster. |
 | `--run-poll` | `3s` | How often a run looks at a node it waits for, such as one that reboots. |
-| `--leader-elect` | `false` | Elect a leader among the controller's replicas, so that one of them acts. |
+| `--leader-elect` | `true` | Elect a leader among the controller's replicas, so that one of them acts. Turn it off only for local development. |
 | `--observe-interval` | `2m` | Also how often the controller looks at a cluster without a change, and reads the tags of the Fleet's images. |
 
-Run one replica of the controller, or several with `--leader-elect`. The run manager runs on the
-leader alone, and the cluster's Lease keeps two replicas without leader election from running one
-cluster at once, but their other reconcilers, such as installs, would still race.
+Leader election is on by default, so one replica of the controller or several can run. The
+run manager runs on the leader alone. Turn it off with `--leader-elect=false` only for local
+development, with a single controller running: outside a cluster, the controller finds no
+namespace for its leader Lease and does not start. The cluster's Lease keeps two replicas without
+leader election from running one cluster at once, but their other reconcilers, such as installs,
+would still race.
 
 ## What the controller does not do
 
