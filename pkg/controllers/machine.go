@@ -218,7 +218,7 @@ func (r *MachineReconciler) observe(ctx context.Context, m *v1.Machine) (ctrl.Re
 	case errors.Is(err, sdk.ErrOtherNode):
 		return ctrl.Result{RequeueAfter: r.Timing.Observe}, unreached(ReasonOtherNode, err.Error())
 	case !errors.Is(err, sdk.ErrNotInstalled):
-		return ctrl.Result{RequeueAfter: r.backoff(m)}, unreached(ReasonUnreachable, err.Error())
+		return ctrl.Result{RequeueAfter: r.backoff(m, v1.ConditionReady, ReasonUnreachable)}, unreached(ReasonUnreachable, err.Error())
 	}
 	// The node said over an unverified connection that it runs in maintenance mode, which anyone
 	// at the address can say. node.Install pins the node's fingerprint with sdk.DialMaintenance
@@ -277,11 +277,14 @@ func (r *MachineReconciler) maintenance(ctx context.Context, m *v1.Machine, f *v
 			condition(m, v1.ConditionReady, metav1.ConditionFalse, ReasonRebooting, msg)
 		})
 	case errors.As(err, &e):
-		r.Recorder.Eventf(m, nil, corev1.EventTypeWarning, "InstallFailed", "Install", "%s: %s", e.Reason, e.Message)
+		// One event per failure, not one per attempt: m holds the condition its last attempt wrote.
+		if c := meta.FindStatusCondition(m.Status.Conditions, v1.ConditionInstalled); c == nil || c.Reason != e.Reason {
+			r.Recorder.Eventf(m, nil, corev1.EventTypeWarning, "InstallFailed", "Install", "%s: %s", e.Reason, e.Message)
+		}
 		if e.Permanent {
 			return ctrl.Result{RequeueAfter: r.Timing.Observe}, r.installFailed(ctx, m, e)
 		}
-		return again, r.installFailed(ctx, m, e)
+		return ctrl.Result{RequeueAfter: r.backoff(m, v1.ConditionInstalled, e.Reason)}, r.installFailed(ctx, m, e)
 	default:
 		// An error of the API server, from writing the pinned fingerprint.
 		return ctrl.Result{}, err
@@ -322,7 +325,8 @@ func (r *MachineReconciler) pinned(ctx context.Context, m *v1.Machine, fp string
 }
 
 // installFailed writes an install that did not happen: Failed when it stands until something
-// changes, else Unreachable for a node it did not reach and Maintenance for one it did.
+// changes, Unreachable for a node it did not reach, the phase it has for a node that answered in
+// normal mode, which the next read observes, and Maintenance for the others.
 func (r *MachineReconciler) installFailed(ctx context.Context, m *v1.Machine, e *node.Error) error {
 	return r.setStatus(ctx, client.ObjectKeyFromObject(m), func(m *v1.Machine) {
 		switch {
@@ -330,6 +334,8 @@ func (r *MachineReconciler) installFailed(ctx context.Context, m *v1.Machine, e 
 			m.Status.Phase = v1.MachineFailed
 		case e.Reason == node.ReasonUnreachable:
 			m.Status.Phase = v1.MachineUnreachable
+		case e.Reason == node.ReasonNormalMode:
+			m.Status.Phase = cmp.Or(m.Status.Phase, v1.MachinePending)
 		default:
 			m.Status.Phase = v1.MachineMaintenance
 		}
@@ -339,12 +345,13 @@ func (r *MachineReconciler) installFailed(ctx context.Context, m *v1.Machine, e 
 	})
 }
 
-// backoff is how soon to read again the node of m, which did not answer: Timing.Retry after the
-// first failure, then as long as the node has been unreachable, so the wait doubles with each
-// failure, up to Timing.Observe. A dead node thus holds a worker for Timing.Call ever more rarely.
-func (r *MachineReconciler) backoff(m *v1.Machine) time.Duration {
-	c := meta.FindStatusCondition(m.Status.Conditions, v1.ConditionReady)
-	if c == nil || c.Reason != ReasonUnreachable {
+// backoff is how soon to try the node of m again after a failure that its condition typ gives
+// with reason: Timing.Retry after the first such failure, then as long as the condition has
+// held, so the wait doubles with each failure, up to Timing.Observe. A dead node, or an install
+// the node keeps refusing, thus holds a worker ever more rarely.
+func (r *MachineReconciler) backoff(m *v1.Machine, typ, reason string) time.Duration {
+	c := meta.FindStatusCondition(m.Status.Conditions, typ)
+	if c == nil || c.Reason != reason {
 		return r.Timing.Retry
 	}
 	return min(max(time.Since(c.LastTransitionTime.Time), r.Timing.Retry), max(r.Timing.Observe, r.Timing.Retry))

@@ -8,13 +8,16 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect/v2"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/chalkos-dev/chalkos/pkg/client"
 	"github.com/chalkos-dev/chalkos/pkg/clustersecrets"
 	"github.com/chalkos-dev/chalkos/pkg/fleet"
 	"github.com/chalkos-dev/chalkos/pkg/fleet/kube"
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 	"github.com/chalkos-dev/chalkos/pkg/pki"
+	"github.com/chalkos-dev/chalkos/pkg/reason"
 	"github.com/chalkos-dev/chalkos/pkg/sdk"
 	"github.com/chalkos-dev/chalkos/pkg/sdk/deliver"
 
@@ -213,6 +216,13 @@ func TestInstallTakesAPresetFingerprint(t *testing.T) {
 	if !errors.As(err, &e) || e.Reason != node.ReasonFingerprintMismatch || !e.Permanent || pinned != "" || len(installs.Headers()) != 0 {
 		t.Fatalf("install with another fingerprint = %v, pinned %q, %d installs", err, pinned, len(installs.Headers()))
 	}
+	if !strings.Contains(e.Error(), n.Fingerprint) {
+		t.Errorf("message %q does not name the fingerprint the node presents", e.Error())
+	}
+	// The connection pinned to another fingerprint fails at the handshake: the node got no call.
+	if got := installs.Infos(); got != 0 {
+		t.Errorf("the node of another fingerprint got %d Info calls", got)
+	}
 	if err := node.Install(t.Context(), request(t, secrets, c, n.Addr, "SHA256:"+strings.ToUpper(n.Fingerprint), installs, &pinned)); err != nil {
 		t.Fatal(err)
 	}
@@ -279,5 +289,52 @@ func TestInstallUnreachable(t *testing.T) {
 	var e *node.Error
 	if !errors.As(err, &e) || e.Reason != node.ReasonUnreachable || e.Permanent {
 		t.Fatalf("install = %v", err)
+	}
+}
+
+// TestInstallTakesInstalledAndRebootsAsSuccess takes the node's answer that it installed and
+// reboots, as a node that got the same install a moment earlier gives, for an install.
+func TestInstallTakesInstalledAndRebootsAsSuccess(t *testing.T) {
+	secrets := nodetest.Secrets(t, "c")
+	tag, _ := nodetest.Image(t, strings.Repeat("cd", 32))
+	n, installs := nodetest.Maintenance(t, secrets)
+	detail, err := client.NewReasonDetail(reason.InstalledAndReboots, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	installs.AnswerWith(connect.NewError(connect.CodeFailedPrecondition, "the node is installed and reboots").WithDetail(detail))
+	var pinned string
+	if err := node.Install(t.Context(), request(t, secrets, lab(t, tag, n.Addr, docs), n.Addr, "", installs, &pinned)); err != nil {
+		t.Fatalf("install = %v, want success", err)
+	}
+}
+
+// TestInstallANodeThatTurnsNormal is a passing failure when the node answers in normal mode on
+// the pinned connection, as one that rebooted into an install between the two dials does.
+func TestInstallANodeThatTurnsNormal(t *testing.T) {
+	secrets := nodetest.Secrets(t, "c")
+	tag, _ := nodetest.Image(t, strings.Repeat("cd", 32))
+	n, installs := nodetest.Maintenance(t, secrets)
+	installs.NormalModeAfter(1)
+	var pinned string
+	err := node.Install(t.Context(), request(t, secrets, lab(t, tag, n.Addr, docs), n.Addr, "", installs, &pinned))
+	var e *node.Error
+	if !errors.As(err, &e) || e.Reason != node.ReasonNormalMode || e.Permanent || pinned != "" || len(installs.Headers()) != 0 {
+		t.Fatalf("install = %v, pinned %q, %d installs", err, pinned, len(installs.Headers()))
+	}
+}
+
+// TestInstallStopsWhenPinnedFails sends nothing when recording the fingerprint fails, and returns
+// that error as it is.
+func TestInstallStopsWhenPinnedFails(t *testing.T) {
+	secrets := nodetest.Secrets(t, "c")
+	tag, _ := nodetest.Image(t, strings.Repeat("cd", 32))
+	n, installs := nodetest.Maintenance(t, secrets)
+	var pinned string
+	r := request(t, secrets, lab(t, tag, n.Addr, docs), n.Addr, "", installs, &pinned)
+	failed := errors.New("the API server refused the status")
+	r.Pinned = func(context.Context, string) error { return failed }
+	if err := node.Install(t.Context(), r); err != failed || len(installs.Headers()) != 0 {
+		t.Fatalf("install = %v, %d installs", err, len(installs.Headers()))
 	}
 }

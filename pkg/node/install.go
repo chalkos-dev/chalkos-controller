@@ -5,11 +5,15 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+
+	nodev1 "github.com/chalkos-dev/chalkos/pkg/api/node/v1"
 
 	"github.com/chalkos-dev/chalkos/pkg/clustersecrets"
 	"github.com/chalkos-dev/chalkos/pkg/config"
@@ -109,7 +113,17 @@ func Install(ctx context.Context, r InstallRequest) error {
 	if r.DialTimeout > 0 {
 		dctx, cancel = context.WithTimeout(ctx, r.DialTimeout)
 	}
-	conn, info, fp, err := sdk.DialMaintenance(dctx, r.Address, sdk.Trust{Insecure: true}, r.Certificate)
+	defer cancel()
+	// A preset fingerprint pins the first dial already, so a node that presents another
+	// certificate never gets a call; without one the node is trusted on first use.
+	want := pki.NormalizeFingerprint(r.Fingerprint)
+	trust := sdk.Trust{Fingerprint: want, Insecure: want == ""}
+	conn, info, fp, err := sdk.DialMaintenance(dctx, r.Address, trust, r.Certificate)
+	if want != "" && err != nil && !errors.Is(err, sdk.ErrInstalled) && !errors.Is(err, sdk.ErrOSCARefused) {
+		if presented := presentedFingerprint(dctx, r.Address, want, r.Certificate); presented != "" && presented != want {
+			return fail(ReasonFingerprintMismatch, true, fmt.Errorf("the node at %s presents a certificate of fingerprint %s, not %s as spec.fingerprint says; a node in maintenance mode makes a new certificate each time it boots, so read the fingerprint off its console again", r.Address, presented, want))
+		}
+	}
 	cancel()
 	switch {
 	case errors.Is(err, sdk.ErrInstalled):
@@ -120,15 +134,16 @@ func Install(ctx context.Context, r InstallRequest) error {
 		return fail(ReasonUnreachable, false, fmt.Errorf("reach %s at %s: %w", r.Node, r.Address, err))
 	}
 	defer conn.Close()
-	if want := pki.NormalizeFingerprint(r.Fingerprint); want != "" && want != fp {
-		return fail(ReasonFingerprintMismatch, true, fmt.Errorf("the node at %s presents a certificate of fingerprint %s, not %s as spec.fingerprint says; a node in maintenance mode makes a new certificate each time it boots, so read the fingerprint off its console again", r.Address, fp, want))
-	}
 	if err := r.Pinned(ctx, fp); err != nil {
 		return err
 	}
 	nc, err := r.Cluster.Config(r.Node)
 	if err != nil {
 		return fail(ReasonConfigFailed, true, err)
+	}
+	// The values to scrub come from the resolved config, before anything quotes them.
+	if dc, err := r.Cluster.DesiredConfig(r.Node); err == nil {
+		docs = dc.Documents
 	}
 	a, err := nc.Artifact()
 	if err != nil {
@@ -142,7 +157,7 @@ func Install(ctx context.Context, r InstallRequest) error {
 	switch {
 	case info.GetInstaller():
 		ct, err = r.Cluster.ImageContract(r.Node)
-	case hex.EncodeToString(info.GetRootHash()) == a.Header.RootHash:
+	case a.Header.RootHash != "" && len(info.GetRootHash()) > 0 && hex.EncodeToString(info.GetRootHash()) == a.Header.RootHash:
 		// The node runs the pool's image: it installs that image in place, which needs no pull.
 		req.Image = ""
 		if ct, err = sdk.NodeContract(ctx, conn, r.Cluster.Flavors(), r.Node); err == nil {
@@ -163,12 +178,8 @@ func Install(ctx context.Context, r InstallRequest) error {
 	}
 	for _, w := range warnings {
 		if r.Warn != nil {
-			r.Warn(w)
+			r.Warn(scrub(w, docs))
 		}
-	}
-	// A refusal returns no documents, so the values to scrub come from the resolved config.
-	if dc, err := r.Cluster.DesiredConfig(r.Node); err == nil {
-		docs = dc.Documents
 	}
 	d, resolved, err := r.Cluster.Delivery(ctx, r.Node, ct)
 	if resolved != nil {
@@ -209,14 +220,38 @@ func refused(err error) bool {
 	return sdk.Refused(err)
 }
 
-// scrub replaces each value of the Secrets among docs that msg holds with <redacted>, longest
-// first, so an error that quotes a value carries it into no Machine's status and no event.
+// presentedFingerprint is the fingerprint of the certificate the node at addr presents, read by a
+// connection pinned to want: one whose handshake fails at the fingerprint sends the node nothing.
+// It is empty when the node presents none.
+func presentedFingerprint(ctx context.Context, addr, want string, cert *tls.Certificate) string {
+	conn, err := sdk.Dial(addr, sdk.Trust{Fingerprint: want}, cert)
+	if err != nil {
+		return ""
+	}
+	defer conn.Close()
+	_, _ = conn.Info(ctx, &nodev1.InfoRequest{})
+	return conn.Fingerprint()
+}
+
+// scrub replaces each value of the Secrets among docs that msg holds with <redacted>, as it is
+// and as Go's %q and JSON escape it inside quotes, longest first, so an error that quotes a value
+// carries it into no Machine's status and no event.
 func scrub(msg string, docs []config.Document) string {
 	var values []string
 	for _, keys := range config.Documents(docs).Secrets() {
 		for _, v := range keys {
-			if v != "" {
-				values = append(values, v)
+			if v == "" {
+				continue
+			}
+			values = append(values, v, unquoted(strconv.Quote(v)))
+			if j, err := json.Marshal(v); err == nil {
+				values = append(values, unquoted(string(j)))
+			}
+			var b strings.Builder
+			e := json.NewEncoder(&b)
+			e.SetEscapeHTML(false)
+			if e.Encode(v) == nil {
+				values = append(values, unquoted(strings.TrimSuffix(b.String(), "\n")))
 			}
 		}
 	}
@@ -226,3 +261,6 @@ func scrub(msg string, docs []config.Document) string {
 	}
 	return msg
 }
+
+// unquoted is s without its first and last byte, the quotes around a quoted string.
+func unquoted(s string) string { return s[1 : len(s)-1] }

@@ -20,16 +20,19 @@ func TestBackoff(t *testing.T) {
 			LastTransitionTime: metav1.NewTime(time.Now().Add(-d))})
 		return m
 	}
-	if got := r.backoff(&v1.Machine{}); got != 30*time.Second {
+	if got := r.backoff(&v1.Machine{}, v1.ConditionReady, ReasonUnreachable); got != 30*time.Second {
 		t.Errorf("first failure: %s, want 30s", got)
 	}
-	if got := r.backoff(unreachableFor(time.Second)); got != 30*time.Second {
+	if got := r.backoff(unreachableFor(time.Second), v1.ConditionReady, ReasonUnreachable); got != 30*time.Second {
 		t.Errorf("unreachable for 1s: %s, want 30s", got)
 	}
-	if got := r.backoff(unreachableFor(70 * time.Second)); got < 70*time.Second || got > 71*time.Second {
+	if got := r.backoff(unreachableFor(70*time.Second), v1.ConditionReady, ReasonUnreachable); got < 70*time.Second || got > 71*time.Second {
 		t.Errorf("unreachable for 70s: %s, want about 70s", got)
 	}
-	if got := r.backoff(unreachableFor(time.Hour)); got != 2*time.Minute {
+	if got := r.backoff(unreachableFor(time.Hour), v1.ConditionReady, ReasonUnreachable); got != 2*time.Minute {
 		t.Errorf("unreachable for 1h: %s, want 2m", got)
+	}
+	if got := r.backoff(unreachableFor(time.Hour), v1.ConditionReady, ReasonOtherNode); got != 30*time.Second {
+		t.Errorf("another reason: %s, want 30s", got)
 	}
 }

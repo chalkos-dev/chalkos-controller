@@ -135,10 +135,45 @@ func Silent(t testing.TB) string {
 	return ln.Addr().String()
 }
 
-// Installs are the install headers a node of Maintenance received.
+// Installs are the install headers a node of Maintenance received, and how it answers.
 type Installs struct {
 	mu      sync.Mutex
 	headers []*nodev1.InstallHeader
+	answer  error
+	// infos counts the Info calls; past normalAfter, when that is set, the node answers them in
+	// normal mode.
+	infos, normalAfter int
+}
+
+// AnswerWith has the node answer each install it receives from now on with err; nil answers it
+// as installed.
+func (i *Installs) AnswerWith(err error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.answer = err
+}
+
+// NormalModeAfter has the node answer every Info call after the next n in normal mode, as a node
+// that rebooted into an install meanwhile.
+func (i *Installs) NormalModeAfter(n int) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.normalAfter = i.infos + n
+}
+
+// Infos is how many Info calls the node received.
+func (i *Installs) Infos() int {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.infos
+}
+
+// normalMode counts an Info call and reports whether the node answers it in normal mode.
+func (i *Installs) normalMode() bool {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.infos++
+	return i.normalAfter > 0 && i.infos > i.normalAfter
 }
 
 // Headers are the headers received so far, in order.
@@ -148,7 +183,8 @@ func (i *Installs) Headers() []*nodev1.InstallHeader {
 	return append([]*nodev1.InstallHeader(nil), i.headers...)
 }
 
-// installHandler answers Install as a node that installed, and keeps the header it received.
+// installHandler answers Install as Installs says, and keeps the header it received; and Info in
+// normal mode.
 type installHandler struct {
 	nodev1connect.UnimplementedNodeServiceHandler
 	got *Installs
@@ -160,9 +196,16 @@ func (h installHandler) Install(_ context.Context, stream nodev1connect.NodeServ
 		return nil, err
 	}
 	h.got.mu.Lock()
+	defer h.got.mu.Unlock()
 	h.got.headers = append(h.got.headers, msg.GetHeader())
-	h.got.mu.Unlock()
+	if h.got.answer != nil {
+		return nil, h.got.answer
+	}
 	return &nodev1.InstallResponse{}, nil
+}
+
+func (installHandler) Info(context.Context, *nodev1.InfoRequest) (*nodev1.InfoResponse, error) {
+	return &nodev1.InfoResponse{Mode: nodev1.Mode_MODE_NORMAL}, nil
 }
 
 // Maintenance serves a node in maintenance mode whose image trusts the OS CA of secrets: it
@@ -192,6 +235,13 @@ func serveMaintenance(t testing.TB, secrets clustersecrets.Secrets, s *chalkd.Se
 		connecthttp.Mount(in, server)
 		mux := http.NewServeMux()
 		mux.Handle(nodev1connect.NodeServiceInstallProcedure, in)
+		mux.HandleFunc(nodev1connect.NodeServiceInfoProcedure, func(w http.ResponseWriter, r *http.Request) {
+			if installs.normalMode() {
+				in.ServeHTTP(w, r)
+			} else {
+				h.ServeHTTP(w, r)
+			}
+		})
 		mux.Handle("/", h)
 		return mux
 	})

@@ -231,8 +231,8 @@ way, the controller installs it, as `chalkctl install` does:
    the node's certificate and trust come from the store as it is.
 5. It sends the install over the pinned connection. A node that runs the installer installs the
    pool's image onto the system disk its `SystemDisk` names, and pulls it by the digest the
-   controller resolved. A node that runs an image installs in place: with that image when it is
-   the pool's, without a pull, and with the pool's image by digest otherwise.
+   controller resolved. A node that runs an image installs in place: with that image when its
+   root hash is the pool's image's, without a pull, and with the pool's image by digest otherwise.
 
 The node reboots into the installed image. Once it answers with its node certificate, the
 controller reads it like any installed node and the phase turns `Running`:
@@ -257,15 +257,20 @@ Machines run side by side, up to `--machine-concurrency`. Each may take up to `-
 (30 minutes) and holds one of those workers meanwhile.
 
 An install that does not happen sets `Installed=False` with a reason, and a `Warning` event
-`InstallFailed`. Its message never holds the value of a Secret of the node's config: each such
-value is replaced with `<redacted>`. The controller tries a passing failure again every
-`--retry-interval`, and one that stands, with phase `Failed`, every `--observe-interval`, so a
-fixed MachineConfig is picked up without touching the Machine:
+`InstallFailed` when the reason is new. Neither message holds the value of a Secret of the node's
+config: each such value is replaced with `<redacted>`, as it is and as Go and JSON escape it
+inside quotes, as a multi-line key appears in an error. Warnings of the install's preflight, events
+`InstallWarning`, are scrubbed the same way.
+
+The controller tries a passing failure again after `--retry-interval`, then, while the reason
+stays the same, after as long as the node has not been installed, up to `--observe-interval`. It
+tries one that stands, with phase `Failed`, every `--observe-interval`, so a fixed MachineConfig
+is picked up without touching the Machine:
 
 | Reason | Stands | Meaning |
 |---|---|---|
 | `Unreachable` | no | The node does not answer. The phase turns `Unreachable`. |
-| `NormalMode` | no | The node answered in normal mode, as right after it rebooted into an install. |
+| `NormalMode` | no | The node answered in normal mode, as right after it rebooted into an install. The phase stays as it was; the next read observes the node. |
 | `FingerprintMismatch` | yes | The node presents another certificate than `spec.fingerprint` names. Nothing was sent. |
 | `OSCARefused` | yes | The node's image, or the pool's, trusts another OS CA than the secrets store. Build the image again with the store's OS CA. |
 | `NameNotIssuable` | yes | The machine's name is retired, or its cutoff lies ahead. Give the machine a new name. |
@@ -276,7 +281,7 @@ fixed MachineConfig is picked up without touching the Machine:
 | `ConfigRefused` | yes | The pool's image refuses the node's config. The message says why. |
 | `PasswordFallback` | yes | The node's storage falls back to a password, which the controller cannot ask for. Use the fallback `recovery-key` or `none`, or install the node with `chalkctl install`. |
 | `StoreChanged` | no | The secrets store moved on while the install was prepared. |
-| `InstallFailed` | no | The node failed the install. The next attempt continues it. |
+| `InstallFailed` | no | The node failed the install, such as an installer that finds the system disk holding another node; the controller never wipes it. The next attempt continues the install. |
 | `BuildFailed` | no | The namespace's objects build no fleet. |
 | `NotInCluster` | yes | The machine is no node of its pool's cluster. |
 
@@ -320,8 +325,11 @@ spec:
 ```
 
 The fingerprint may carry `sha256:`, colons and upper-case letters, as consoles and tools print it.
-A mismatch sends nothing and turns the Machine `Failed` with reason `FingerprintMismatch`; after a
-reboot, read the new fingerprint off the console. A match records a `FingerprintVerified` event.
+The controller pins its first connection to that fingerprint, so a node that presents another
+certificate fails the TLS handshake and gets no call at all. A mismatch turns the Machine `Failed`
+with reason `FingerprintMismatch`, and the message names the fingerprint the node presented; after
+a reboot, read the new fingerprint off the console. A match records a `FingerprintVerified`
+event.
 
 An image built with the fleet's OS CA (`osCA` of `mkImages`) adds the other direction: in
 maintenance mode it accepts only clients with a certificate of that CA, so only the controller,
