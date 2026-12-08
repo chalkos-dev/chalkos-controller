@@ -11,6 +11,7 @@ import (
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 
 	"github.com/chalkos-dev/chalkos-controller/pkg/controllers"
+	"github.com/chalkos-dev/chalkos-controller/pkg/node"
 	"github.com/chalkos-dev/chalkos-controller/pkg/node/nodetest"
 )
 
@@ -99,7 +100,8 @@ func TestObserveNodesNotInstalledOrUnreachable(t *testing.T) {
 			if m.Status.Phase != v1.MachineMaintenance {
 				return fmt.Errorf("phase %s", m.Status.Phase)
 			}
-			return condition(m.Status.Conditions, v1.ConditionInstalled, metav1.ConditionFalse, controllers.ReasonNotInstalled)
+			// The controller tries to install it, and cannot read the pool's image.
+			return condition(m.Status.Conditions, v1.ConditionInstalled, metav1.ConditionFalse, node.ReasonImageUnreadable)
 		}); err != nil {
 			return err
 		}

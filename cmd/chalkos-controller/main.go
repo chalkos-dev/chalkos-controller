@@ -64,7 +64,8 @@ func run(args []string, out io.Writer) error {
 	fs.BoolVar(&leaderElect, "leader-elect", false, "Elect a leader, so that only one of several replicas acts.")
 	fs.DurationVar(&retry, "retry-interval", 30*time.Second, "How soon the controller tries again what it could not do, such as reading an image or a secrets store.")
 	fs.DurationVar(&timing.Observe, "observe-interval", 2*time.Minute, "How often the controller reads the status of an installed node.")
-	fs.DurationVar(&timing.Call, "node-call-timeout", 10*time.Second, "How long a read of a node's status may take.")
+	fs.DurationVar(&timing.Call, "node-call-timeout", 10*time.Second, "How long a read of a node's status, or reaching a node to install it, may take.")
+	fs.DurationVar(&timing.Install, "install-timeout", 30*time.Minute, "How long one install may take, the node's pull of its image included.")
 	fs.IntVar(&timing.Concurrency, "machine-concurrency", 4, "How many Machines the controller works on at once.")
 	zapOpts := zap.Options{}
 	zapOpts.BindFlags(fs)
@@ -106,7 +107,7 @@ func run(args []string, out io.Writer) error {
 		return fmt.Errorf("set up the Fleet reconciler: %w", err)
 	}
 	timing.Retry = retry
-	if err := (&controllers.MachineReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Timing: timing}).SetupWithManager(mgr); err != nil {
+	if err := (&controllers.MachineReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Recorder: rec, Timing: timing}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the Machine reconciler: %w", err)
 	}
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
