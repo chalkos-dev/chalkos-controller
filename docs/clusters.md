@@ -117,9 +117,10 @@ node or in its pool's template, changes its version.
 
 A Secret document can take its values from `sources` instead of `spec.data`. The controller
 resolves sources of the form `kubernetes://<secret>/<key>`: the value of the key in the Kubernetes
-Secret of that name in the cluster's namespace. It reads each Secret with a single `get` and does
-not watch Secrets, so a changed Secret value reaches `desired` with the next reconcile of the
-cluster: a change to one of its objects, or the resync every `--observe-interval`.
+Secret of that name in the cluster's namespace. It reads each Secret with a single `get`, and a
+change to the Secret does not start a reconcile, so a changed Secret value reaches `desired` with
+the next reconcile of the cluster: a change to one of its objects, or the resync every
+`--observe-interval`.
 
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1

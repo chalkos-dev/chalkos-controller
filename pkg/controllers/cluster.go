@@ -72,7 +72,7 @@ const startRetry = 10 * time.Second
 const AnnotationAbandonRun = "fleet.chalkos.dev/abandon-run"
 
 // readRetry is how soon the Cluster reconciler tries again when a Secret source does not
-// resolve or a pool's image cannot be read. The controller watches neither Secrets nor
+// resolve or a pool's image cannot be read. The Cluster reconciler watches neither Secrets nor
 // registries, so a Secret created later reaches the desired version this way, and an image that
 // answers later the desired root hash.
 const readRetry = time.Minute
@@ -202,8 +202,8 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		return ctrl.Result{}, err
 	}
 	r.trust(ctx, &cluster, st)
-	// The controller watches neither Secrets nor registries: it reads them again after a while,
-	// and each tag again after Resync, to tell whether it moved.
+	// The Cluster reconciler watches neither Secrets nor registries: it reads them again after a
+	// while, and each tag again after Resync, to tell whether it moved.
 	var result ctrl.Result
 	switch {
 	case st.unread || images.Reason == ReasonImagesUnread:

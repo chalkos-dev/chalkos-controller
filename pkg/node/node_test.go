@@ -240,6 +240,104 @@ func TestInstallRefusesAnotherBootstrapCA(t *testing.T) {
 	}
 }
 
+// TestBootstrapRefusedNamesTheCAAndTheRemedy names the Bootstrap CA the node asks for, and says
+// to add a client of it to spec.bootstrapClients.
+func TestBootstrapRefusedNamesTheCAAndTheRemedy(t *testing.T) {
+	secrets := nodetest.Secrets(t, "c")
+	tag, _ := nodetest.Image(t, strings.Repeat("cd", 32))
+	n, installs := nodetest.Bootstrap(t, nodetest.BootstrapCA(t, "acme bootstrap 2037"))
+	r := request(t, secrets, lab(t, tag, n.Addr, docs), n.Addr, "", installs, new(string))
+	r.BootstrapClients = []node.BootstrapClient{bootstrapClient(t, nodetest.BootstrapCA(t, "acme bootstrap 2027"), "prod-installer")}
+	err := node.Install(t.Context(), r)
+	var e *node.Error
+	if !errors.As(err, &e) || e.Reason != node.ReasonBootstrapRefused {
+		t.Fatalf("install = %v", err)
+	}
+	for _, want := range []string{"acme bootstrap 2037", "spec.bootstrapClients"} {
+		if !strings.Contains(e.Message, want) {
+			t.Errorf("message %q does not name %q", e.Message, want)
+		}
+	}
+}
+
+// bootstrapClient is a bootstrap client of ca, of the name, held in the Secret of that name.
+func bootstrapClient(t *testing.T, ca pki.CertKey, name string) node.BootstrapClient {
+	t.Helper()
+	ck := nodetest.BootstrapClient(t, ca, name, time.Now())
+	c, err := node.ParseBootstrapClient(name, []byte(ck.Certificate), []byte(ck.Key), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// TestInstallPresentsTheBootstrapClient presents to a node whose image carries a Bootstrap CA the
+// bootstrap client that CA issued, ahead of the admin certificate, and says which one it was.
+func TestInstallPresentsTheBootstrapClient(t *testing.T) {
+	secrets := nodetest.Secrets(t, "c")
+	tag, _ := nodetest.Image(t, strings.Repeat("cd", 32))
+	ca := nodetest.BootstrapCA(t, "acme bootstrap 2027")
+	n, installs := nodetest.Bootstrap(t, ca)
+	r := request(t, secrets, lab(t, tag, n.Addr, docs), n.Addr, "", installs, new(string))
+	r.BootstrapClients = []node.BootstrapClient{
+		bootstrapClient(t, nodetest.BootstrapCA(t, "acme bootstrap 2037"), "next-installer"),
+		bootstrapClient(t, ca, "prod-installer"),
+	}
+	var presented []string
+	r.Presented = func(c node.BootstrapClient) { presented = append(presented, c.Secret) }
+	if err := node.Install(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+	if len(installs.Headers()) != 1 {
+		t.Errorf("%d installs, want 1", len(installs.Headers()))
+	}
+	if len(presented) != 1 || presented[0] != "prod-installer" {
+		t.Errorf("presented %v, want prod-installer once", presented)
+	}
+}
+
+// TestInstallWithoutABootstrapCAPresentsNoBootstrapClient presents the admin certificate to a
+// node whose image carries the cluster CA, and reports no bootstrap client.
+func TestInstallWithoutABootstrapCAPresentsNoBootstrapClient(t *testing.T) {
+	secrets := nodetest.Secrets(t, "c")
+	tag, _ := nodetest.Image(t, strings.Repeat("cd", 32))
+	n, installs := nodetest.Maintenance(t, secrets)
+	r := request(t, secrets, lab(t, tag, n.Addr, docs), n.Addr, "", installs, new(string))
+	r.BootstrapClients = []node.BootstrapClient{bootstrapClient(t, nodetest.BootstrapCA(t, "acme bootstrap 2027"), "prod-installer")}
+	r.Presented = func(c node.BootstrapClient) { t.Errorf("presented %s", c.Secret) }
+	if err := node.Install(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestParseBootstrapClient refuses a Secret that holds no certificate and key of one pair, and a
+// certificate that expired.
+func TestParseBootstrapClient(t *testing.T) {
+	ca := nodetest.BootstrapCA(t, "acme bootstrap 2027")
+	ck := nodetest.BootstrapClient(t, ca, "prod-installer", time.Now())
+	other := nodetest.BootstrapClient(t, ca, "other", time.Now())
+	expired := nodetest.BootstrapClient(t, ca, "old-installer", time.Now().Add(-2*time.Hour))
+	for _, c := range []struct {
+		name, crt, key, reason, says string
+	}{
+		{"empty", "", "", node.ReasonBootstrapClientInvalid, "prod-installer"},
+		{"another key", ck.Certificate, other.Key, node.ReasonBootstrapClientInvalid, "prod-installer"},
+		{"expired", expired.Certificate, expired.Key, node.ReasonBootstrapClientExpired, "chalkbuild bootstrap-ca client"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := node.ParseBootstrapClient("prod-installer", []byte(c.crt), []byte(c.key), time.Now())
+			var e *node.Error
+			if !errors.As(err, &e) || e.Reason != c.reason || !e.Permanent || !strings.Contains(e.Message, c.says) {
+				t.Fatalf("parse = %v, want %s naming %q", err, c.reason, c.says)
+			}
+		})
+	}
+	got, err := node.ParseBootstrapClient("prod-installer", []byte(ck.Certificate), []byte(ck.Key), time.Now())
+	if err != nil || got.Secret != "prod-installer" || len(got.Certificate.Certificate) == 0 {
+		t.Fatalf("parse = %+v, %v", got, err)
+	}
+}
+
 // TestInstallRefusesConfigTheImageRefuses refuses for good a config its image refuses, without a
 // Secret's value in the message, and sends nothing.
 func TestInstallRefusesConfigTheImageRefuses(t *testing.T) {
@@ -345,5 +443,16 @@ func TestInstallStopsWhenPinnedFails(t *testing.T) {
 	r.Pinned = func(context.Context, string) error { return failed }
 	if err := node.Install(t.Context(), r); err != failed || len(installs.Headers()) != 0 {
 		t.Fatalf("install = %v, %d installs", err, len(installs.Headers()))
+	}
+}
+
+// TestObserveABootstrapNode tells a node in maintenance mode whose image carries a Bootstrap CA,
+// which refuses the admin certificate, by UnknownCertificate.
+func TestObserveABootstrapNode(t *testing.T) {
+	secrets := nodetest.Secrets(t, "c")
+	n, _ := nodetest.Bootstrap(t, nodetest.BootstrapCA(t, "acme bootstrap 2027"))
+	_, err := node.Observe(t.Context(), n.Addr, secrets, "n1", admin(t, secrets))
+	if err == nil || errors.Is(err, sdk.ErrNotInstalled) || !node.UnknownCertificate(err) {
+		t.Errorf("Observe = %v, want UnknownCertificate", err)
 	}
 }

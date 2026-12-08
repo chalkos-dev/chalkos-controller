@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	nodev1 "github.com/chalkos-dev/chalkos/pkg/api/node/v1"
@@ -35,6 +36,12 @@ const (
 	// ReasonBootstrapRefused: the node's image, or the pool's, carries a Bootstrap CA that issued
 	// none of the client certificates the controller presents.
 	ReasonBootstrapRefused = "BootstrapRefused"
+	// ReasonBootstrapClientInvalid: a Secret of the Cluster's spec.bootstrapClients is missing or
+	// holds no certificate and key of one pair.
+	ReasonBootstrapClientInvalid = "BootstrapClientInvalid"
+	// ReasonBootstrapClientExpired: the certificate of a Secret of the Cluster's
+	// spec.bootstrapClients expired.
+	ReasonBootstrapClientExpired = "BootstrapClientExpired"
 	// ReasonNameNotIssuable: the machine's name is retired, or its cutoff lies ahead.
 	ReasonNameNotIssuable = "NameNotIssuable"
 	// ReasonConfigFailed: the node's config does not build.
@@ -67,6 +74,34 @@ type Error struct {
 
 func (e *Error) Error() string { return e.Message }
 
+// bootstrapRemedy says where a bootstrap client goes, after an error that the node accepts
+// installers of another Bootstrap CA.
+const bootstrapRemedy = "; add a client of that Bootstrap CA, which chalkbuild bootstrap-ca client issues, to the Cluster's spec.bootstrapClients as a kubernetes.io/tls Secret"
+
+// BootstrapClient is a client certificate of a Bootstrap CA, with its key, that the install
+// presents to a node whose image carries that CA, and the Secret that holds it.
+type BootstrapClient struct {
+	Secret      string
+	Certificate tls.Certificate
+}
+
+// ParseBootstrapClient parses the bootstrap client of the Secret's tls.crt and tls.key. A pair
+// that does not parse or match is ReasonBootstrapClientInvalid, and a certificate that expired by
+// now ReasonBootstrapClientExpired, both permanent until the Secret changes.
+func ParseBootstrapClient(secret string, crt, key []byte, now time.Time) (BootstrapClient, error) {
+	cert, err := tls.X509KeyPair(crt, key)
+	if err != nil {
+		return BootstrapClient{}, &Error{Reason: ReasonBootstrapClientInvalid, Permanent: true,
+			Message: fmt.Sprintf("the Secret %s of spec.bootstrapClients holds no bootstrap client in tls.crt and tls.key: %v", secret, err)}
+	}
+	if !now.Before(cert.Leaf.NotAfter) {
+		return BootstrapClient{}, &Error{Reason: ReasonBootstrapClientExpired, Permanent: true,
+			Message: fmt.Sprintf("the bootstrap client %s of the Secret %s, of the Bootstrap CA %s, expired on %s; issue a new one with chalkbuild bootstrap-ca client and replace the Secret's tls.crt and tls.key",
+				cert.Leaf.Subject.CommonName, secret, cert.Leaf.Issuer.CommonName, cert.Leaf.NotAfter.UTC().Format(time.DateOnly))}
+	}
+	return BootstrapClient{Secret: secret, Certificate: cert}, nil
+}
+
 // InstallRequest is the install of a node that waits in maintenance mode.
 type InstallRequest struct {
 	// Address is where the node's chalkd answers, and Node the machine's name.
@@ -77,6 +112,12 @@ type InstallRequest struct {
 	// cluster CA.
 	Secrets     clustersecrets.Secrets
 	Certificate *tls.Certificate
+	// BootstrapClients are the cluster's bootstrap clients, which a node whose image carries a
+	// Bootstrap CA gets ahead of Certificate: the first that CA issued.
+	BootstrapClients []BootstrapClient
+	// Presented, when set, hears which of BootstrapClients the node accepted, before the node
+	// gets anything.
+	Presented func(BootstrapClient)
 	// Fingerprint, when set, is the only certificate fingerprint the node may present; empty
 	// trusts the certificate it presents first.
 	Fingerprint string
@@ -119,8 +160,18 @@ func Install(ctx context.Context, r InstallRequest) error {
 	// A preset fingerprint pins the first dial already, so a node that presents another
 	// certificate never gets a call; without one the node is trusted on first use.
 	want := pki.NormalizeFingerprint(r.Fingerprint)
-	certs := []tls.Certificate{*r.Certificate}
-	trust := sdk.Trust{Fingerprint: want, Insecure: want == "", ClientCertificates: certs}
+	// The bootstrap clients first and the admin certificate last, as sdk.Trust picks among them.
+	certs := make([]tls.Certificate, 0, len(r.BootstrapClients)+1)
+	for _, b := range r.BootstrapClients {
+		certs = append(certs, b.Certificate)
+	}
+	certs = append(certs, *r.Certificate)
+	// presented is the index of the certificate presented last to a node that named the CAs it
+	// accepts; -1 while none was.
+	var presented atomic.Int64
+	presented.Store(-1)
+	trust := sdk.Trust{Fingerprint: want, Insecure: want == "", ClientCertificates: certs,
+		Presented: func(i int) { presented.Store(int64(i)) }}
 	conn, info, fp, err := sdk.DialMaintenance(dctx, r.Address, trust)
 	if want != "" && err != nil && !errors.Is(err, sdk.ErrInstalled) && !errors.Is(err, sdk.ErrBootstrapRefused) {
 		if presented := presentedFingerprint(dctx, r.Address, want, r.Certificate); presented != "" && presented != want {
@@ -132,13 +183,16 @@ func Install(ctx context.Context, r InstallRequest) error {
 	case errors.Is(err, sdk.ErrInstalled):
 		return fail(ReasonNormalMode, false, fmt.Errorf("the node at %s answers in normal mode", r.Address))
 	case errors.Is(err, sdk.ErrBootstrapRefused):
-		return fail(ReasonBootstrapRefused, true, fmt.Errorf("the node at %s runs an image whose Bootstrap CA issued none of the controller's client certificates, so it refuses the controller: %w", r.Address, err))
+		return fail(ReasonBootstrapRefused, true, fmt.Errorf("the node at %s refuses the controller's client certificates: %w%s", r.Address, err, bootstrapRemedy))
 	case err != nil:
 		return fail(ReasonUnreachable, false, fmt.Errorf("reach %s at %s: %w", r.Node, r.Address, err))
 	}
 	defer conn.Close()
 	if err := r.Pinned(ctx, fp); err != nil {
 		return err
+	}
+	if i := int(presented.Load()); i >= 0 && i < len(r.BootstrapClients) && r.Presented != nil {
+		r.Presented(r.BootstrapClients[i])
 	}
 	nc, err := r.Cluster.Config(r.Node)
 	if err != nil {
@@ -206,7 +260,7 @@ func Install(ctx context.Context, r InstallRequest) error {
 	case err == nil, sdk.InstalledAndReboots(err):
 		return nil
 	case errors.Is(err, sdk.ErrBootstrapRefused):
-		return fail(ReasonBootstrapRefused, true, err)
+		return fail(ReasonBootstrapRefused, true, fmt.Errorf("%w%s", err, bootstrapRemedy))
 	case refused(err):
 		return fail(ReasonConfigRefused, true, err)
 	default:
