@@ -23,6 +23,41 @@ github.com/chalkos-dev/chalkos/pkg/fleet/kube builds one cluster from these obje
 
 
 
+#### BootstrapClient
+
+
+
+BootstrapClient is a client certificate of a Bootstrap CA, with its key, that installs the
+cluster's machines in maintenance mode when their image carries that CA: exactly one of a
+kubernetes.io/tls Secret, which the controller reads, and a file, which chalkctl reads.
+
+
+
+_Appears in:_
+- [ClusterSpec](#clusterspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `file` _[BootstrapClientFile](#bootstrapclientfile)_ | File is a PEM file of the certificate and its key, relative to the file that declares the<br />Cluster, as chalkbuild bootstrap-ca client writes it. |  | Optional: \{\} <br /> |
+| `secretRef` _[LocalRef](#localref)_ | SecretRef names a kubernetes.io/tls Secret of the namespace that holds the certificate and<br />its key. |  | Optional: \{\} <br /> |
+
+
+#### BootstrapClientFile
+
+
+
+BootstrapClientFile is a file of a bootstrap client.
+
+
+
+_Appears in:_
+- [BootstrapClient](#bootstrapclient)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `path` _string_ | Path of the file, relative to the file that declares the Cluster. |  | MinLength: 1 <br /> |
+
+
 #### CAExpiry
 
 
@@ -130,6 +165,7 @@ _Appears in:_
 | `images` _object (keys:string, values:[Image](#image))_ | Images are the images the cluster's nodes run, by name, which its pools name in imageName. |  | Optional: \{\} <br /> |
 | `files` _[File](#file) array_ | Files are config documents every node of the cluster gets, before its pool's and its own. |  | Optional: \{\} <br /> |
 | `secrets` _[SecretsSource](#secretssource)_ | Secrets is where the cluster's secrets are. Without it the controller keeps them in a Secret<br />it creates, named <cluster>-secrets. |  | Optional: \{\} <br /> |
+| `bootstrapClients` _[BootstrapClient](#bootstrapclient) array_ | BootstrapClients are what an install presents to a machine whose image carries a Bootstrap<br />CA: the first of them that CA issued, else the cluster's admin certificate. The controller<br />reads the Secrets; chalkctl reads the files of the same documents. |  | Optional: \{\} <br /> |
 | `rollout` _[Rollout](#rollout)_ | Rollout are the defaults of the cluster's runs, which a pool narrows. |  | Optional: \{\} <br /> |
 | `rotationPolicy` _[RotationPolicy](#rotationpolicy)_ | RotationPolicy says whether the controller rotates the cluster's CAs and materials in their<br />renewal window. |  | Optional: \{\} <br /> |
 | `paused` _boolean_ | Paused stops the controller from acting on the cluster. |  | Optional: \{\} <br /> |
@@ -241,6 +277,7 @@ LocalRef names an object of the same namespace.
 
 
 _Appears in:_
+- [BootstrapClient](#bootstrapclient)
 - [File](#file)
 - [MachinePoolSpec](#machinepoolspec)
 - [MachineSpec](#machinespec)
@@ -405,7 +442,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `clusterRef` _[LocalRef](#localref)_ | ClusterRef names the cluster the pool's machines belong to. |  |  |
+| `clusterRef` _[LocalRef](#localref)_ | ClusterRef names the cluster the pool's machines belong to. It is immutable, as the<br />clusterRef of the pool's Machines is. |  |  |
 | `imageName` _string_ | ImageName is the image the pool's machines run, of its Cluster's images. |  | Pattern: `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$` <br /> |
 | `files` _[File](#file) array_ | Files are config documents every machine of the pool gets, after its cluster's and before<br />its own. |  | Optional: \{\} <br /> |
 | `rollout` _[Rollout](#rollout)_ | Rollout are defaults of runs over the pool's machines, which narrow the cluster's. |  | Optional: \{\} <br /> |

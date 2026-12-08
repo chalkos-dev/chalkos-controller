@@ -64,6 +64,47 @@ spec:
           spec:
             description: ClusterSpec is a Cluster's spec.
             properties:
+              bootstrapClients:
+                description: |-
+                  BootstrapClients are what an install presents to a machine whose image carries a Bootstrap
+                  CA: the first of them that CA issued, else the cluster's admin certificate. The controller
+                  reads the Secrets; chalkctl reads the files of the same documents.
+                items:
+                  description: |-
+                    BootstrapClient is a client certificate of a Bootstrap CA, with its key, that installs the
+                    cluster's machines in maintenance mode when their image carries that CA: exactly one of a
+                    kubernetes.io/tls Secret, which the controller reads, and a file, which chalkctl reads.
+                  properties:
+                    file:
+                      description: |-
+                        File is a PEM file of the certificate and its key, relative to the file that declares the
+                        Cluster, as chalkbuild bootstrap-ca client writes it.
+                      properties:
+                        path:
+                          description: Path of the file, relative to the file that
+                            declares the Cluster.
+                          minLength: 1
+                          type: string
+                      required:
+                      - path
+                      type: object
+                    secretRef:
+                      description: |-
+                        SecretRef names a kubernetes.io/tls Secret of the namespace that holds the certificate and
+                        its key.
+                      properties:
+                        name:
+                          description: Name of the object.
+                          minLength: 1
+                          type: string
+                      required:
+                      - name
+                      type: object
+                  type: object
+                  x-kubernetes-validations:
+                  - message: a bootstrap client names exactly one of file and secretRef
+                    rule: has(self.file) != has(self.secretRef)
+                type: array
               files:
                 description: Files are config documents every node of the cluster
                   gets, before its pool's and its own.
