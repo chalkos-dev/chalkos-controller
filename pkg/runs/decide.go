@@ -4,6 +4,7 @@
 package runs
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -29,6 +30,10 @@ type Member struct {
 	// should run; Image and DesiredImage the root hashes. Empty is unknown.
 	Config, DesiredConfig string
 	Image, DesiredImage   string
+	// Observed is when the controller last read the config and image the node runs; zero is
+	// never. A drift read before the last run ended may predate the run, so it starts nothing
+	// after a run that succeeded.
+	Observed time.Time
 }
 
 // eligible reports whether a run over the cluster changes the node.
@@ -83,10 +88,26 @@ type State struct {
 	Abandoned string
 	// Active is the job that runs on the cluster now; nil without one.
 	Active *Job
-	// Now is the time of the decision, and RetryAfter how long a failed or paused run waits
-	// before it is resumed.
+	// Attempt is the controller's last start or resume of a run of the cluster that failed
+	// before the engine saved a record of it; nil without one.
+	Attempt *Attempt
+	// Now is the time of the decision, and RetryAfter how long a failed, paused or fenced run, or
+	// a failed attempt, waits before it is tried again.
 	Now        time.Time
 	RetryAfter time.Duration
+}
+
+// Attempt is a start or resume of a run that failed before the engine saved a record of it, such
+// as one the engine refused for the cluster's health, a resume refused because a node of the run
+// is not reached, or a plan that could not read the registry. The caller sets it from the error of
+// the last job it started; a record updated after At supersedes it.
+type Attempt struct {
+	// At is when the job ended, and Err its error.
+	At  time.Time
+	Err string
+	// Degraded is set when the engine refused to start the run because the cluster's health was
+	// not OK.
+	Degraded bool
 }
 
 // Action is what Decide asks of the controller.
@@ -139,16 +160,30 @@ type Decision struct {
 //   - Nothing starts on a paused cluster.
 //   - An unfinished run another executor left, such as chalkctl, is neither resumed nor replaced
 //     until the operator finishes it or marks it abandoned.
-//   - The controller's own unfinished run of the cluster's target is resumed, a failed or paused
-//     one once RetryAfter passed since it ended.
+//   - The controller's own unfinished run of the cluster's target is resumed, a failed, paused or
+//     fenced one once RetryAfter passed since it ended.
 //   - Its unfinished run of another target is not resumed, but a new run waits for the trials it
 //     left open to end, as the nodes roll them back by themselves.
-//   - A delivery whose trial rolled back is not tried again until the target changes.
+//   - A delivery whose trial rolled back is not tried again until the target changes, and a run
+//     that succeeded starts no other of its target until each drifting node was read after it.
+//   - A run that failed to start, with no record newer, is not tried again until RetryAfter
+//     passed.
 //   - Otherwise a node that runs another image than its pool's starts an upgrade, else a node
 //     that runs another config than its desired one starts a delivery, else a cluster to bring up
 //     starts a bring-up alone. Only the unlocked nodes the controller reaches count, and only they
 //     are changed.
 func Decide(s State) Decision {
+	d := decide(s)
+	if a := s.Attempt; d.Action == Start && a != nil && (s.Last == nil || !s.Last.Updated.After(a.At)) {
+		if wait := a.At.Add(s.RetryAfter).Sub(s.Now); wait > 0 {
+			return attemptWait(a, wait)
+		}
+	}
+	return d
+}
+
+// decide is Decide, but for a failed attempt.
+func decide(s State) Decision {
 	if a := s.Active; a != nil {
 		switch {
 		case s.Paused:
@@ -191,12 +226,12 @@ func Decide(s State) Decision {
 		l = nil
 	}
 	if l.Unfinished() {
-		if !strings.HasPrefix(l.Executor, ExecutorPrefix) {
+		if executor := cmp.Or(l.Executor, l.Fence.Executor); !strings.HasPrefix(executor, ExecutorPrefix) {
 			return Decision{Action: Nothing, Reason: ReasonForeignRun,
-				Message: fmt.Sprintf("run %s of %s is unfinished (%s); the controller starts no run until it is finished with chalkctl or marked abandoned", l.ID, l.Executor, l.State)}
+				Message: fmt.Sprintf("run %s of %s is unfinished (%s); the controller starts no run until it is finished with chalkctl or marked abandoned", l.ID, cmp.Or(executor, "an unnamed executor"), l.State)}
 		}
 		if s.LastTarget == s.Target {
-			if l.State == engine.Failed || l.State == engine.Paused {
+			if l.State == engine.Failed || l.State == engine.Paused || l.State == engine.FencedOut {
 				if wait := l.Updated.Add(s.RetryAfter).Sub(s.Now); wait > 0 {
 					return retryWait(l, wait)
 				}
@@ -214,6 +249,12 @@ func Decide(s State) Decision {
 		return Decision{Action: Nothing, Reason: ReasonRolledBack,
 			Message: fmt.Sprintf("run %s ended with its trial rolled back; the controller tries again once the desired config changes", l.ID)}
 	}
+	if l != nil && l.State == engine.Succeeded && s.LastTarget == s.Target {
+		if unread := readBefore(s.Members, slices.Concat(image, config), l.Updated); len(unread) > 0 {
+			return Decision{Action: Nothing, Reason: ReasonUpToDate,
+				Message: fmt.Sprintf("run %s succeeded; the controller looks again once it read %s again", l.ID, strs.And(unread))}
+		}
+	}
 	switch {
 	case len(image) > 0:
 		job.Kind = engine.KindUpgrade
@@ -227,8 +268,8 @@ func Decide(s State) Decision {
 	return Decision{Action: Nothing, Reason: ReasonUpToDate, Message: "every node the controller reaches runs its desired image and config" + note}
 }
 
-// retryWait waits before the failed or paused run l is resumed; a run paused for its cluster's
-// health says so.
+// retryWait waits before the failed, paused or fenced run l is resumed; a run paused for its
+// cluster's health says so.
 func retryWait(l *engine.Record, wait time.Duration) Decision {
 	in := wait.Round(time.Second)
 	if l.State == engine.Paused && l.Reason == engine.PausedDegraded {
@@ -241,6 +282,29 @@ func retryWait(l *engine.Record, wait time.Duration) Decision {
 	}
 	return Decision{Action: Wait, After: wait, Reason: ReasonRetryWait,
 		Message: fmt.Sprintf("run %s %s; the controller resumes it in %s", l.ID, strings.ToLower(string(l.State)), in)}
+}
+
+// attemptWait waits before the failed attempt a is tried again; one the cluster's health refused
+// says so.
+func attemptWait(a *Attempt, wait time.Duration) Decision {
+	reason, what := ReasonRetryWait, "the run failed to start"
+	if a.Degraded {
+		reason, what = ReasonDegraded, "the run did not start on a degraded cluster"
+	}
+	return Decision{Action: Wait, After: wait, Reason: reason,
+		Message: fmt.Sprintf("%s: %s; the controller tries again in %s", what, a.Err, wait.Round(time.Second))}
+}
+
+// readBefore is the nodes, of names, the controller last read before since.
+func readBefore(members []Member, names []string, since time.Time) []string {
+	var unread []string
+	for _, m := range members {
+		if slices.Contains(names, m.Name) && !m.Observed.After(since) {
+			unread = append(unread, m.Name)
+		}
+	}
+	slices.Sort(unread)
+	return unread
 }
 
 // trialsEnd is the latest deadline of the trials the run l left open on its nodes; zero without
