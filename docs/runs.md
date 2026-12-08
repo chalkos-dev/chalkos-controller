@@ -443,17 +443,20 @@ To work on a cluster with chalkctl:
    kubectl wait cluster site -n fleet-site --for=jsonpath='{.status.run.state}'=Stopped --timeout=30m
    ```
 
-   A cluster whose last run had ended already has nothing to wait for.
+   A cluster whose last run had ended, or that has no run record, has nothing to wait for.
 
 2. Take the secrets file out of the store, and run chalkctl with it and with fleet documents that
    describe the same fleet:
 
    ```sh
-   kubectl get secret site-secrets -n fleet-site -o jsonpath='{.data.secrets\.json}' | base64 -d > secrets.json
+   kubectl get secret site-secrets -n fleet-site -o json > site-secrets.json
+   jq -r '.data["secrets.json"] | @base64d' site-secrets.json > secrets.json
    ```
 
-   The file holds the OS CA's key. Delete it with `shred -u secrets.json` once it is back in the
-   store.
+   `site-secrets.json` keeps the Secret's `resourceVersion`, which the write-back below checks.
+
+   Both files hold the OS CA's key. Delete them with `shred -u secrets.json site-secrets.json`
+   once the store has them back.
 
 To hand the cluster back:
 
@@ -464,9 +467,14 @@ To hand the cluster back:
    does, write it back into the store:
 
    ```sh
-   kubectl patch secret site-secrets -n fleet-site --type merge \
-     -p "{\"data\":{\"secrets.json\":\"$(base64 -w0 secrets.json)\"}}"
+   jq --arg s "$(base64 -w0 secrets.json)" '.data["secrets.json"] = $s' site-secrets.json \
+     | kubectl replace -f -
    ```
+
+   The store belongs to the whole Fleet, and the controller may have written it for another
+   cluster in the meantime. `kubectl replace` sends the exported `resourceVersion`, so the API
+   server refuses the write with a conflict if the store changed. Then export the store again,
+   bring chalkctl's changes into the new copy, and replace it from there.
 
    A store left behind shows as `Ready=False` with reason `SecretsBehind` on the Machines whose
    nodes hold a newer trust generation.
