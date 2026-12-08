@@ -123,7 +123,7 @@ func run(args []string, out io.Writer) error {
 	if err := clusters.SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the Cluster reconciler: %w", err)
 	}
-	if err := (&controllers.FleetReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Recorder: rec, Retry: retry}).SetupWithManager(mgr); err != nil {
+	if err := (&controllers.FleetReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Recorder: rec, Retry: retry, Resync: timing.Observe}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the Fleet reconciler: %w", err)
 	}
 	timing.Retry = retry

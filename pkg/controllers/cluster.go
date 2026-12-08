@@ -108,7 +108,8 @@ func (r *ClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		WithOptions(controller.Options{MaxConcurrentReconciles: max(r.Concurrency, 1)}).
 		WatchesRawSource(source.Channel(r.ended, &handler.EnqueueRequestForObject{}))
 	h := inNamespace(r.Client, func() client.ObjectList { return &v1.ClusterList{} })
-	return namespaceWatches(b, h, predicate.Or[client.Object](machinePredicate, observedPredicate)).Complete(r)
+	return namespaceWatches(b, h, predicate.Or[client.Object](specOrAnnotations, imagesPinned),
+		predicate.Or[client.Object](machinePredicate, observedPredicate)).Complete(r)
 }
 
 // JobEnded reconciles the cluster of a job that ended at once: the run manager's Ended. A full
@@ -162,6 +163,7 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			machines[m.Name] = &objs.Machines[i]
 		}
 	}
+	unpinned := pinned(&objs)
 	set, err := objs.Build(ctx, fleet.Options{})
 	if err != nil {
 		msg := err.Error()
@@ -239,10 +241,15 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	if err != nil || r.Runs == nil {
 		return result, err
 	}
-	if len(failed) > 0 {
+	switch {
+	case len(failed) > 0:
 		// A cluster whose nodes' config does not build runs nothing; Ready says why.
 		return result, r.runConditions(ctx, &cluster, metav1.Condition{Type: v1.ConditionProgressing, Status: metav1.ConditionFalse,
 			Reason: ReasonNodeConfigFailed, Message: "the config of some nodes does not build"})
+	case len(unpinned) > 0:
+		// A pin of the images changes the Fleet's status, which reconciles the cluster again.
+		return result, r.runConditions(ctx, &cluster, metav1.Condition{Type: v1.ConditionProgressing, Status: metav1.ConditionFalse,
+			Reason: ReasonImagesNotPinned, Message: fmt.Sprintf("the images %s are pinned to no digest yet; the Fleet's %s condition says why", strings.Join(unpinned, ", "), ConditionImagesPinned)})
 	}
 	dc := deliver.NewCluster(set, fc, nil, secrets)
 	after, err := r.decide(ctx, &cluster, &objs.Fleets[0], dc, runMembers)

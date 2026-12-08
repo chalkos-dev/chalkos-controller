@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -151,6 +152,9 @@ func (x *Runner) env(ctx context.Context, c *v1.Cluster, job runs.Job, lease *en
 		return runs.Env{}, none, fmt.Errorf("the namespace holds %d Fleets; a namespace holds exactly one", len(objs.Fleets))
 	}
 	f := &objs.Fleets[0]
+	if unpinned := pinned(&objs); len(unpinned) > 0 {
+		return runs.Env{}, none, fmt.Errorf("the images %s are pinned to no digest", strings.Join(unpinned, ", "))
+	}
 	set, err := objs.Build(ctx, fleet.Options{})
 	if err != nil {
 		return runs.Env{}, none, fmt.Errorf("the namespace's objects build no fleet: %w", err)

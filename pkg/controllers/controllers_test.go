@@ -106,7 +106,7 @@ func start(ctx context.Context, cfg *rest.Config, done chan<- error) error {
 	if err := cr.SetupWithManager(mgr); err != nil {
 		return err
 	}
-	if err := (&controllers.FleetReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Recorder: rec, Retry: retry}).SetupWithManager(mgr); err != nil {
+	if err := (&controllers.FleetReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Recorder: rec, Retry: retry, Resync: time.Second}).SetupWithManager(mgr); err != nil {
 		return err
 	}
 	timing := controllers.Timing{Observe: time.Second, Retry: retry, Call: 2 * time.Second, Install: 30 * time.Second, Concurrency: 4}

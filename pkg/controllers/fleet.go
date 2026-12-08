@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,7 +26,7 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/secretstore"
 )
 
-// +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=fleets,verbs=get;list;watch
+// +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=fleets,verbs=get;list;watch;patch
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=fleets/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;create;update
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
@@ -52,7 +54,9 @@ const (
 // FleetReconciler sets a Fleet ready when its namespace's objects build a fleet, and not ready
 // with the error when they do not, as when the namespace holds a second Fleet. It keeps the
 // fleet's secrets store: it creates <fleet>-secrets for a fleet without spec.secrets, and adds
-// the fleet's clusters and the materials their images declare, as chalkctl secrets sync does.
+// the fleet's clusters and the materials their images declare, as chalkctl secrets sync does. It
+// pins each image's tag to a digest in the Fleet's status.images, which the controller reads the
+// images by.
 type FleetReconciler struct {
 	Client client.Client
 	// SecretReader reads the secrets store, and the Fleet right before a write of it, past the
@@ -60,15 +64,17 @@ type FleetReconciler struct {
 	SecretReader client.Reader
 	// Recorder records a store created or synced.
 	Recorder events.EventRecorder
-	// Retry is how soon the reconciler tries again a store it could not read or sync in full.
-	Retry time.Duration
+	// Retry is how soon the reconciler tries again a store or an image it could not read, or a
+	// store it could not sync in full; Resync how often it reads the tags of the fleet's images
+	// again.
+	Retry, Resync time.Duration
 }
 
 // SetupWithManager registers the reconciler. It runs for every Fleet of a namespace when any
 // fleet object of the namespace changes.
 func (r *FleetReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	b := ctrl.NewControllerManagedBy(mgr).Named("fleet")
-	return namespaceWatches(b, inNamespace(r.Client, func() client.ObjectList { return &v1.FleetList{} }), machinePredicate).Complete(r)
+	return namespaceWatches(b, inNamespace(r.Client, func() client.ObjectList { return &v1.FleetList{} }), specOrAnnotations, machinePredicate).Complete(r)
 }
 
 // Reconcile builds the Fleet's namespace, keeps its secrets store and sets its conditions.
@@ -85,6 +91,13 @@ func (r *FleetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	before := f.DeepCopy()
+	_, resolve := f.Annotations[AnnotationResolveImages]
+	images := pinImages(ctx, &f, resolve, time.Now())
+	if len(objs.Fleets) == 1 && objs.Fleets[0].Name == f.Name {
+		objs.Fleets[0].Status.Images = f.Status.Images
+	}
+	pinned(&objs)
 	if set, err := objs.Build(ctx, fleet.Options{}); err != nil {
 		ready.Status, ready.Reason, ready.Message = metav1.ConditionFalse, ReasonBuildFailed, err.Error()
 	} else if secrets, err = r.secrets(ctx, &f, set); errors.Is(err, errRetry) {
@@ -93,19 +106,44 @@ func (r *FleetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	} else if err != nil {
 		return ctrl.Result{}, err
 	}
-	ready.ObservedGeneration, secrets.ObservedGeneration = f.Generation, f.Generation
-	before := f.DeepCopy()
+	ready.ObservedGeneration, secrets.ObservedGeneration, images.ObservedGeneration = f.Generation, f.Generation, f.Generation
 	meta.SetStatusCondition(&f.Status.Conditions, ready)
 	meta.SetStatusCondition(&f.Status.Conditions, secrets)
+	if c := meta.FindStatusCondition(before.Status.Conditions, ConditionImagesPinned); images.Reason == ReasonTagMoved && (c == nil || c.Message != images.Message) {
+		r.Recorder.Eventf(&f, nil, corev1.EventTypeWarning, "TagMoved", "PinImages", "%s", images.Message)
+	}
+	meta.SetStatusCondition(&f.Status.Conditions, images)
 	if err := patchStatus(ctx, r.Client, &f, client.MergeFrom(before), before.Status, f.Status); err != nil {
 		return ctrl.Result{}, err
 	}
-	// The controller watches neither Secrets nor registries: it reads them again after a while.
-	switch secrets.Reason {
-	case ReasonImagesUnread, ReasonSecretNotFound, ReasonSecretsInvalid:
+	if resolve {
+		if err := r.resolved(ctx, &f); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+	// The controller watches neither Secrets nor registries: it reads them again after a while,
+	// and each tag again after Resync, to tell whether it moved.
+	switch {
+	case secrets.Reason == ReasonImagesUnread || secrets.Reason == ReasonSecretNotFound || secrets.Reason == ReasonSecretsInvalid ||
+		images.Reason == ReasonImagesUnread:
 		return ctrl.Result{RequeueAfter: r.Retry}, nil
+	case len(f.Spec.Images) > 0:
+		return ctrl.Result{RequeueAfter: r.Resync}, nil
 	}
 	return ctrl.Result{}, nil
+}
+
+// resolved removes AnnotationResolveImages from f once its images are resolved again, and says
+// which digests they are pinned to.
+func (r *FleetReconciler) resolved(ctx context.Context, f *v1.Fleet) error {
+	var pins []string
+	for _, n := range slices.Sorted(maps.Keys(f.Status.Images)) {
+		pins = append(pins, n+" "+short(f.Status.Images[n].Digest))
+	}
+	r.Recorder.Eventf(f, nil, corev1.EventTypeNormal, "ImagesResolved", "PinImages", "resolved the images again: %s", strings.Join(pins, ", "))
+	before := f.DeepCopy()
+	delete(f.Annotations, AnnotationResolveImages)
+	return r.Client.Patch(ctx, f, client.MergeFrom(before))
 }
 
 // errRetry is the error of secrets when the store or the Fleet changed while it ran: a write

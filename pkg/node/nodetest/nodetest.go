@@ -325,10 +325,17 @@ const (
 // by digest. The schemas are chalkos's test fixtures.
 func Image(t testing.TB, rootHash string) (tag, digest string) {
 	t.Helper()
+	tag = ocitest.Registry(t) + "/lab/test-metal:v1"
+	return tag, Push(t, tag, rootHash)
+}
+
+// Push pushes the image of Image of the root hash to ref, as a tag that moves, and returns its
+// reference by digest.
+func Push(t testing.TB, ref, rootHash string) string {
+	t.Helper()
 	md := `{"schemaVersion": 0, "id": "chalkos", "name": "test-metal", "platform": "metal", "rootHash": "` + rootHash + `", "kinds": []}`
 	img := ocitest.Image(t, ociimage.Header{ImageID: "chalkos", RootHash: rootHash, Architecture: "x86-64", Platform: "metal", Tag: "v1"},
 		ociimage.Contract{Metadata: []byte(md), Schemas: schematest.Files(t, sdktest.Schemas...),
 			Definitions: map[string][]byte{"50-state.conf": []byte("[Partition]\nLabel=state\n")}})
-	tag = ocitest.Registry(t) + "/lab/test-metal:v1"
-	return tag, ocitest.Push(t, img, tag)
+	return ocitest.Push(t, img, ref)
 }

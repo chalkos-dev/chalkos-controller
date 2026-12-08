@@ -289,7 +289,13 @@ func (r *MachineReconciler) maintenance(ctx context.Context, m *v1.Machine, f *v
 			condition(m, v1.ConditionReady, metav1.ConditionFalse, ReasonPaused, msg)
 		})
 	}
-	set, err := kube.Build(ctx, r.Client, m.Namespace, fleet.Options{})
+	objs, err := kube.List(ctx, r.Client, m.Namespace)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	// A node is installed with the image its pool's pin names, or the tag's while none.
+	pinned(&objs)
+	set, err := objs.Build(ctx, fleet.Options{})
 	if err != nil {
 		return again, r.installFailed(ctx, m, &node.Error{Reason: ReasonBuildFailed, Message: "the namespace's objects build no fleet: " + err.Error()})
 	}
