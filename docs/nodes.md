@@ -40,7 +40,8 @@ It never replaces or removes a value, and it keeps a cluster that left the fleet
 orphaned materials, run `chalkctl secrets prune` against the file.
 
 Each write moves the file's `storeVersion` on. A write fails when the Secret changed since the
-controller read it; the controller then reads the Secret again and retries. A Fleet event records
+controller read it; the controller then reads the Secret again and retries. Right before a write
+it reads the Fleet again too, and writes nothing when the Fleet was paused or changed meanwhile. A Fleet event records
 each write with the names of the materials it changed, never their values:
 
 ```text
@@ -84,6 +85,25 @@ of the fleet, so grant `get` on it to the controller and the fleet's administrat
 controller reads it with one `get` per reconcile. It neither lists, watches nor caches Secrets, and
 never writes a value from the store into a status, an event or a log.
 
+The controller's ClusterRole in `config/rbac/` grants `get`, `create` and `update` on Secrets.
+Bound with a ClusterRoleBinding, that holds in every namespace: a rule's `resourceNames` cannot
+name `<fleet>-secrets` for every fleet, and `create` takes no resource name at all. To confine
+the controller to the namespaces of its fleets, bind the ClusterRole with a RoleBinding in each
+of them instead:
+
+```sh
+kubectl create rolebinding chalkos-controller -n fleet-site \
+  --clusterrole=chalkos-controller --serviceaccount=<namespace>:<service account>
+```
+
+The controller still lists and watches the fleet kinds in every namespace. For that, copy those
+rules into a ClusterRole of their own and bind it with a ClusterRoleBinding.
+
+The controller takes no Secret named `<fleet>-secrets` that it did not create: one without the
+type `fleet.chalkos.dev/secrets` and the label `fleet.chalkos.dev/fleet: <fleet>` turns
+`SecretsReady` to `False` with reason `SecretsInvalid`, and the controller leaves it as it is.
+To use such a Secret as the store, name it in `spec.secrets.secretRef`.
+
 ### Deleting a Fleet
 
 Deleting a Fleet keeps its store: the controller creates `<fleet>-secrets` without an owner. Every
@@ -105,7 +125,7 @@ The Fleet's `SecretsReady` condition gives the store's state:
 | `True` | `Paused` | The fleet is paused. The controller reads the store and does not change it. |
 | `False` | `ImagesUnread` | An image of a cluster cannot be read, so the store lacks what it declares. The cluster and its node CA are there. The message names the image and the error. |
 | `False` | `SecretNotFound` | The Secret `spec.secrets.secretRef` names does not exist. |
-| `False` | `SecretsInvalid` | The Secret has no key `secrets.json`, or holds a file this chalkos does not read. |
+| `False` | `SecretsInvalid` | The Secret has no key `secrets.json` or holds a file this chalkos does not read, or a `<fleet>-secrets` exists that the controller did not create. |
 | `False` | `SyncFailed` | The images declare what the store cannot take, such as two pools of one cluster whose images declare different materials, a material whose type changed, or a cluster the store holds with another flavor. |
 | `False` | `Paused` | The fleet is paused and has no store, so the controller creates none. |
 | `Unknown` | `BuildFailed` | The namespace's objects build no fleet. |
