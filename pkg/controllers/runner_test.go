@@ -1,10 +1,24 @@
 package controllers
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/tools/events"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+
+	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
 
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 	"github.com/chalkos-dev/chalkos/pkg/sdk/engine"
@@ -48,6 +62,60 @@ func TestUpdating(t *testing.T) {
 	} {
 		if got := updating(tc.u, tc.run); got != tc.want {
 			t.Errorf("%s: updating = %t", tc.name, got)
+		}
+	}
+}
+
+// A job that fails before the Lease is held, as on an API server that does not answer, failed to
+// start: it waits before it is tried again. A Lease held elsewhere stays a HeldError, and a
+// Cluster that is gone ends the job without an error.
+func TestAJobFailedBeforeTheLeaseDidNotStart(t *testing.T) {
+	s := runtime.NewScheme()
+	if err := errors.Join(clientgoscheme.AddToScheme(s), v1.AddToScheme(s)); err != nil {
+		t.Fatal(err)
+	}
+	c := &v1.Cluster{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "c"}}
+	key := client.ObjectKeyFromObject(c)
+	down := errors.New("the API server does not answer")
+	for _, tc := range []struct {
+		name  string
+		objs  []client.Object
+		funcs interceptor.Funcs
+		check func(error) bool
+	}{
+		{"cluster unread", nil, interceptor.Funcs{Get: func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
+			return down
+		}}, func(err error) bool { var ns *notStarted; return errors.As(err, &ns) && errors.Is(err, down) }},
+		{"lease unread", []client.Object{c}, interceptor.Funcs{Get: func(ctx context.Context, cl client.WithWatch, k client.ObjectKey, o client.Object, opts ...client.GetOption) error {
+			if _, ok := o.(*v1.Cluster); ok {
+				return cl.Get(ctx, k, o, opts...)
+			}
+			return down
+		}}, func(err error) bool { var ns *notStarted; return errors.As(err, &ns) && errors.Is(err, down) }},
+		{"cluster gone", nil, interceptor.Funcs{Get: func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
+			return apierrors.NewNotFound(schema.GroupResource{Group: "fleet.chalkos.dev", Resource: "clusters"}, "c")
+		}}, func(err error) bool { return err == nil }},
+	} {
+		cl := fake.NewClientBuilder().WithScheme(s).WithObjects(tc.objs...).WithInterceptorFuncs(tc.funcs).Build()
+		x := &Runner{Client: cl, Reader: cl, Executor: runs.ExecutorPrefix + "test"}
+		if err := x.Execute(t.Context(), key, runs.Job{}); !tc.check(err) {
+			t.Errorf("%s: Execute = %v", tc.name, err)
+		}
+	}
+}
+
+// The Event of a run's end holds no Secret value, whatever its state.
+func TestTheEndOfARunIsRedacted(t *testing.T) {
+	redact := func(s string) string { return strings.ReplaceAll(s, "s3cret", "<redacted>") }
+	for _, rec := range []*engine.Record{
+		{ID: "c-1", State: engine.Stopped, Reason: "s3cret"},
+		{ID: "c-1", State: engine.FencedOut, Reason: "s3cret"},
+		{ID: "c-1", State: engine.Failed},
+	} {
+		r := events.NewFakeRecorder(1)
+		(&Runner{Recorder: r}).ended(&v1.Cluster{}, rec, errors.New("s3cret"), redact)
+		if e := <-r.Events; strings.Contains(e, "s3cret") {
+			t.Errorf("%s: %s", rec.State, e)
 		}
 	}
 }

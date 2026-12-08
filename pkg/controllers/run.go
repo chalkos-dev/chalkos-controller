@@ -76,12 +76,20 @@ func (x *Runner) Execute(ctx context.Context, key client.ObjectKey, job runs.Job
 	log := ctrl.LoggerFrom(ctx).WithValues("cluster", key.String())
 	var c v1.Cluster
 	if err := x.Reader.Get(ctx, key, &c); err != nil {
-		return client.IgnoreNotFound(err)
+		if err = client.IgnoreNotFound(err); err != nil {
+			return &notStarted{err: err, msg: err.Error()}
+		}
+		return nil
 	}
 	lease := &enginekube.Lease{Client: x.Client, Key: client.ObjectKey{Namespace: key.Namespace, Name: enginekube.LeaseName(key.Name)},
 		Holder: x.Executor, Duration: x.LeaseDuration}
-	if err := lease.Acquire(ctx); err != nil {
+	// A Lease another executor holds is tried again after the Cluster reconciler's LeaseRetry;
+	// any other failure waits as a job that failed to start.
+	var held *enginekube.HeldError
+	if err := lease.Acquire(ctx); errors.As(err, &held) {
 		return err
+	} else if err != nil {
+		return &notStarted{err: err, msg: err.Error()}
 	}
 	ctx, keep := lease.Keep(ctx)
 	defer func() {
@@ -127,7 +135,7 @@ func (x *Runner) ended(c *v1.Cluster, rec *engine.Record, err error, redact func
 	case rec.State == engine.Succeeded:
 		x.Recorder.Eventf(c, nil, corev1.EventTypeNormal, "RunSucceeded", "Run", "run %s succeeded", rec.ID)
 	case rec.State == engine.Stopped:
-		x.Recorder.Eventf(c, nil, corev1.EventTypeNormal, "RunStopped", "Run", "run %s stopped at a safe point (%s)", rec.ID, rec.Reason)
+		x.Recorder.Eventf(c, nil, corev1.EventTypeNormal, "RunStopped", "Run", "%s", redact(fmt.Sprintf("run %s stopped at a safe point (%s)", rec.ID, rec.Reason)))
 	case rec.State == engine.FencedOut:
 		warn("RunFenced", "run %s was fenced out: a node accepted the newer token %s", rec.ID, rec.Reason)
 	case rec.State == engine.RolledBack:
