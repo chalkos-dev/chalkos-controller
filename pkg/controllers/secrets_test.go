@@ -1,9 +1,12 @@
 package controllers_test
 
 import (
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -198,6 +201,54 @@ func TestSecretsStoreFollowsTheImages(t *testing.T) {
 		f.Spec.Images["img"] = v1.Image{Source: v1.ImageSource{OCI: image(t, registry, "v2", "other")}}
 	})
 	eventually(t, materialsOf(map[string]bool{"token": true, "other": false}))
+	_, secrets, err := readStore(t, ns, "f-secrets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	noLeak(t, ns, secrets)
+}
+
+// noLeak fails the test when a condition of the Fleet f of ns or an event of ns holds PEM or a
+// secret value of the store s.
+func noLeak(t *testing.T, ns string, s clustersecrets.Secrets) {
+	t.Helper()
+	values := [][]byte{s.RecoverySecret, []byte(s.OSCA.Key)}
+	for _, c := range s.Clusters {
+		values = append(values, []byte(c.NodeCA.Current.Key))
+		for _, m := range c.Materials {
+			values = append(values, m.Current.Value, []byte(m.Current.Key))
+		}
+	}
+	var texts []string
+	var f v1.Fleet
+	if err := get(t, ns, "f", &f); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range f.Status.Conditions {
+		texts = append(texts, c.Message)
+	}
+	var list eventsv1.EventList
+	if err := k8sClient.List(t.Context(), &list, client.InNamespace(ns)); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range list.Items {
+		texts = append(texts, e.Note)
+	}
+	for _, text := range texts {
+		if strings.Contains(text, "-----BEGIN") {
+			t.Errorf("%q holds PEM", text)
+		}
+		for _, v := range values {
+			if len(v) == 0 {
+				continue
+			}
+			for _, enc := range []string{string(v), base64.StdEncoding.EncodeToString(v), hex.EncodeToString(v)} {
+				if strings.Contains(text, enc) {
+					t.Errorf("%q holds a secret value", text)
+				}
+			}
+		}
+	}
 }
 
 // TestReferencedSecretsStore waits for the Secret spec.secrets.secretRef names, creates none of
@@ -220,11 +271,32 @@ func TestReferencedSecretsStore(t *testing.T) {
 	}
 }
 
-// TestInvalidSecretsStore reports a referenced Secret without the key and never writes it.
+// TestInvalidSecretsStore reports a referenced Secret without the key, and a <fleet>-secrets
+// that the controller did not create, and writes neither.
 func TestInvalidSecretsStore(t *testing.T) {
-	ns := namespace(t)
-	create(t, ns, withStore(fleetObj("f"), "site-secrets"), &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "site-secrets"}, Data: map[string][]byte{"other": []byte("x")}})
-	eventually(t, secretsReady(t, ns, metav1.ConditionFalse, controllers.ReasonSecretsInvalid))
+	for name, c := range map[string]struct {
+		fleet  *v1.Fleet
+		secret *corev1.Secret
+	}{
+		"without the key": {
+			withStore(fleetObj("f"), "site-secrets"),
+			&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "site-secrets"}, Data: map[string][]byte{"other": []byte("x")}},
+		},
+		"not the controller's": {fleetObj("f"), storeSecret(t, "f-secrets", generated(t))},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ns := namespace(t)
+			create(t, ns, c.fleet, &v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "c"}}, machineConfig("a", secretDoc("a")), c.secret)
+			eventually(t, secretsReady(t, ns, metav1.ConditionFalse, controllers.ReasonSecretsInvalid))
+			var now corev1.Secret
+			if err := get(t, ns, c.secret.Name, &now); err != nil {
+				t.Fatal(err)
+			}
+			if now.ResourceVersion != c.secret.ResourceVersion {
+				t.Errorf("Secret %s written: resource version %s, was %s", c.secret.Name, now.ResourceVersion, c.secret.ResourceVersion)
+			}
+		})
+	}
 }
 
 // TestPausedFleet leaves a paused fleet without a store, and reads a paused fleet's store

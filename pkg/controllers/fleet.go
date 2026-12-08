@@ -8,6 +8,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/events"
@@ -54,8 +55,8 @@ const (
 // the fleet's clusters and the materials their images declare, as chalkctl secrets sync does.
 type FleetReconciler struct {
 	Client client.Client
-	// SecretReader reads the secrets store past the cache: the manager's API reader, so the
-	// controller neither lists nor watches Secrets.
+	// SecretReader reads the secrets store, and the Fleet right before a write of it, past the
+	// cache: the manager's API reader, so the controller neither lists nor watches Secrets.
 	SecretReader client.Reader
 	// Recorder records a store created or synced.
 	Recorder events.EventRecorder
@@ -86,7 +87,10 @@ func (r *FleetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	}
 	if set, err := objs.Build(ctx, fleet.Options{}); err != nil {
 		ready.Status, ready.Reason, ready.Message = metav1.ConditionFalse, ReasonBuildFailed, err.Error()
-	} else if secrets, err = r.secrets(ctx, &f, set); err != nil {
+	} else if secrets, err = r.secrets(ctx, &f, set); errors.Is(err, errRetry) {
+		// The next reconcile reads the Fleet and its store again.
+		return ctrl.Result{RequeueAfter: r.Retry}, nil
+	} else if err != nil {
 		return ctrl.Result{}, err
 	}
 	ready.ObservedGeneration, secrets.ObservedGeneration = f.Generation, f.Generation
@@ -104,8 +108,12 @@ func (r *FleetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	return ctrl.Result{}, nil
 }
 
-// secrets keeps f's secrets store in step with the fleet set and returns its condition. An error
-// is the API server's, such as a conflict, which the next reconcile retries.
+// errRetry is the error of secrets when the store or the Fleet changed while it ran: a write
+// conflict, or a Fleet paused or changed since the reconcile read it.
+var errRetry = errors.New("the secrets store or the Fleet changed meanwhile")
+
+// secrets keeps f's secrets store in step with the fleet set and returns its condition. Another
+// error than errRetry is the API server's.
 func (r *FleetReconciler) secrets(ctx context.Context, f *v1.Fleet, set *fleet.Set) (metav1.Condition, error) {
 	cond := func(status metav1.ConditionStatus, reason, msg string) metav1.Condition {
 		return metav1.Condition{Type: ConditionSecretsReady, Status: status, Reason: reason, Message: msg}
@@ -151,15 +159,24 @@ func (r *FleetReconciler) secrets(ctx context.Context, f *v1.Fleet, set *fleet.S
 	if err != nil {
 		return cond(metav1.ConditionFalse, ReasonSyncFailed, err.Error()), nil
 	}
+	if missing || clustersecrets.AnyChanged(changes) {
+		if err := r.unchanged(ctx, f); err != nil {
+			return metav1.Condition{}, err
+		}
+	}
 	switch {
 	case missing:
-		if _, err := secretstore.Create(ctx, r.Client, f, next); err != nil {
+		if _, err := secretstore.Create(ctx, r.Client, f, next); errors.Is(err, secretstore.ErrConflict) {
+			return metav1.Condition{}, errRetry
+		} else if err != nil {
 			return metav1.Condition{}, err
 		}
 		r.Recorder.Eventf(f, nil, corev1.EventTypeNormal, "SecretsCreated", "CreateSecrets",
 			"created the secrets store %s with a new OS CA and the clusters %s", name, strings.Join(next.ClusterNames(), ", "))
 	case clustersecrets.AnyChanged(changes):
-		if err := store.Save(ctx, r.Client, next); err != nil {
+		if err := store.Save(ctx, r.Client, next); errors.Is(err, secretstore.ErrConflict) {
+			return metav1.Condition{}, errRetry
+		} else if err != nil {
 			return metav1.Condition{}, err
 		}
 		r.Recorder.Eventf(f, nil, corev1.EventTypeNormal, "SecretsSynced", "SyncSecrets", "synced the secrets store %s: %s", name, summary(changes))
@@ -168,6 +185,22 @@ func (r *FleetReconciler) secrets(ctx context.Context, f *v1.Fleet, set *fleet.S
 		return cond(metav1.ConditionFalse, ReasonImagesUnread, strings.Join(unread, "; ")), nil
 	}
 	return cond(metav1.ConditionTrue, ReasonSecretsSynced, fmt.Sprintf("the secrets store %s holds every cluster of the fleet and the materials their images declare", name)), nil
+}
+
+// unchanged reads f again past the cache, right before a write of its store, and returns errRetry
+// when it is gone, paused or changed since the reconcile read it: a fleet paused while its
+// reconcile waited in the queue keeps its store as it is.
+func (r *FleetReconciler) unchanged(ctx context.Context, f *v1.Fleet) error {
+	var now v1.Fleet
+	switch err := r.SecretReader.Get(ctx, client.ObjectKeyFromObject(f), &now); {
+	case apierrors.IsNotFound(err):
+		return errRetry
+	case err != nil:
+		return err
+	case now.Spec.Paused || now.Generation != f.Generation:
+		return errRetry
+	}
+	return nil
 }
 
 // unreadNote says which image of a cluster was not read and why.

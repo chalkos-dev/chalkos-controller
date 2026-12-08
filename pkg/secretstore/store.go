@@ -33,8 +33,8 @@ const (
 var (
 	// ErrNotFound is Load's error for a Secret that does not exist.
 	ErrNotFound = errors.New("the secrets store does not exist")
-	// ErrInvalid is Load's error for a Secret without the key, or whose secrets file chalkos does
-	// not read.
+	// ErrInvalid is Load's error for a Secret without the key, whose secrets file chalkos does not
+	// read, or, for a managed store, that the controller did not create for the fleet.
 	ErrInvalid = errors.New("the secrets store holds no secrets file chalkos reads")
 	// ErrConflict is the error of a write over a Secret that changed since it was read, or of a
 	// Create of a Secret that exists.
@@ -72,6 +72,12 @@ func Load(ctx context.Context, r client.Reader, f *v1.Fleet) (*Store, error) {
 		return nil, fmt.Errorf("Secret %s/%s: %w", key.Namespace, key.Name, ErrNotFound)
 	case err != nil:
 		return nil, fmt.Errorf("read the secrets store %s/%s: %w", key.Namespace, key.Name, err)
+	}
+	// A managed store is the controller's alone: a Secret of the name that someone else wrote is
+	// neither read nor written over.
+	if Managed(f) && (sec.Type != Type || sec.Labels[LabelFleet] != f.Name) {
+		return nil, fmt.Errorf("the Secret %s/%s is not of the type %s with the label %s=%s: the controller did not create it for the Fleet %s: %w",
+			key.Namespace, key.Name, Type, LabelFleet, f.Name, f.Name, ErrInvalid)
 	}
 	data, ok := sec.Data[Key]
 	if !ok {
