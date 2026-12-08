@@ -201,7 +201,6 @@ func (x *Runner) env(ctx context.Context, c *v1.Cluster, job runs.Job, lease *en
 		Secrets: &secrets, SecretsName: store.Name(), UpdateSecrets: x.updateSecrets(f),
 		Store: &enginekube.RunStore{
 			Client: x.Client, Reader: x.Reader, Key: client.ObjectKeyFromObject(c), Target: job.Target, Redact: redact,
-			OnTrail: func(e engine.TrailEntry) { log.Info(e.Line, "node", e.Node, "step", e.Step) },
 			// The record OnSave hears is redacted, so no Secret value reaches a Machine's status.
 			OnSave: func(ctx context.Context, rec *engine.Record) {
 				if rec.ID != "" {
@@ -211,6 +210,7 @@ func (x *Runner) env(ctx context.Context, c *v1.Cluster, job runs.Job, lease *en
 			},
 		},
 		Lease: lease, Executor: x.Executor, Rollout: fc.RolloutOf(job.Nodes), Poll: x.Poll,
+		// Say hears every line of the run, those of its trail too, which the record counts.
 		Say:  func(format string, args ...any) { log.Info(redact(fmt.Sprintf(format, args...))) },
 		Warn: func(format string, args ...any) { log.Info(redact(fmt.Sprintf(format, args...)), "warning", true) },
 	}
