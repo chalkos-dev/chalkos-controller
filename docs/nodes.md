@@ -153,6 +153,7 @@ status:
   os:
     rootHash: 3b0c51e2…          # the image the node runs
     stagedRootHash: 8e41a0c7…    # the image it boots next, while an upgrade is staged
+    desiredRootHash: 8e41a0c7…   # the image of the machine's pool
     certificateNotAfter: "2027-12-07T10:00:00Z"
     trustGeneration: 7
   config: {running: d2935c0e…, staged: d2935c0e…, desired: d2935c0e…}
@@ -183,12 +184,14 @@ node1   servers   192.168.1.11   Running       True         3d
 node2   servers   192.168.1.12   Unreachable   Unknown      3d
 ```
 
-`UpToDate` compares the config the node runs with its desired config:
+`UpToDate` compares the image and the config the node runs with its pool's image and its desired
+config:
 
 | Status | Reason | Meaning |
 |---|---|---|
-| `True` | `UpToDate` | The node runs its desired config. |
-| `False` | `ConfigDrift` | The node runs another config. The message names both versions. |
+| `True` | `UpToDate` | The node runs its desired config, and its pool's image once the controller has read that image. |
+| `False` | `ImageDrift` | The node runs another image than its pool's. The message names both root hashes. |
+| `False` | `ConfigDrift` | The node runs another config, and its pool's image once the controller has read that image. The message names both versions. |
 | `Unknown` | `NotObserved` | The controller has not read the config the node runs, or its last read failed. The message names the config it last read, if any. |
 
 [Members and desired config versions](fleet.md#members-and-desired-config-versions) lists the

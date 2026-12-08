@@ -41,8 +41,9 @@ const (
 )
 
 // secretRetry is how soon the Cluster reconciler tries again when a Secret source does not
-// resolve. The controller does not watch Secrets, so a Secret created later reaches the desired
-// version this way.
+// resolve or a pool's image cannot be read. The controller watches neither Secrets nor
+// registries, so a Secret created later reaches the desired version this way, and an image that
+// answers later the desired root hash.
 const secretRetry = time.Minute
 
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=fleets;clusters,verbs=get;list;watch
@@ -51,8 +52,8 @@ const secretRetry = time.Minute
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get
 
 // ClusterReconciler builds the fleet of a Cluster's namespace and writes what it gives the
-// cluster: its members in the Cluster's status and each member's desired config version in its
-// Machine's status. A fleet that does not build makes the Cluster not ready, and the UpToDate
+// cluster: its members in the Cluster's status and each member's desired config version and the
+// root hash of its pool's image in its Machine's status. A fleet that does not build makes the Cluster not ready, and the UpToDate
 // condition of its Machines unknown.
 type ClusterReconciler struct {
 	Client client.Client
@@ -95,7 +96,7 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	if err != nil {
 		msg := err.Error()
 		for _, m := range machines {
-			if err := r.machineStatus(ctx, m, nil, ReasonBuildFailed, "the namespace's objects build no fleet: "+msg); err != nil {
+			if err := r.machineStatus(ctx, m, nil, "", ReasonBuildFailed, "the namespace's objects build no fleet: "+msg); err != nil {
 				return ctrl.Result{}, err
 			}
 		}
@@ -119,18 +120,24 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		case ReasonSecretSources:
 			result.RequeueAfter = secretRetry
 		}
+		rootHash, err := desiredRootHash(fc, name)
+		if err != nil {
+			// The registry may answer later; the Machine keeps the root hash it has.
+			ctrl.LoggerFrom(ctx).Info("the image of a node's pool cannot be read", "node", name, "error", err.Error())
+			result.RequeueAfter = secretRetry
+		}
 		// A Machine of the pool's inline machines that the MachinePool reconciler has not created
 		// yet gets its status once it has.
 		if m, ok := machines[name]; ok {
 			delete(machines, name)
-			if err := r.machineStatus(ctx, m, &version, reason, msg); err != nil {
+			if err := r.machineStatus(ctx, m, &version, rootHash, reason, msg); err != nil {
 				return ctrl.Result{}, err
 			}
 		}
 	}
 	// Left are Machines that are no node of the cluster, such as one its pool no longer lists.
 	for _, m := range machines {
-		if err := r.machineStatus(ctx, m, nil, ReasonNotInCluster, fmt.Sprintf("the machine is no node of cluster %s", cluster.Name)); err != nil {
+		if err := r.machineStatus(ctx, m, nil, "", ReasonNotInCluster, fmt.Sprintf("the machine is no node of cluster %s", cluster.Name)); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
@@ -165,11 +172,24 @@ func desired(fc *fleet.Cluster, node string, secrets secretsource.Resolver) (ver
 	return e.Version, ReasonNotObserved, ""
 }
 
+// desiredRootHash is the root hash of the image the node's pool names; "" when the node's config
+// does not build, which desired reports. The fleet set reads each image once, so the nodes of a
+// pool share one read per reconcile.
+func desiredRootHash(fc *fleet.Cluster, node string) (string, error) {
+	nc, err := fc.Node(node)
+	if err != nil {
+		return "", nil
+	}
+	md, err := nc.Resolve()
+	return md.RootHash, err
+}
+
 // machineStatus writes the Machine's desired config version, without version keeping the one it
-// has, and its UpToDate condition: compared with the running version when the version is known,
-// unknown for the reason otherwise. m is the Machine the version was computed from; when the
+// has, the root hash of its pool's image, without rootHash keeping the one it has, and its
+// UpToDate condition: compared with what the node runs when the version is known, unknown for
+// the reason otherwise. m is the Machine the version was computed from; when the
 // Machine changed since, the reconcile its change starts writes the status instead.
-func (r *ClusterReconciler) machineStatus(ctx context.Context, m *v1.Machine, version *string, reason, msg string) error {
+func (r *ClusterReconciler) machineStatus(ctx context.Context, m *v1.Machine, version *string, rootHash, reason, msg string) error {
 	return setMachineStatus(ctx, r.Client, client.ObjectKeyFromObject(m), func(now *v1.Machine) {
 		if now.Generation != m.Generation {
 			return
@@ -180,8 +200,14 @@ func (r *ClusterReconciler) machineStatus(ctx context.Context, m *v1.Machine, ve
 			}
 			now.Status.Config.Desired = *version
 		}
+		if rootHash != "" {
+			if now.Status.OS == nil {
+				now.Status.OS = &v1.MachineOS{}
+			}
+			now.Status.OS.DesiredRootHash = rootHash
+		}
 		now.Status.ObservedGeneration = now.Generation
-		// With the reason NotObserved, setMachineStatus compares the versions.
+		// With the reason NotObserved, setMachineStatus compares the images and versions.
 		condition(now, v1.ConditionUpToDate, metav1.ConditionUnknown, reason, msg)
 	})
 }

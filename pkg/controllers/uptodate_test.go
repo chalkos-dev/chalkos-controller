@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"strings"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -29,6 +30,27 @@ func TestUpToDate(t *testing.T) {
 		if c := upToDate(m); c.Status != metav1.ConditionUnknown || c.Reason != ReasonNotObserved {
 			t.Errorf("%s, unreachable: UpToDate = %+v", name, c)
 		}
+	}
+}
+
+// A node that runs another image than its pool's is not up to date, whatever its config; an
+// image not known yet leaves the config to decide.
+func TestUpToDateComparesImages(t *testing.T) {
+	m := &v1.Machine{Status: v1.MachineStatus{
+		OS:     &v1.MachineOS{RootHash: strings.Repeat("ab", 32), DesiredRootHash: strings.Repeat("cd", 32)},
+		Config: &v1.MachineConfigVersions{Running: "d1", Desired: "d1"},
+	}}
+	meta.SetStatusCondition(&m.Status.Conditions, metav1.Condition{Type: v1.ConditionReady, Status: metav1.ConditionTrue, Reason: ReasonReachable})
+	if c := upToDate(m); c.Status != metav1.ConditionFalse || c.Reason != ReasonImageDrift {
+		t.Errorf("another image: UpToDate = %+v", c)
+	}
+	m.Status.OS.DesiredRootHash = ""
+	if c := upToDate(m); c.Status != metav1.ConditionTrue || c.Reason != ReasonUpToDate {
+		t.Errorf("image unknown: UpToDate = %+v", c)
+	}
+	m.Status.OS.DesiredRootHash = m.Status.OS.RootHash
+	if c := upToDate(m); c.Status != metav1.ConditionTrue || c.Reason != ReasonUpToDate {
+		t.Errorf("same image: UpToDate = %+v", c)
 	}
 }
 

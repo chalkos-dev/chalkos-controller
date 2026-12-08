@@ -138,6 +138,16 @@ not have. A source that names one of them, or a Secret or key the namespace lack
 empty with the reason `SecretSources`. The controller tries such a node again every minute, so a
 Secret created after the fleet's objects is picked up without another change.
 
+The controller also reads the metadata of each pool's image from its registry and writes the
+image's root hash to the Machine's `status.os.desiredRootHash`. It reads each image once per
+reconcile. An image that cannot be read leaves `desiredRootHash` as it was, and the controller
+tries again every minute:
+
+```text
+$ kubectl get cmach node1 -n fleet-site -o jsonpath='{.status.os.desiredRootHash}'
+8e41a0c7…
+```
+
 When the controller cannot say which config a node should run, the Machine's `UpToDate` condition
 is `Unknown`, and its reason says why:
 
