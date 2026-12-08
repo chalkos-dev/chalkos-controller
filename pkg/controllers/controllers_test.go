@@ -33,6 +33,9 @@ import (
 // k8sClient reads and writes the envtest API server directly, past the manager's cache.
 var k8sClient client.Client
 
+// retry is how soon the reconcilers try again in the tests.
+const retry = 500 * time.Millisecond
+
 // TestMain runs the reconcilers in a manager against an envtest API server that serves the CRDs.
 func TestMain(m *testing.M) {
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
@@ -91,7 +94,8 @@ func start(ctx context.Context, cfg *rest.Config, done chan<- error) error {
 	if err := (&controllers.ClusterReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader()}).SetupWithManager(mgr); err != nil {
 		return err
 	}
-	if err := (&controllers.FleetReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
+	rec := mgr.GetEventRecorder("chalkos-controller")
+	if err := (&controllers.FleetReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Recorder: rec, Retry: retry}).SetupWithManager(mgr); err != nil {
 		return err
 	}
 	if err := (&controllers.MachineReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {

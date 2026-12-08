@@ -13,6 +13,7 @@ nav = [
   { "Home" = "index.md" },
   { "Kinds" = "kinds.md" },
   { "How the controller reads a fleet" = "fleet.md" },
+  { "How the controller keeps secrets and reaches nodes" = "nodes.md" },
   { "API reference" = "reference/api.md" },
 ]
 

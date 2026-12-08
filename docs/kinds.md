@@ -22,7 +22,9 @@ MachineConfigs of that fleet. A second fleet goes into a namespace of its own.
 
 The controller creates the Machines of a pool's inline machines, and writes each cluster's members
 and each machine's desired config version; [How the controller reads a fleet](fleet.md) describes
-how. It does not reach nodes yet. The CRDs are in `config/crd/`, and `kubectl apply -f config/crd/`
+how. It keeps each fleet's secrets in a Kubernetes Secret, which
+[How the controller keeps secrets and reaches nodes](nodes.md) describes. It does not reach nodes
+yet. The CRDs are in `config/crd/`, and `kubectl apply -f config/crd/`
 installs them. The controller's ClusterRole is in `config/rbac/`. The [API reference](reference/api.md)
 lists every field of the five kinds.
 
@@ -62,7 +64,9 @@ spec:
 ```
 
 Without `secrets`, the controller keeps the secrets in a Secret it creates, named
-`<fleet>-secrets`.
+`<fleet>-secrets`. [The secrets store](nodes.md#the-secrets-store) describes both. The Fleet's
+`SecretsReady` condition tells whether the store holds every cluster and the materials their
+images declare.
 
 ## Cluster
 

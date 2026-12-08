@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -54,11 +55,13 @@ func run(args []string, out io.Writer) error {
 		metricsAddr string
 		probeAddr   string
 		leaderElect bool
+		retry       time.Duration
 	)
 	fs.BoolVar(&showVersion, "version", false, "Print the version and exit.")
 	fs.StringVar(&metricsAddr, "metrics-bind-address", "0", "Address the metrics endpoint binds to, such as :8080; 0 turns it off.")
 	fs.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "Address the health and readiness probes bind to.")
 	fs.BoolVar(&leaderElect, "leader-elect", false, "Elect a leader, so that only one of several replicas acts.")
+	fs.DurationVar(&retry, "retry-interval", 30*time.Second, "How soon the controller tries again what it could not do, such as reading an image or a secrets store.")
 	zapOpts := zap.Options{}
 	zapOpts.BindFlags(fs)
 	if err := fs.Parse(args); err != nil {
@@ -94,7 +97,8 @@ func run(args []string, out io.Writer) error {
 	if err := (&controllers.ClusterReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader()}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the Cluster reconciler: %w", err)
 	}
-	if err := (&controllers.FleetReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
+	rec := mgr.GetEventRecorder("chalkos-controller")
+	if err := (&controllers.FleetReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Recorder: rec, Retry: retry}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the Fleet reconciler: %w", err)
 	}
 	if err := (&controllers.MachineReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {

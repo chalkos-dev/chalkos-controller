@@ -1,0 +1,120 @@
+---
+title: "How the controller keeps secrets and reaches nodes"
+description: "Where the chalkos controller keeps a fleet's secrets: the secrets store, a Kubernetes Secret it creates or one you name, and how it keeps the store in step with the fleet"
+---
+
+# How the controller keeps secrets and reaches nodes
+
+The controller reaches nodes with the fleet's secrets, as chalkctl does with its secrets file. This
+page describes where the controller keeps them. It does not dial nodes yet.
+
+## The secrets store
+
+A fleet's secrets are what chalkctl keeps in its secrets file: the OS CA, the recovery secret,
+each cluster's node CA and the materials its images declare. The controller keeps the same file,
+unencrypted, in a Kubernetes Secret of the fleet's namespace under the key `secrets.json`. That
+Secret is the fleet's secrets store.
+
+`spec.secrets.secretRef` names the Secret. Without `spec.secrets`, the controller creates one
+named `<fleet>-secrets` with a new OS CA, as `chalkctl gen secrets` does for a new fleet. The
+Secret has the type `fleet.chalkos.dev/secrets` and the label `fleet.chalkos.dev/fleet: <fleet>`:
+
+```text
+$ kubectl get secret -n fleet-site -l fleet.chalkos.dev/fleet=site
+NAME           TYPE                        DATA   AGE
+site-secrets   fleet.chalkos.dev/secrets   1      2m
+$ kubectl get fleet site -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="SecretsReady")].message}'
+the secrets store site-secrets holds every cluster of the fleet and the materials their images declare
+```
+
+### Keeping the store in step
+
+The controller keeps the store in step with the fleet, as `chalkctl secrets sync` does, each time
+it reconciles the Fleet:
+
+- It adds each cluster the store lacks, with a node CA of its own.
+- It generates every material a cluster's images declare that the store lacks.
+- It marks orphaned a material that no image of its cluster declares any more, and keeps it.
+
+It never replaces or removes a value, and it keeps a cluster that left the fleet. To remove
+orphaned materials, run `chalkctl secrets prune` against the file.
+
+Each write moves the file's `storeVersion` on. A write fails when the Secret changed since the
+controller read it; the controller then reads the Secret again and retries. A Fleet event records
+each write with the names of the materials it changed, never their values:
+
+```text
+$ kubectl events -n fleet-site --for fleet/site
+LAST SEEN   TYPE     REASON           OBJECT       MESSAGE
+2m          Normal   SecretsCreated   Fleet/site   created the secrets store site-secrets with a new OS CA and the clusters edge
+5s          Normal   SecretsSynced    Fleet/site   synced the secrets store site-secrets: core/nodeCA generated, core/clusterToken generated, edge/joinKey orphaned
+```
+
+To read what an image declares, the controller reads the image from its registry. When it cannot,
+it still adds the cluster with its node CA, and reads the image again every `--retry-interval`
+(30 seconds by default).
+
+### A fleet that chalkctl runs
+
+A fleet that chalkctl already runs keeps its secrets file. Put the decrypted file into a Secret and
+name it in `spec.secrets.secretRef`:
+
+```sh
+age -d -i key.txt secrets.age > secrets.json
+kubectl create secret generic site-secrets -n fleet-site --from-file=secrets.json
+shred -u secrets.json
+```
+
+```yaml
+apiVersion: fleet.chalkos.dev/v1alpha1
+kind: Fleet
+metadata: {name: site, namespace: fleet-site}
+spec:
+  secrets:
+    secretRef: {name: site-secrets}
+```
+
+A Secret you name can have any type. The controller reads and writes the key `secrets.json` alone
+and leaves the Secret's other keys as they are.
+
+### Who can read the store
+
+The store holds the OS CA's key. Whoever can read the Secret can install and administer every node
+of the fleet, so grant `get` on it to the controller and the fleet's administrators alone. The
+controller reads it with one `get` per reconcile. It neither lists, watches nor caches Secrets, and
+never writes a value from the store into a status, an event or a log.
+
+### Deleting a Fleet
+
+Deleting a Fleet keeps its store: the controller creates `<fleet>-secrets` without an owner. Every
+installed node trusts the OS CA in it, and a new store would leave them unreachable. Delete the
+Secret yourself once the fleet's nodes are gone.
+
+### Pausing a fleet
+
+A paused fleet's store is read and never changed. A paused fleet without a store gets none until
+it is unpaused.
+
+### The SecretsReady condition
+
+The Fleet's `SecretsReady` condition gives the store's state:
+
+| Status | Reason | Meaning |
+|---|---|---|
+| `True` | `Synced` | The store holds every cluster and the materials their images declare. |
+| `True` | `Paused` | The fleet is paused. The controller reads the store and does not change it. |
+| `False` | `ImagesUnread` | An image of a cluster cannot be read, so the store lacks what it declares. The cluster and its node CA are there. The message names the image and the error. |
+| `False` | `SecretNotFound` | The Secret `spec.secrets.secretRef` names does not exist. |
+| `False` | `SecretsInvalid` | The Secret has no key `secrets.json`, or holds a file this chalkos does not read. |
+| `False` | `SyncFailed` | The images declare what the store cannot take, such as two pools of one cluster whose images declare different materials, a material whose type changed, or a cluster the store holds with another flavor. |
+| `False` | `Paused` | The fleet is paused and has no store, so the controller creates none. |
+| `Unknown` | `BuildFailed` | The namespace's objects build no fleet. |
+
+The controller tries again every `--retry-interval` after `ImagesUnread`, `SecretNotFound` and
+`SecretsInvalid`, so a Secret created later or a registry back up is picked up without another
+change. A change to the fleet's objects fixes `SyncFailed`.
+
+```text
+$ kubectl get fleet site -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="SecretsReady")].message}'
+Cluster edge: the image k8s-metal cannot be read: GET https://registry.site.local/v2/chalkos/k8s-metal/manifests/v1: …
+```
