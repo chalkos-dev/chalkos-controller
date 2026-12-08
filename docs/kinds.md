@@ -122,7 +122,8 @@ Machine names follow the same rules as node names: lower-case letters, digits, `
 
 A Machine is one node. Its name is the node's name, which install writes into the node's
 certificate, so a Machine is never renamed. `facts` holds free-form values that the pool's
-`nodeTemplate` reads. The controller writes `status`. A Machine is written by hand, or created by
+`nodeTemplate` reads. `fingerprint` pins the certificate the node presents in maintenance mode;
+[Trusting the node](nodes.md#trusting-the-node) describes it. The controller writes `status`. A Machine is written by hand, or created by
 the controller from an entry of its pool's `machines`; the pool owns such a Machine.
 
 ```yaml
@@ -138,7 +139,7 @@ status:
   phase: Running
   observedGeneration: 1
   os:
-    fingerprint: "sha256:9f…"
+    fingerprint: 9f86d081…
     rootHash: "3b…"
     stagedRootHash: "3b…"
     certificateNotAfter: "2027-12-07T10:00:00Z"
