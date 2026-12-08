@@ -57,3 +57,21 @@ func TestScrubReplacesOnce(t *testing.T) {
 		t.Errorf("Scrub = %q", got)
 	}
 }
+
+// TestScrubMergesOverlappingValues redacts the whole of two values that overlap, so no tail of
+// the longer one is left.
+func TestScrubMergesOverlappingValues(t *testing.T) {
+	docs, err := config.Parse(strings.NewReader("apiVersion: chalkos.dev/v1alpha1\nkind: Secret\nmetadata: {name: k}\nspec: {data: {k: xab, l: abcdef}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for msg, want := range map[string]string{
+		"1 xabcdef 2":  "1 <redacted> 2",
+		"xab abcdef":   "<redacted> <redacted>",
+		"xababcdef ab": "<redacted> ab",
+	} {
+		if got := Scrub(msg, docs); got != want {
+			t.Errorf("Scrub(%q) = %q, want %q", msg, got, want)
+		}
+	}
+}
