@@ -119,3 +119,24 @@ func TestTheEndOfARunIsRedacted(t *testing.T) {
 		}
 	}
 }
+
+// A read counts for a Machine whose status shows what the read found: a cached Machine that
+// still shows an older read does not take the newer read's time.
+func TestObservationsMatchTheStatus(t *testing.T) {
+	key := client.ObjectKey{Namespace: "ns", Name: "n1"}
+	var o Observations
+	at := time.Now()
+	o.set(key, at, "v2", "h2")
+	if got := o.At(key, "v2", "h2"); !got.Equal(at) {
+		t.Errorf("At of the status read = %v, want %v", got, at)
+	}
+	for _, tc := range [][2]string{{"v1", "h2"}, {"v2", "h1"}} {
+		if got := o.At(key, tc[0], tc[1]); !got.IsZero() {
+			t.Errorf("At(%s, %s) = %v, want zero", tc[0], tc[1], got)
+		}
+	}
+	var none *Observations
+	if got := none.At(key, "v2", "h2"); !got.IsZero() {
+		t.Errorf("nil At = %v", got)
+	}
+}

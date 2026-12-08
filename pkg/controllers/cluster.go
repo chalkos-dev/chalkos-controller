@@ -217,13 +217,14 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		}
 		rm := runs.Member{Name: name, Locked: p.Spec.Machines[name].Locked, DesiredConfig: version, DesiredImage: rootHash}
 		if m, ok := machines[name]; ok {
-			rm.Reached, rm.Observed = reached(m), r.Observations.At(client.ObjectKeyFromObject(m))
+			rm.Reached = reached(m)
 			if m.Status.Config != nil {
 				rm.Config = m.Status.Config.Running
 			}
 			if m.Status.OS != nil {
 				rm.Image = m.Status.OS.RootHash
 			}
+			rm.Observed = r.Observations.At(client.ObjectKeyFromObject(m), rm.Config, rm.Image)
 		}
 		runMembers = append(runMembers, rm)
 		// A Machine of the pool's inline machines that the MachinePool reconciler has not created

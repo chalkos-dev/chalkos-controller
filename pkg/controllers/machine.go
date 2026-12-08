@@ -100,35 +100,46 @@ type MachineReconciler struct {
 	Observations *Observations
 }
 
-// Observations are when the Machine reconciler last read each installed node, by Machine, which
-// the Cluster reconciler compares with the end of the cluster's last run: a drift read before a
-// run ended may be one the run removed. They live in memory: after a restart, each node counts
-// as unread until the Machine reconciler reads it again.
+// Observations are when the Machine reconciler last read each installed node, by Machine, and
+// what it found, which the Cluster reconciler compares with the end of the cluster's last run: a
+// drift read before a run ended may be one the run removed. A read counts once the Machine the
+// Cluster reconciler reads, from its cache, shows what it found, so a cache that lags behind the
+// read never pairs an older drift with the newer time. They live in memory: after a restart, each
+// node counts as unread until the Machine reconciler reads it again.
 type Observations struct {
 	mu sync.Mutex
-	at map[client.ObjectKey]time.Time
+	at map[client.ObjectKey]observation
 }
 
-// At is when the node of the Machine key was last read; zero before it was.
-func (o *Observations) At(key client.ObjectKey) time.Time {
+type observation struct {
+	at            time.Time
+	config, image string
+}
+
+// At is when the node of the Machine key was last read, when that read found the config and
+// image the Machine's status shows; zero otherwise, and before it was read.
+func (o *Observations) At(key client.ObjectKey, config, image string) time.Time {
 	if o == nil {
 		return time.Time{}
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	return o.at[key]
+	if ob := o.at[key]; ob.config == config && ob.image == image {
+		return ob.at
+	}
+	return time.Time{}
 }
 
-func (o *Observations) set(key client.ObjectKey, at time.Time) {
+func (o *Observations) set(key client.ObjectKey, at time.Time, config, image string) {
 	if o == nil {
 		return
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.at == nil {
-		o.at = map[client.ObjectKey]time.Time{}
+		o.at = map[client.ObjectKey]observation{}
 	}
-	o.at[key] = at
+	o.at[key] = observation{at: at, config: config, image: image}
 }
 
 // SetupWithManager registers the reconciler. It runs for a change of a Machine's spec or labels,
@@ -253,12 +264,9 @@ func (r *MachineReconciler) observe(ctx context.Context, m *v1.Machine) (ctrl.Re
 		if err := r.Client.Get(ctx, client.ObjectKey{Namespace: m.Namespace, Name: cluster}, &c); err != nil && !apierrors.IsNotFound(err) {
 			return ctrl.Result{}, err
 		}
-		if err := r.observed(ctx, m, o, store.Secrets.TrustGeneration, c.Status.Run); err != nil {
-			return ctrl.Result{}, err
-		}
-		// Once the status says what the node runs, the read counts.
-		r.Observations.set(key, read)
-		return ctrl.Result{RequeueAfter: r.Timing.Observe}, nil
+		// Before the write, so the Cluster reconcile the write starts finds the read.
+		r.Observations.set(key, read, o.Running, o.RootHash)
+		return ctrl.Result{RequeueAfter: r.Timing.Observe}, r.observed(ctx, m, o, store.Secrets.TrustGeneration, c.Status.Run)
 	case errors.Is(err, sdk.ErrOtherNode):
 		return ctrl.Result{RequeueAfter: r.Timing.Observe}, unreached(ReasonOtherNode, err.Error())
 	case !errors.Is(err, sdk.ErrNotInstalled):
