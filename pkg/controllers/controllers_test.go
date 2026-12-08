@@ -129,13 +129,19 @@ func eventually(t *testing.T, check func() error) {
 	}
 }
 
-// namespace creates a namespace of its own for the test.
+// namespace creates a namespace of its own for the test. Its Clusters are deleted when the test
+// ends, so the reconcilers stop working on them: envtest runs no namespace controller.
 func namespace(t *testing.T) string {
 	t.Helper()
 	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "fleet-"}}
 	if err := k8sClient.Create(t.Context(), ns); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := k8sClient.DeleteAllOf(context.Background(), &v1.Cluster{}, client.InNamespace(ns.Name)); err != nil {
+			t.Errorf("delete the Clusters of %s: %v", ns.Name, err)
+		}
+	})
 	return ns.Name
 }
 
