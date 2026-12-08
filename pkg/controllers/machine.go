@@ -192,14 +192,28 @@ func (r *MachineReconciler) observe(ctx context.Context, m *v1.Machine) (ctrl.Re
 	case errors.Is(err, sdk.ErrOtherNode):
 		return ctrl.Result{RequeueAfter: r.Timing.Observe}, notReady(ReasonOtherNode, err.Error())
 	case !errors.Is(err, sdk.ErrNotInstalled):
-		return again, notReady(ReasonUnreachable, err.Error())
+		return ctrl.Result{RequeueAfter: r.backoff(m)}, notReady(ReasonUnreachable, err.Error())
 	}
+	// The node said over an unverified connection that it runs in maintenance mode, which anyone
+	// at the address can say. An install must pin the node's fingerprint with
+	// sdk.DialMaintenance before it sends anything.
 	return again, r.setStatus(ctx, key, func(m *v1.Machine) {
 		m.Status.Phase = v1.MachineMaintenance
 		condition(m, v1.ConditionAddressKnown, metav1.ConditionTrue, ReasonAddress, "the machine has an address")
 		condition(m, v1.ConditionInstalled, metav1.ConditionFalse, ReasonNotInstalled, "the node waits in maintenance mode")
 		condition(m, v1.ConditionReady, metav1.ConditionFalse, ReasonNotInstalled, "the node waits in maintenance mode")
 	})
+}
+
+// backoff is how soon to read again the node of m, which did not answer: Timing.Retry after the
+// first failure, then as long as the node has been unreachable, so the wait doubles with each
+// failure, up to Timing.Observe. A dead node thus holds a worker for Timing.Call ever more rarely.
+func (r *MachineReconciler) backoff(m *v1.Machine) time.Duration {
+	c := meta.FindStatusCondition(m.Status.Conditions, v1.ConditionReady)
+	if c == nil || c.Reason != ReasonUnreachable {
+		return r.Timing.Retry
+	}
+	return min(max(time.Since(c.LastTransitionTime.Time), r.Timing.Retry), max(r.Timing.Observe, r.Timing.Retry))
 }
 
 // fleet is the one Fleet of the namespace; without one, msg says why.
@@ -241,23 +255,30 @@ func (r *MachineReconciler) observed(ctx context.Context, key client.ObjectKey, 
 		} else {
 			condition(m, v1.ConditionReady, metav1.ConditionTrue, ReasonReachable, "the node answers with its node certificate")
 		}
-		if desiredKnown(m) {
-			meta.SetStatusCondition(&m.Status.Conditions, upToDate(m))
-		}
 	})
 }
 
-// setStatus reads the Machine again, changes its status with change and writes it unless it
-// stays the same, again after a conflict.
+// setStatus changes the Machine's status as setMachineStatus does.
 func (r *MachineReconciler) setStatus(ctx context.Context, key client.ObjectKey, change func(*v1.Machine)) error {
+	return setMachineStatus(ctx, r.Client, key, change)
+}
+
+// setMachineStatus reads the Machine again, changes its status with change, compares its running
+// config with its desired one when the desired one is known, and writes the status unless it
+// stays the same, again after a conflict. The Cluster and the Machine reconcilers both write a
+// Machine's status, so a conflict between them is ordinary.
+func setMachineStatus(ctx context.Context, c client.Client, key client.ObjectKey, change func(*v1.Machine)) error {
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		var m v1.Machine
-		if err := r.Client.Get(ctx, key, &m); err != nil {
+		if err := c.Get(ctx, key, &m); err != nil {
 			return client.IgnoreNotFound(err)
 		}
 		before := m.DeepCopy()
 		change(&m)
-		return patchStatus(ctx, r.Client, &m, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}), before.Status, m.Status)
+		if desiredKnown(&m) {
+			meta.SetStatusCondition(&m.Status.Conditions, upToDate(&m))
+		}
+		return patchStatus(ctx, c, &m, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}), before.Status, m.Status)
 	})
 }
 

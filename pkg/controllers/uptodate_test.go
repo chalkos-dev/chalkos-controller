@@ -20,8 +20,14 @@ func TestUpToDate(t *testing.T) {
 		"drift":    {"d0", "d1", metav1.ConditionFalse, ReasonConfigDrift},
 	} {
 		m := &v1.Machine{Status: v1.MachineStatus{Config: &v1.MachineConfigVersions{Running: tc.running, Desired: tc.desired}}}
+		meta.SetStatusCondition(&m.Status.Conditions, metav1.Condition{Type: v1.ConditionReady, Status: metav1.ConditionTrue, Reason: ReasonReachable})
 		if c := upToDate(m); c.Type != v1.ConditionUpToDate || c.Status != tc.status || c.Reason != tc.reason {
 			t.Errorf("%s: UpToDate = %+v", name, c)
+		}
+		// A node the controller does not reach runs what it last read, or something else.
+		meta.SetStatusCondition(&m.Status.Conditions, metav1.Condition{Type: v1.ConditionReady, Status: metav1.ConditionFalse, Reason: ReasonUnreachable})
+		if c := upToDate(m); c.Status != metav1.ConditionUnknown || c.Reason != ReasonNotObserved {
+			t.Errorf("%s, unreachable: UpToDate = %+v", name, c)
 		}
 	}
 }

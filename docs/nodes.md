@@ -164,9 +164,17 @@ status:
 ```
 
 Nodes do not push. The controller reads every installed node again each `--observe-interval`
-(2 minutes by default), and a node it cannot reach each `--retry-interval` (30 seconds by
-default). `--node-call-timeout` (30 seconds) bounds one read, and `--machine-concurrency` (4) is
-how many Machines the controller works on at once.
+(2 minutes by default). `--node-call-timeout` (10 seconds) bounds one read, and
+`--machine-concurrency` (4) is how many Machines the controller works on at once.
+
+A node that does not answer is tried again after `--retry-interval` (30 seconds by default), then
+after as long as it has been unreachable, so the wait doubles with each failure, up to
+`--observe-interval`. A few dead nodes thus do not keep the workers from the nodes that answer.
+
+`phase`, `os` and `config.running` are what the controller read last. When it no longer reaches
+the node, it keeps them, turns `Ready` to `False` and `UpToDate` to `Unknown`: a node that was
+`Running` stays `Running` until the controller reads it again, and `Ready` says whether that is
+current.
 
 `UpToDate` compares the config the node runs with its desired config:
 
@@ -174,7 +182,7 @@ how many Machines the controller works on at once.
 |---|---|---|
 | `True` | `UpToDate` | The node runs its desired config. |
 | `False` | `ConfigDrift` | The node runs another config. The message names both versions. |
-| `Unknown` | `NotObserved` | The controller has not read the config the node runs. |
+| `Unknown` | `NotObserved` | The controller has not read the config the node runs, or its last read failed. The message names the config it last read, if any. |
 
 [Members and desired config versions](fleet.md#members-and-desired-config-versions) lists the
 reasons that leave `desired` unknown.
@@ -186,10 +194,15 @@ reasons that leave `desired` unknown.
 | `True` | `Reachable` | The node answers with its node certificate. |
 | `False` | `Unreachable` | The node does not answer, or presents a certificate the fleet's CAs did not issue. The message gives the error. |
 | `False` | `OtherNode` | The node at the address is another node of the fleet. |
-| `False` | `NotInstalled` | The node waits in maintenance mode. The Machine's phase is `Maintenance` and `Installed` is `False`. |
+| `False` | `NotInstalled` | The node says it waits in maintenance mode. The Machine's phase is `Maintenance` and `Installed` is `False`. |
 | `False` | `SecretsBehind` | The node holds a newer trust generation than the store, so the store is an older copy. Restore the newer one. |
 | `False` | `NoCluster` | The Machine's pool does not exist. |
 | `False` | `NoFleet` | The namespace holds no Fleet, or several. |
 | `False` | `NoSecrets` | The secrets store cannot be read. The message gives the error. |
 
 A Machine without an address stays `Pending` with `AddressKnown=False`, reason `NoAddress`.
+
+A node says it runs in maintenance mode over a connection the controller has not verified:
+whoever answers at the address can say so. `Maintenance` therefore means that the address answers
+as a node in maintenance mode, not that the Machine's node does. The controller does not install
+nodes yet; when it does, it pins the certificate the node presents before it sends anything.
