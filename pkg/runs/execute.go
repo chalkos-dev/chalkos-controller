@@ -37,7 +37,8 @@ type Env struct {
 	SecretsName string
 	// UpdateSecrets reads the store again, has change change it and writes it, again after another
 	// writer's conflict, and returns what it wrote, or what it read when change reported no
-	// change. Nil writes nothing back.
+	// change. A bring-up with Secrets refuses to start without it, as the bootstrap must be
+	// recorded; without it, the pending revocations that succeed stay in the store.
 	UpdateSecrets func(ctx context.Context, change func(*clustersecrets.Secrets) (bool, error)) (clustersecrets.Secrets, error)
 	Store         engine.Store
 	Lease         engine.Lease
@@ -92,9 +93,6 @@ func (env Env) setup() *runsetup.Setup {
 // update changes the secrets store through UpdateSecrets, after the run's context ended too, and
 // keeps what it wrote in Secrets, which the materials of the nodes that come later are cut from.
 func (env Env) update(ctx context.Context, change func(*clustersecrets.Secrets) (bool, error)) error {
-	if env.UpdateSecrets == nil {
-		return errors.New("nothing writes the secrets store back")
-	}
 	s, err := env.UpdateSecrets(context.WithoutCancel(ctx), change)
 	if err != nil {
 		return err
@@ -115,16 +113,28 @@ func (env Env) fallback(_ context.Context, node, fallback string) (string, error
 		return clustersecrets.RecoveryKey(env.Secrets.RecoverySecret, node)
 	case storage.FallbackPassword:
 		return "", fmt.Errorf("%s: the config adds an encrypted volume whose fallback is a password, which the controller cannot ask for; deliver it with chalkctl", node)
+	case storage.FallbackNone:
+		return "", nil
 	}
 	return "", fmt.Errorf("%s: the config adds an encrypted volume with the unknown fallback %q", node, fallback)
 }
 
-// BringUp brings the cluster up as chalkctl config apply does before it delivers: the bootstrap,
-// recorded in the secrets store, and the joins, under a token over every node. A cluster without
-// a secrets store, one initialized already and one whose images declare no bootstrap are left
-// alone; one whose images' bundle cannot be read too, with a warning, as the run that follows
-// names what is wrong with each image.
+// BringUp brings the cluster up as chalkctl config apply does before it delivers: the bootstrap
+// unless the secrets store records it, and the joins of the nodes that have not joined, under a
+// token over every node of the cluster, which it reaches each time, initialized or not. A cluster
+// without a secrets store and one whose images declare no bootstrap are left alone; one whose
+// images' bundle cannot be read too, with a warning, as the run that follows names what is wrong
+// with each image. It calls no node once the Lease lapsed, nor with a secrets store but no
+// UpdateSecrets to record the bootstrap in.
 func BringUp(ctx context.Context, env Env) error {
+	if env.Lease != nil {
+		if err := env.Lease.Check(time.Now().Round(0)); err != nil {
+			return err
+		}
+	}
+	if env.Secrets != nil && env.UpdateSecrets == nil {
+		return errors.New("nothing writes the secrets store back, so the bootstrap could not be recorded")
+	}
 	name := env.Cluster.Name()
 	err := bringup.Cluster{
 		Setup: env.setup(), Poll: env.Poll,
@@ -313,12 +323,16 @@ func Drive(ctx context.Context, env Env, p *Planned) (*engine.Record, error) {
 	return e.Record(), err
 }
 
-// Execute runs the job: the cluster's bring-up first, as chalkctl config apply does, then the
-// delivery or upgrade the job names. It returns the run's record as it ended; nil for a bring-up
-// alone.
+// Execute runs the job: the delivery or upgrade it names, and before a new delivery or for a job
+// of no kind the cluster's bring-up, as chalkctl config apply does. An upgrade and a resume do not
+// bring the cluster up, as chalkctl upgrade and config apply --resume do not: the bring-up reaches
+// every node, and a node that is down would fail them. It returns the run's record as it ended;
+// nil for a bring-up alone.
 func Execute(ctx context.Context, env Env, job Job) (*engine.Record, error) {
-	if err := BringUp(ctx, env); err != nil {
-		return nil, fmt.Errorf("bring-up: %w", err)
+	if job.Resume == nil && (job.Kind == "" || job.Kind == engine.KindDeliver) {
+		if err := BringUp(ctx, env); err != nil {
+			return nil, fmt.Errorf("bring-up: %w", err)
+		}
 	}
 	if job.Kind == "" {
 		return nil, nil
