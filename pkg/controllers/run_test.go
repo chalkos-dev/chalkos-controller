@@ -1,0 +1,223 @@
+package controllers_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	coordinationv1 "k8s.io/api/coordination/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
+
+	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
+	"github.com/chalkos-dev/chalkos/pkg/sdk/engine"
+	enginekube "github.com/chalkos-dev/chalkos/pkg/sdk/engine/kube"
+
+	"github.com/chalkos-dev/chalkos-controller/pkg/controllers"
+	"github.com/chalkos-dev/chalkos-controller/pkg/node/nodetest"
+	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
+)
+
+// runOf checks the Cluster c's status.run.
+func runOf(t *testing.T, ns string, check func(run *v1.ClusterRun) error) func() error {
+	return func() error {
+		var c v1.Cluster
+		if err := get(t, ns, "c", &c); err != nil {
+			return err
+		}
+		if c.Status.Run == nil {
+			return fmt.Errorf("no run; conditions %+v", c.Status.Conditions)
+		}
+		if err := check(c.Status.Run); err != nil {
+			return fmt.Errorf("%w; record %s", err, recordOf(c.Status.Run))
+		}
+		return nil
+	}
+}
+
+// recordOf is the JSON of run's record, for messages.
+func recordOf(run *v1.ClusterRun) string {
+	if run.Record == nil {
+		return "none"
+	}
+	return string(run.Record.Raw)
+}
+
+// progressing checks the Cluster c's Progressing condition.
+func progressing(t *testing.T, ns string, status metav1.ConditionStatus, reason, msg string) func() error {
+	return func() error {
+		var c v1.Cluster
+		if err := get(t, ns, "c", &c); err != nil {
+			return err
+		}
+		p := meta.FindStatusCondition(c.Status.Conditions, v1.ConditionProgressing)
+		if p == nil || p.Status != status || p.Reason != reason || !strings.Contains(p.Message, msg) {
+			return fmt.Errorf("Progressing = %+v", p)
+		}
+		return nil
+	}
+}
+
+// driftingFleet creates in ns the fleet of a node n1 that runs another config than its desired
+// one, paused when paused.
+func driftingFleet(t *testing.T, ns string, paused bool) {
+	t.Helper()
+	secrets := nodetest.Secrets(t, "c")
+	tag, _ := nodetest.Image(t, nodetest.RootHash)
+	n := nodetest.Delivered(t, secrets, "c", "n1", "sha256:old", tag, nodetest.SystemDisk+"---\n"+nodetest.Network)
+	installFleet(t, ns, tag, secrets, v1.MachineSettings{Address: n.Addr}, paused)
+}
+
+// desiredOf waits until the controller knows n1's desired config and image, and what it runs,
+// and returns the Machine.
+func desiredOf(t *testing.T, ns string) v1.Machine {
+	t.Helper()
+	var m v1.Machine
+	eventually(t, func() error {
+		return machine(t, ns, "n1", func(got *v1.Machine) error {
+			if got.Status.Config == nil || got.Status.Config.Desired == "" || got.Status.Config.Running == "" || got.Status.OS == nil || got.Status.OS.DesiredRootHash == "" {
+				return fmt.Errorf("status %+v", got.Status)
+			}
+			m = *got
+			return nil
+		})
+	})
+	return m
+}
+
+// setRun writes rec, planned from target, into the Cluster c's status.run.
+func setRun(t *testing.T, ns string, rec *engine.Record, target string) {
+	t.Helper()
+	raw, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The reconciler writes the Cluster's conditions meanwhile, so a write may conflict.
+	eventually(t, func() error {
+		var c v1.Cluster
+		if err := get(t, ns, "c", &c); err != nil {
+			return err
+		}
+		c.Status.Run = enginekube.Summary(rec, raw, 1, target)
+		return k8sClient.Status().Update(t.Context(), &c)
+	})
+}
+
+// A node that runs another config than its desired one gets it in a run of the controller under
+// the cluster's Lease: the run's record says it succeeded, the Machine says where the node
+// stands and that it is up to date, and the Lease is free again.
+func TestAConfigDriftIsDelivered(t *testing.T) {
+	ns := namespace(t)
+	driftingFleet(t, ns, false)
+	eventually(t, runOf(t, ns, func(run *v1.ClusterRun) error {
+		if run.Kind != "deliver" || run.State != "Succeeded" || !strings.HasPrefix(run.Executor, runs.ExecutorPrefix) || run.Fence == "" || run.Target == "" {
+			return fmt.Errorf("run %s %s %s by %s", run.ID, run.Kind, run.State, run.Executor)
+		}
+		return nil
+	}))
+	eventually(t, func() error {
+		return machine(t, ns, "n1", func(m *v1.Machine) error {
+			if m.Status.Update == nil || m.Status.Update.State != "Done" || m.Status.Phase != v1.MachineRunning {
+				return fmt.Errorf("update %+v, phase %s", m.Status.Update, m.Status.Phase)
+			}
+			return condition(m.Status.Conditions, v1.ConditionUpToDate, metav1.ConditionTrue, "UpToDate")
+		})
+	})
+	eventually(t, progressing(t, ns, metav1.ConditionFalse, runs.ReasonUpToDate, ""))
+	var lease coordinationv1.Lease
+	if err := get(t, ns, enginekube.LeaseName("c"), &lease); err != nil || lease.Spec.HolderIdentity != nil {
+		t.Errorf("the Lease after the run: %+v, %v", lease.Spec, err)
+	}
+	eventually(t, func() error { return event(t, ns, "c", "RunStarted") })
+	eventually(t, func() error { return event(t, ns, "c", "RunSucceeded") })
+}
+
+// A paused fleet starts no run.
+func TestAPausedFleetRunsNothing(t *testing.T) {
+	ns := namespace(t)
+	driftingFleet(t, ns, true)
+	eventually(t, progressing(t, ns, metav1.ConditionFalse, runs.ReasonPaused, "paused"))
+	var c v1.Cluster
+	if err := get(t, ns, "c", &c); err != nil || c.Status.Run != nil {
+		t.Errorf("a paused fleet ran: %+v, %v", c.Status.Run, err)
+	}
+}
+
+// While chalkctl --here holds the cluster's Lease the controller runs nothing and says who holds
+// it; once the Lease is free, it runs.
+func TestALeaseHeldElsewhereWaits(t *testing.T) {
+	ns := namespace(t)
+	now := metav1.NewMicroTime(time.Now())
+	create(t, ns, &coordinationv1.Lease{
+		ObjectMeta: metav1.ObjectMeta{Name: enginekube.LeaseName("c")},
+		Spec:       coordinationv1.LeaseSpec{HolderIdentity: ptr.To("chalkctl/alice@x1"), LeaseDurationSeconds: ptr.To[int32](3600), RenewTime: &now, AcquireTime: &now},
+	})
+	driftingFleet(t, ns, false)
+	eventually(t, progressing(t, ns, metav1.ConditionFalse, controllers.ReasonLeaseHeld, "chalkctl/alice@x1"))
+	update(t, ns, enginekube.LeaseName("c"), &coordinationv1.Lease{}, func(l *coordinationv1.Lease) { l.Spec.HolderIdentity = nil })
+	eventually(t, runOf(t, ns, func(run *v1.ClusterRun) error {
+		if run.State != "Succeeded" {
+			return fmt.Errorf("run %s %s %s by %s", run.ID, run.Kind, run.State, run.Executor)
+		}
+		return nil
+	}))
+}
+
+// A run the controller left unfinished, as when its pod died, is resumed from status.run under
+// the next token, with its ID.
+func TestAnUnfinishedRunIsResumed(t *testing.T) {
+	ns := namespace(t)
+	driftingFleet(t, ns, true)
+	// While the fleet is paused, the desired versions are known and nothing runs.
+	m := desiredOf(t, ns)
+	desired := m.Status.Config.Desired
+	target := runs.TargetOf([]runs.Member{{Name: "n1", DesiredConfig: desired, DesiredImage: m.Status.OS.DesiredRootHash}})
+	started := time.Now().UTC().Add(-time.Minute)
+	setRun(t, ns, &engine.Record{
+		APIVersion: engine.APIVersion, ID: "c-20261208-3", Cluster: "c", Kind: engine.KindDeliver, Executor: runs.ExecutorPrefix + "old-pod",
+		Fence: engine.RecordFence{Cluster: "c", Generation: 3, Executor: runs.ExecutorPrefix + "old-pod"}, State: engine.Running,
+		Started: started, Updated: started,
+		Inputs: engine.Inputs{Command: runs.Command, Nodes: []string{"n1"}, MaxUnavailable: 1, Documents: map[string]string{"n1": desired}},
+		Plan: []engine.Stage{{Stage: "deliver", Delivery: engine.DeliveryLive, State: engine.Running, Waves: [][]string{{"n1"}},
+			Nodes: map[string]*engine.NodeRecord{"n1": {State: engine.Pending}}}},
+	}, target)
+	update(t, ns, "f", &v1.Fleet{}, func(f *v1.Fleet) { f.Spec.Paused = false })
+	eventually(t, runOf(t, ns, func(run *v1.ClusterRun) error {
+		got, _, err := enginekube.Record(run)
+		if err != nil {
+			return err
+		}
+		if run.ID != "c-20261208-3" || run.State != "Succeeded" || run.Fence != "c/4" || len(got.Resumes) != 1 {
+			return fmt.Errorf("run %+v, resumes %+v", run, got.Resumes)
+		}
+		return nil
+	}))
+	eventually(t, func() error { return event(t, ns, "c", "RunResumed") })
+}
+
+// An unfinished run chalkctl left is neither resumed nor replaced: the controller says so until
+// the operator marks it abandoned, and then delivers in a run of its own.
+func TestAForeignRunWaitsForTheOperator(t *testing.T) {
+	ns := namespace(t)
+	driftingFleet(t, ns, true)
+	desiredOf(t, ns)
+	at := time.Now().UTC().Add(-time.Minute)
+	setRun(t, ns, &engine.Record{
+		APIVersion: engine.APIVersion, ID: "c-20261208-7", Cluster: "c", Kind: engine.KindDeliver, Executor: "chalkctl/alice@x1",
+		Fence: engine.RecordFence{Cluster: "c", Generation: 2, Executor: "chalkctl/alice@x1"}, State: engine.Failed, Started: at, Updated: at,
+	}, "")
+	update(t, ns, "f", &v1.Fleet{}, func(f *v1.Fleet) { f.Spec.Paused = false })
+	eventually(t, progressing(t, ns, metav1.ConditionFalse, runs.ReasonForeignRun, "run c-20261208-7 of chalkctl/alice@x1 is unfinished"))
+	update(t, ns, "c", &v1.Cluster{}, func(c *v1.Cluster) {
+		c.Annotations = map[string]string{controllers.AnnotationAbandonRun: "c-20261208-7"}
+	})
+	eventually(t, runOf(t, ns, func(run *v1.ClusterRun) error {
+		if run.ID == "c-20261208-7" || run.State != "Succeeded" || !strings.HasPrefix(run.Executor, runs.ExecutorPrefix) {
+			return fmt.Errorf("run %s %s %s by %s", run.ID, run.Kind, run.State, run.Executor)
+		}
+		return nil
+	}))
+}

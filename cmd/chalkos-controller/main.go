@@ -18,6 +18,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	"github.com/chalkos-dev/chalkos-controller/pkg/controllers"
+	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
 	fleetv1alpha1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 )
 
@@ -57,6 +58,7 @@ func run(args []string, out io.Writer) error {
 		leaderElect bool
 		retry       time.Duration
 		timing      controllers.Timing
+		runTiming   struct{ lease, retry, poll time.Duration }
 	)
 	fs.BoolVar(&showVersion, "version", false, "Print the version and exit.")
 	fs.StringVar(&metricsAddr, "metrics-bind-address", "0", "Address the metrics endpoint binds to, such as :8080; 0 turns it off.")
@@ -67,6 +69,9 @@ func run(args []string, out io.Writer) error {
 	fs.DurationVar(&timing.Call, "node-call-timeout", 10*time.Second, "How long a read of a node's status, or reaching a node to install it, may take.")
 	fs.DurationVar(&timing.Install, "install-timeout", 30*time.Minute, "How long one install may take, the node's pull of its image included.")
 	fs.IntVar(&timing.Concurrency, "machine-concurrency", 4, "How many Machines, and how many Clusters, the controller works on at once.")
+	fs.DurationVar(&runTiming.lease, "run-lease-duration", time.Minute, "How long a cluster's Lease holds after each renewal while the controller runs the cluster's nodes.")
+	fs.DurationVar(&runTiming.retry, "run-retry", 5*time.Minute, "How long the controller waits before it tries again a run that failed, or failed to start.")
+	fs.DurationVar(&runTiming.poll, "run-poll", 3*time.Second, "How often a run looks at a node it waits for, such as one that reboots.")
 	zapOpts := zap.Options{}
 	zapOpts.BindFlags(fs)
 	if err := fs.Parse(args); err != nil {
@@ -99,15 +104,31 @@ func run(args []string, out io.Writer) error {
 	if err := (&controllers.MachinePoolReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the MachinePool reconciler: %w", err)
 	}
-	if err := (&controllers.ClusterReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Concurrency: timing.Concurrency}).SetupWithManager(mgr); err != nil {
-		return fmt.Errorf("set up the Cluster reconciler: %w", err)
+	// A pod's hostname is its name, so the controller's runs and Leases name controller/<pod>.
+	host, err := os.Hostname()
+	if err != nil {
+		return fmt.Errorf("the controller's name for its runs: %w", err)
 	}
 	rec := mgr.GetEventRecorder("chalkos-controller")
-	if err := (&controllers.FleetReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Recorder: rec, Retry: retry}).SetupWithManager(mgr); err != nil {
+	runner := &controllers.Runner{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: rec,
+		Executor: runs.ExecutorPrefix + host, LeaseDuration: runTiming.lease, Poll: runTiming.poll}
+	jobs := &runs.Manager{Execute: runner.Execute}
+	if err := mgr.Add(jobs); err != nil {
+		return fmt.Errorf("add the run manager: %w", err)
+	}
+	observations := &controllers.Observations{}
+	clusters := &controllers.ClusterReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Concurrency: timing.Concurrency,
+		Runs: jobs, Observations: observations, RetryAfter: runTiming.retry, LeaseRetry: runTiming.lease / 2, Resync: timing.Observe}
+	jobs.Ended = clusters.JobEnded
+	if err := clusters.SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("set up the Cluster reconciler: %w", err)
+	}
+	if err := (&controllers.FleetReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Recorder: rec, Retry: retry, Resync: timing.Observe}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the Fleet reconciler: %w", err)
 	}
 	timing.Retry = retry
-	if err := (&controllers.MachineReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Recorder: rec, Timing: timing}).SetupWithManager(mgr); err != nil {
+	if err := (&controllers.MachineReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Recorder: rec, Timing: timing,
+		Observations: observations}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the Machine reconciler: %w", err)
 	}
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {

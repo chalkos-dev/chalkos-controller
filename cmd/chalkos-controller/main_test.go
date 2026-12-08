@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"flag"
 	"strings"
 	"testing"
 
@@ -25,6 +27,18 @@ func TestSchemeHasFleetKinds(t *testing.T) {
 	for _, kind := range []string{"Fleet", "Cluster", "MachinePool", "Machine", "MachineConfig"} {
 		if !s.Recognizes(fleetv1alpha1.GroupVersion.WithKind(kind)) {
 			t.Errorf("the scheme lacks %s", kind)
+		}
+	}
+}
+
+func TestRunListsTheRunFlags(t *testing.T) {
+	var out strings.Builder
+	if err := run([]string{"-h"}, &out); !errors.Is(err, flag.ErrHelp) {
+		t.Fatalf("run(-h) = %v", err)
+	}
+	for _, f := range []string{"-run-lease-duration", "-run-retry", "-run-poll"} {
+		if !strings.Contains(out.String(), f) {
+			t.Errorf("-h lists no %s:\n%s", f, out.String())
 		}
 	}
 }

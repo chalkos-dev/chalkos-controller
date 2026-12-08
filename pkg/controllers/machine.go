@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -95,6 +96,39 @@ type MachineReconciler struct {
 	// sent or failed, a node installed.
 	Recorder events.EventRecorder
 	Timing   Timing
+	// Observations hear when it read each installed node; nil drops them.
+	Observations *Observations
+}
+
+// Observations are when the Machine reconciler last read each installed node, by Machine, which
+// the Cluster reconciler compares with the end of the cluster's last run: a drift read before a
+// run ended may be one the run removed. They live in memory: after a restart, each node counts
+// as unread until the Machine reconciler reads it again.
+type Observations struct {
+	mu sync.Mutex
+	at map[client.ObjectKey]time.Time
+}
+
+// At is when the node of the Machine key was last read; zero before it was.
+func (o *Observations) At(key client.ObjectKey) time.Time {
+	if o == nil {
+		return time.Time{}
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.at[key]
+}
+
+func (o *Observations) set(key client.ObjectKey, at time.Time) {
+	if o == nil {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.at == nil {
+		o.at = map[client.ObjectKey]time.Time{}
+	}
+	o.at[key] = at
 }
 
 // SetupWithManager registers the reconciler. It runs for a change of a Machine's spec or labels,
@@ -210,11 +244,21 @@ func (r *MachineReconciler) observe(ctx context.Context, m *v1.Machine) (ctrl.Re
 		return ctrl.Result{}, err
 	}
 	octx, cancel := context.WithTimeout(ctx, r.Timing.Call)
+	read := time.Now()
 	o, err := node.Observe(octx, m.Spec.Address, store.Secrets, cluster, m.Name, cert)
 	cancel()
 	switch {
 	case err == nil:
-		return ctrl.Result{RequeueAfter: r.Timing.Observe}, r.observed(ctx, m, o, store.Secrets.TrustGeneration)
+		var c v1.Cluster
+		if err := r.Client.Get(ctx, client.ObjectKey{Namespace: m.Namespace, Name: cluster}, &c); err != nil && !apierrors.IsNotFound(err) {
+			return ctrl.Result{}, err
+		}
+		if err := r.observed(ctx, m, o, store.Secrets.TrustGeneration, c.Status.Run); err != nil {
+			return ctrl.Result{}, err
+		}
+		// Once the status says what the node runs, the read counts.
+		r.Observations.set(key, read)
+		return ctrl.Result{RequeueAfter: r.Timing.Observe}, nil
 	case errors.Is(err, sdk.ErrOtherNode):
 		return ctrl.Result{RequeueAfter: r.Timing.Observe}, unreached(ReasonOtherNode, err.Error())
 	case !errors.Is(err, sdk.ErrNotInstalled):
@@ -245,7 +289,13 @@ func (r *MachineReconciler) maintenance(ctx context.Context, m *v1.Machine, f *v
 			condition(m, v1.ConditionReady, metav1.ConditionFalse, ReasonPaused, msg)
 		})
 	}
-	set, err := kube.Build(ctx, r.Client, m.Namespace, fleet.Options{})
+	objs, err := kube.List(ctx, r.Client, m.Namespace)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	// A node is installed with the image its pool's pin names, or the tag's while none.
+	pinned(&objs)
+	set, err := objs.Build(ctx, fleet.Options{})
 	if err != nil {
 		return again, r.installFailed(ctx, m, &node.Error{Reason: ReasonBuildFailed, Message: "the namespace's objects build no fleet: " + err.Error()})
 	}
@@ -370,8 +420,9 @@ func (r *MachineReconciler) fleet(ctx context.Context, ns string) (f *v1.Fleet, 
 }
 
 // observed writes what the installed node reported. store is the secrets store's trust
-// generation: a node that holds a newer one was reached with an older copy of the store.
-func (r *MachineReconciler) observed(ctx context.Context, machine *v1.Machine, o node.Observation, store uint64) error {
+// generation: a node that holds a newer one was reached with an older copy of the store. run is
+// the cluster's last run, which keeps the node Updating while it changes it.
+func (r *MachineReconciler) observed(ctx context.Context, machine *v1.Machine, o node.Observation, store uint64, run *v1.ClusterRun) error {
 	installed := false
 	err := r.setStatus(ctx, client.ObjectKeyFromObject(machine), func(m *v1.Machine) {
 		// A node the controller installed: the phase may have turned Unreachable while it
@@ -379,6 +430,9 @@ func (r *MachineReconciler) observed(ctx context.Context, machine *v1.Machine, o
 		c := meta.FindStatusCondition(m.Status.Conditions, v1.ConditionInstalled)
 		installed = c != nil && (c.Reason == ReasonInstalling || c.Reason == ReasonRebooting)
 		m.Status.Phase = v1.MachineRunning
+		if updating(m.Status.Update, run) {
+			m.Status.Phase = v1.MachineUpdating
+		}
 		if m.Status.OS == nil {
 			m.Status.OS = &v1.MachineOS{}
 		}
