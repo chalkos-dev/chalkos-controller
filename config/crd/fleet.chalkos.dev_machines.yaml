@@ -97,6 +97,15 @@ spec:
                   - machineConfigRef
                   type: object
                 type: array
+              fingerprint:
+                description: |-
+                  Fingerprint is the fingerprint of the certificate the node presents in maintenance mode,
+                  as its console shows it, with or without "sha256:" and colons. When it is set, the
+                  controller installs the node only if its certificate has this fingerprint. Without it, the
+                  controller trusts the certificate the node presents first and records its fingerprint in
+                  status.os.fingerprint. chalkctl does not read it.
+                minLength: 1
+                type: string
               locked:
                 description: |-
                   Locked leaves the node out of runs over all of its cluster's nodes; a run that names the

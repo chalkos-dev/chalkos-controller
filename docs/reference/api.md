@@ -429,6 +429,7 @@ _Appears in:_
 | `files` _[File](#file) array_ | Files are the machine's own config documents, which it gets last. |  | Optional: \{\} <br /> |
 | `facts` _[JSON](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#json-v1-apiextensions-k8s-io)_ | Facts are values about the machine that its pool's nodeTemplate reads as<br />machine.spec.facts, such as its root disk or rack. |  | Type: object <br />Optional: \{\} <br /> |
 | `locked` _boolean_ | Locked leaves the node out of runs over all of its cluster's nodes; a run that names the<br />node still includes it. |  | Optional: \{\} <br /> |
+| `fingerprint` _string_ | Fingerprint is the fingerprint of the certificate the node presents in maintenance mode,<br />as its console shows it, with or without "sha256:" and colons. When it is set, the<br />controller installs the node only if its certificate has this fingerprint. Without it, the<br />controller trusts the certificate the node presents first and records its fingerprint in<br />status.os.fingerprint. chalkctl does not read it. |  | MinLength: 1 <br />Optional: \{\} <br /> |
 
 
 #### MachineSpec
@@ -449,6 +450,7 @@ _Appears in:_
 | `files` _[File](#file) array_ | Files are the machine's own config documents, which it gets last. |  | Optional: \{\} <br /> |
 | `facts` _[JSON](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#json-v1-apiextensions-k8s-io)_ | Facts are values about the machine that its pool's nodeTemplate reads as<br />machine.spec.facts, such as its root disk or rack. |  | Type: object <br />Optional: \{\} <br /> |
 | `locked` _boolean_ | Locked leaves the node out of runs over all of its cluster's nodes; a run that names the<br />node still includes it. |  | Optional: \{\} <br /> |
+| `fingerprint` _string_ | Fingerprint is the fingerprint of the certificate the node presents in maintenance mode,<br />as its console shows it, with or without "sha256:" and colons. When it is set, the<br />controller installs the node only if its certificate has this fingerprint. Without it, the<br />controller trusts the certificate the node presents first and records its fingerprint in<br />status.os.fingerprint. chalkctl does not read it. |  | MinLength: 1 <br />Optional: \{\} <br /> |
 
 
 #### MachineStatus
