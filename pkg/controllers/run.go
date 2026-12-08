@@ -32,7 +32,6 @@ import (
 
 	"github.com/chalkos-dev/chalkos-controller/pkg/node"
 	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
-	"github.com/chalkos-dev/chalkos-controller/pkg/secretstore"
 )
 
 // +kubebuilder:rbac:groups=coordination.k8s.io,resources=leases,verbs=get;list;watch;create;update;patch;delete
@@ -145,39 +144,33 @@ func (x *Runner) ended(c *v1.Cluster, rec *engine.Record, err error, redact func
 	}
 }
 
-// env is the job's environment: the namespace's fleet, the cluster's nodes at their Machines'
-// addresses reached with admin certificates of the store's OS CA, the secrets store with its
+// env is the job's environment: the cluster built from its objects, its nodes at their Machines'
+// addresses reached with admin certificates of the store's cluster CA, the secrets store with its
 // write-back, the run store on the Cluster's status and the Lease. saved is set once the store
 // saves a record of a run. redact removes the values of the cluster's Secret documents from a
 // line.
 func (x *Runner) env(ctx context.Context, c *v1.Cluster, job runs.Job, lease *enginekube.Lease, saved *atomic.Bool, log logr.Logger) (runs.Env, func(string) string, error) {
 	none := func(s string) string { return s }
-	objs, err := kube.List(ctx, x.Client, c.Namespace)
+	objs, err := kube.List(ctx, x.Client, c.Namespace, c.Name)
 	if err != nil {
 		return runs.Env{}, none, err
 	}
-	if len(objs.Fleets) != 1 {
-		return runs.Env{}, none, fmt.Errorf("the namespace holds %d Fleets; a namespace holds exactly one", len(objs.Fleets))
-	}
-	f := &objs.Fleets[0]
+	// The Cluster as read past the cache, with the images it pins now.
+	objs.Cluster = *c
 	if unpinned := pinned(&objs); len(unpinned) > 0 {
 		return runs.Env{}, none, fmt.Errorf("the images %s are pinned to no digest", strings.Join(unpinned, ", "))
 	}
-	set, err := objs.Build(ctx, fleet.Options{})
+	fc, err := objs.Build(ctx, fleet.Options{})
 	if err != nil {
-		return runs.Env{}, none, fmt.Errorf("the namespace's objects build no fleet: %w", err)
+		return runs.Env{}, none, fmt.Errorf("the cluster's objects do not build it: %w", err)
 	}
-	fc, err := set.Cluster(c.Name)
-	if err != nil {
-		return runs.Env{}, none, err
-	}
-	dc := deliver.NewCluster(set, fc, nil, secretsourcekube.New(ctx, x.Reader, c.Namespace))
+	dc := deliver.NewCluster(fc, nil, secretsourcekube.New(ctx, x.Reader, c.Namespace))
 	redact := redactor(dc)
-	store, err := secretstore.Load(ctx, x.Reader, f)
+	store, err := secretsourcekube.LoadStore(ctx, x.Reader, c)
 	if err != nil {
 		return runs.Env{}, redact, err
 	}
-	// A cluster whose fleet documents list a retired name runs nothing, as with chalkctl.
+	// A cluster whose documents list a retired name runs nothing, as with chalkctl.
 	if err := deliver.RetiredListed(dc, store.Secrets); err != nil {
 		return runs.Env{}, redact, err
 	}
@@ -192,13 +185,13 @@ func (x *Runner) env(ctx context.Context, c *v1.Cluster, job runs.Job, lease *en
 		if err != nil {
 			return nil, err
 		}
-		conn, _, err := sdk.DialInstalled(ctx, p.Spec.Machines[name].Address, store.Secrets, c.Name, name, cert)
+		conn, _, err := sdk.DialInstalled(ctx, p.Spec.Machines[name].Address, store.Secrets, name, cert)
 		return conn, err
 	}
 	ns := c.Namespace
 	env := runs.Env{
 		Cluster: dc, Nodes: runsetup.Nodes{Of: dc, Check: dc.Node, Dial: dial}, Dial: dial,
-		Secrets: &secrets, SecretsName: store.Name(), UpdateSecrets: x.updateSecrets(f),
+		Secrets: &secrets, SecretsName: store.Name(), UpdateSecrets: x.updateSecrets(c),
 		Store: &enginekube.RunStore{
 			Client: x.Client, Reader: x.Reader, Key: client.ObjectKeyFromObject(c), Target: job.Target, Redact: redact,
 			// The record OnSave hears is redacted, so no Secret value reaches a Machine's status.
@@ -228,13 +221,13 @@ func redactor(dc *deliver.Cluster) func(string) string {
 	return func(s string) string { return node.Scrub(s, docs) }
 }
 
-// updateSecrets is the job's write-back to f's secrets store: it reads the store again, changes
+// updateSecrets is the job's write-back to c's secrets store: it reads the store again, changes
 // it and saves it, again after another writer's conflict.
-func (x *Runner) updateSecrets(f *v1.Fleet) func(context.Context, func(*clustersecrets.Secrets) (bool, error)) (clustersecrets.Secrets, error) {
+func (x *Runner) updateSecrets(c *v1.Cluster) func(context.Context, func(*clustersecrets.Secrets) (bool, error)) (clustersecrets.Secrets, error) {
 	return func(ctx context.Context, change func(*clustersecrets.Secrets) (bool, error)) (clustersecrets.Secrets, error) {
 		var out clustersecrets.Secrets
-		err := retry.OnError(retry.DefaultRetry, func(err error) bool { return errors.Is(err, secretstore.ErrConflict) }, func() error {
-			st, err := secretstore.Load(ctx, x.Reader, f)
+		err := retry.OnError(retry.DefaultRetry, func(err error) bool { return errors.Is(err, secretsourcekube.ErrStoreConflict) }, func() error {
+			st, err := secretsourcekube.LoadStore(ctx, x.Reader, c)
 			if err != nil {
 				return err
 			}
@@ -283,7 +276,7 @@ func updating(u *v1.MachineUpdate, run *v1.ClusterRun) bool {
 	return u != nil && run != nil && u.Run == run.ID && run.State == string(engine.Running) && runs.Active(u.State)
 }
 
-// adminCerts issues the run's admin certificates from the OS CA: a new one once the last is half
+// adminCerts issues the run's admin certificates from the cluster CA: a new one once the last is half
 // through its validity, as a run may last longer than one.
 type adminCerts struct {
 	secrets clustersecrets.Secrets

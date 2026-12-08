@@ -23,7 +23,7 @@ import (
 // Command is what a run's record names as the command that started it.
 const Command = "chalkos-controller"
 
-// Env is what a job runs with: the cluster's fleet documents and nodes, its secrets store, the
+// Env is what a job runs with: the cluster's documents and nodes, its secrets store, the
 // store of its run record and its Lease. The controller builds one per job from the cluster's
 // namespace; tests build one of simulated nodes.
 type Env struct {
@@ -31,7 +31,7 @@ type Env struct {
 	Nodes   flavor.Nodes
 	// Dial connects to an installed node anew, as the engine's Dial.
 	Dial func(ctx context.Context, node string) (*client.Conn, error)
-	// Secrets is the fleet's secrets store, nil without one: the run then brings nothing up,
+	// Secrets is the cluster's secrets store, nil without one: the run then brings nothing up,
 	// renews no certificate and runs no pending revocation. SecretsName names it in messages.
 	Secrets     *clustersecrets.Secrets
 	SecretsName string
@@ -225,7 +225,7 @@ func resumed(req *engine.Request, r *engine.Record) error {
 	return nil
 }
 
-// planDelivery plans a delivery of the fleet documents' config to the job's nodes, as chalkctl
+// planDelivery plans a delivery of the cluster documents' config to the job's nodes, as chalkctl
 // config apply without a node named: nodes that run it already are left alone.
 func planDelivery(ctx context.Context, env Env, job Job, e *engine.Engine, req engine.Request) (*Planned, error) {
 	nodes := job.Nodes
@@ -254,7 +254,7 @@ func planDelivery(ctx context.Context, env Env, job Job, e *engine.Engine, req e
 }
 
 // planUpgrade plans an upgrade of the job's nodes to their pools' images, which they pull from
-// the registry, with the fleet documents' config, as chalkctl upgrade without --image.
+// the registry, with the cluster documents' config, as chalkctl upgrade without --image.
 func planUpgrade(ctx context.Context, env Env, job Job, e *engine.Engine, req engine.Request) (*Planned, error) {
 	u := &deliver.Upgrade{
 		Live:    &deliver.Front{Cluster: env.Cluster, Secrets: env.Secrets, Output: env.output(), Fallback: env.fallback},

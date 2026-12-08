@@ -7,19 +7,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/chalkos-dev/chalkos/pkg/config"
-	"github.com/chalkos-dev/chalkos/pkg/fleet"
-	"github.com/chalkos-dev/chalkos/pkg/fleet/kube"
-	"github.com/chalkos-dev/chalkos/pkg/sdk/deliver"
-	"github.com/chalkos-dev/chalkos/pkg/sdk/engine"
-	enginekube "github.com/chalkos-dev/chalkos/pkg/sdk/engine/kube"
-	"github.com/chalkos-dev/chalkos/pkg/sdk/secretsource"
-	secretsourcekube "github.com/chalkos-dev/chalkos/pkg/sdk/secretsource/kube"
-	"github.com/chalkos-dev/chalkos/pkg/strs"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/event"
@@ -27,20 +21,28 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/source"
 
+	"github.com/chalkos-dev/chalkos/pkg/config"
+	"github.com/chalkos-dev/chalkos/pkg/fleet"
+	"github.com/chalkos-dev/chalkos/pkg/fleet/kube"
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
+	"github.com/chalkos-dev/chalkos/pkg/sdk/deliver"
+	"github.com/chalkos-dev/chalkos/pkg/sdk/engine"
+	enginekube "github.com/chalkos-dev/chalkos/pkg/sdk/engine/kube"
+	"github.com/chalkos-dev/chalkos/pkg/sdk/secretsource"
+	secretsourcekube "github.com/chalkos-dev/chalkos/pkg/sdk/secretsource/kube"
+	"github.com/chalkos-dev/chalkos/pkg/strs"
 
 	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
-	"github.com/chalkos-dev/chalkos-controller/pkg/secretstore"
 )
 
 // Reasons of the conditions the Cluster reconciler sets.
 const (
-	// ReasonBuilt: the namespace's objects build a fleet, and each node of the cluster a config.
+	// ReasonBuilt: the cluster's objects build it, and each of its nodes a config.
 	ReasonBuilt = "Built"
-	// ReasonBuildFailed: the namespace's objects build no fleet.
+	// ReasonBuildFailed: the cluster's objects do not build it.
 	ReasonBuildFailed = "BuildFailed"
-	// ReasonNotInCluster: a Machine whose pool names the cluster is no node of it, as when its
-	// pool no longer lists it.
+	// ReasonNotInCluster: a Machine that names the cluster is no node of it, as when its pool no
+	// longer lists it.
 	ReasonNotInCluster = "NotInCluster"
 	// ReasonNodeConfigFailed: of some nodes of the cluster no config builds.
 	ReasonNodeConfigFailed = "NodeConfigFailed"
@@ -73,24 +75,30 @@ const AnnotationAbandonRun = "fleet.chalkos.dev/abandon-run"
 // answers later the desired root hash.
 const readRetry = time.Minute
 
-// +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=fleets;clusters,verbs=get;list;watch
+// +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=clusters,verbs=get;list;watch;patch
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=clusters/status;machines/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machineconfigs,verbs=get;list;watch
-// +kubebuilder:rbac:groups="",resources=secrets,verbs=get
+// +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machinepools;machines;machineconfigs,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=get;create;update
+// +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
-// ClusterReconciler builds the fleet of a Cluster's namespace and writes what it gives the
-// cluster: its members in the Cluster's status and each member's desired config version and the
-// root hash of its pool's image in its Machine's status. A fleet that does not build makes the
-// Cluster not ready, and the UpToDate condition of its Machines unknown. With Runs, it decides
-// the cluster's runs with runs.Decide, starts and stops them, and says why in the Progressing and
-// Initialized conditions.
+// ClusterReconciler builds a Cluster from the objects that name it and writes what it gives: the
+// images pinned to digests in the Cluster's status.images, which the controller reads the images
+// by; the cluster's secrets store, which it creates as <cluster>-secrets for a Cluster without
+// spec.secrets and keeps in step with the materials its images declare, as chalkctl secrets sync
+// does; the trust the store records in status.trust; the members in status.members; and each
+// member's desired config version and the root hash of its pool's image in its Machine's status.
+// A Cluster that does not build is not ready, and the UpToDate condition of its Machines unknown.
+// With Runs, it decides the cluster's runs with runs.Decide, starts and stops them, and says why
+// in the Progressing and Initialized conditions.
 type ClusterReconciler struct {
 	Client client.Client
 	// SecretReader reads the Secrets that kubernetes://<secret>/<key> sources name, one Get each,
-	// the secrets store, and the Cluster's run record: the manager's API reader, past the cache,
-	// so the controller neither lists nor watches the namespace's Secrets, and decides from the
-	// record a job that just ended saved.
+	// the secrets store, and the Cluster right before a write of its store and to read its run
+	// record: the manager's API reader, past the cache, so the controller neither lists nor
+	// watches the namespace's Secrets, and decides from the record a job that just ended saved.
 	SecretReader client.Reader
+	// Recorder records a store created or synced, a tag that moved and images resolved again.
+	Recorder events.EventRecorder
 	// Concurrency is how many Clusters it works on at once, so that a registry that does not
 	// answer holds up one worker, not every cluster.
 	Concurrency int
@@ -98,27 +106,32 @@ type ClusterReconciler struct {
 	Runs *runs.Manager
 	// Observations are when the Machine reconciler last read each node.
 	Observations *Observations
-	// RetryAfter is how long a failed run, or one that failed to start, waits before it is tried
-	// again; LeaseRetry how soon a cluster whose Lease another executor held is tried again;
-	// Resync how often a cluster is looked at again without a change, for a node that changed by
-	// itself.
-	RetryAfter, LeaseRetry, Resync time.Duration
+	// Retry is how soon it tries again a secrets store or an image it could not read, or a store
+	// it could not sync in full; RetryAfter how long a failed run, or one that failed to start,
+	// waits before it is tried again; LeaseRetry how soon a cluster whose Lease another executor
+	// held is tried again; Resync how often a cluster is looked at again without a change, for a
+	// node that changed by itself or a tag that moved.
+	Retry, RetryAfter, LeaseRetry, Resync time.Duration
 
 	ended chan event.GenericEvent
 }
 
-// SetupWithManager registers the reconciler. It runs for every Cluster of a namespace when any
-// fleet object of the namespace changes, since each can change every cluster's nodes and their
-// documents, and whether the namespace builds at all; for a Machine whose node the controller
-// read anew; and for a cluster whose job ended.
+// SetupWithManager registers the reconciler. It runs for a Cluster when its spec or annotations
+// change; when a MachinePool or Machine that names it changes, or a Machine whose node the
+// controller read anew; when any MachineConfig of its namespace changes, since its files may name
+// it; and when its job ended.
 func (r *ClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	r.ended = make(chan event.GenericEvent, 64)
-	b := ctrl.NewControllerManagedBy(mgr).Named("cluster").
+	return ctrl.NewControllerManagedBy(mgr).Named("cluster").
 		WithOptions(controller.Options{MaxConcurrentReconciles: max(r.Concurrency, 1)}).
-		WatchesRawSource(source.Channel(r.ended, &handler.EnqueueRequestForObject{}))
-	h := inNamespace(r.Client, func() client.ObjectList { return &v1.ClusterList{} })
-	return namespaceWatches(b, h, predicate.Or[client.Object](specOrAnnotations, imagesPinned),
-		predicate.Or[client.Object](machinePredicate, observedPredicate)).Complete(r)
+		For(&v1.Cluster{}, builder.WithPredicates(specOrAnnotations)).
+		Watches(&v1.MachinePool{}, handler.EnqueueRequestsFromMapFunc(clusterOf), specChanged).
+		Watches(&v1.Machine{}, handler.EnqueueRequestsFromMapFunc(clusterOf),
+			builder.WithPredicates(predicate.Or[client.Object](machinePredicate, observedPredicate))).
+		// A MachineConfig has no status, so each change is one of its documents.
+		Watches(&v1.MachineConfig{}, inNamespace(r.Client, func() client.ObjectList { return &v1.ClusterList{} })).
+		WatchesRawSource(source.Channel(r.ended, &handler.EnqueueRequestForObject{})).
+		Complete(r)
 }
 
 // JobEnded reconciles the cluster of a job that ended at once: the run manager's Ended. A full
@@ -151,46 +164,60 @@ func rootHashes(m *v1.Machine) string {
 	return m.Status.OS.RootHash + " " + m.Status.OS.DesiredRootHash
 }
 
-// Reconcile builds the namespace's fleet and writes the cluster's members and desired versions.
+// Reconcile pins the Cluster's images, builds it, keeps its secrets store and writes its status
+// and the desired versions of its Machines, then decides its runs.
 func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var cluster v1.Cluster
 	if err := r.Client.Get(ctx, req.NamespacedName, &cluster); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	objs, err := kube.List(ctx, r.Client, req.Namespace)
+	before := cluster.DeepCopy()
+	_, resolve := cluster.Annotations[AnnotationResolveImages]
+	images := pinImages(ctx, &cluster, resolve, time.Now())
+	objs, err := kube.List(ctx, r.Client, req.Namespace, cluster.Name)
 	if err != nil {
-		return ctrl.Result{}, err
+		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	// The Machines whose pool names the cluster, members or not.
-	pools := map[string]string{}
-	for _, p := range objs.MachinePools {
-		pools[p.Name] = p.Spec.ClusterRef.Name
-	}
+	// The Cluster as this reconcile pinned it.
+	objs.Cluster = *cluster.DeepCopy()
+	// The Machines that name the cluster, members or not.
 	machines := map[string]*v1.Machine{}
 	for i, m := range objs.Machines {
-		if pools[m.Spec.PoolRef.Name] == cluster.Name {
-			machines[m.Name] = &objs.Machines[i]
-		}
+		machines[m.Name] = &objs.Machines[i]
 	}
 	unpinned := pinned(&objs)
-	set, err := objs.Build(ctx, fleet.Options{})
-	if err != nil {
-		msg := err.Error()
+	fc, buildErr := objs.Build(ctx, fleet.Options{})
+	st, err := r.secrets(ctx, &cluster, fc)
+	if errors.Is(err, errRetry) {
+		// The next reconcile reads the Cluster and its store again.
+		return ctrl.Result{RequeueAfter: r.Retry}, nil
+	} else if err != nil {
+		return ctrl.Result{}, err
+	}
+	r.trust(ctx, &cluster, st)
+	// The controller watches neither Secrets nor registries: it reads them again after a while,
+	// and each tag again after Resync, to tell whether it moved.
+	var result ctrl.Result
+	switch {
+	case st.unread || images.Reason == ReasonImagesUnread:
+		result.RequeueAfter = r.Retry
+	case len(cluster.Spec.Images) > 0:
+		result.RequeueAfter = r.Resync
+	}
+	conds := []metav1.Condition{images, st.cond}
+	if buildErr != nil {
+		msg := buildErr.Error()
 		for _, m := range machines {
-			if err := r.machineStatus(ctx, m, nil, "", ReasonBuildFailed, "the namespace's objects build no fleet: "+msg); err != nil {
+			if err := r.machineStatus(ctx, m, nil, "", ReasonBuildFailed, "the cluster's objects do not build it: "+msg); err != nil {
 				return ctrl.Result{}, err
 			}
 		}
-		return ctrl.Result{}, r.clusterStatus(ctx, &cluster, cluster.Status.Members, metav1.ConditionFalse, ReasonBuildFailed, msg)
-	}
-	fc, err := set.Cluster(cluster.Name)
-	if err != nil {
-		return ctrl.Result{}, err
+		conds = append(conds, readyCondition(metav1.ConditionFalse, ReasonBuildFailed, msg))
+		return result, r.clusterStatus(ctx, before, &cluster, cluster.Status.Members, conds...)
 	}
 	var members []v1.ClusterMember
 	var runMembers []runs.Member
 	var failed []string
-	var result ctrl.Result
 	secrets := secretsourcekube.New(ctx, r.SecretReader, req.Namespace)
 	for _, name := range fc.NodeNames() {
 		p := fc.Pool(name)
@@ -200,12 +227,12 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			reason, msg = ReasonNodeConfigFailed, err.Error()
 		} else {
 			version, reason, msg = desired(nc, secrets)
-			// The fleet set reads each image once, so the nodes of a pool share one read.
+			// The cluster reads each image once, so the nodes of a pool share one read.
 			md, err := nc.Resolve()
 			if err != nil {
 				// The registry may answer later; the Machine keeps the root hash it has.
 				ctrl.LoggerFrom(ctx).Info("the image of a node's pool cannot be read", "node", name, "error", err.Error())
-				result.RequeueAfter = readRetry
+				result.RequeueAfter = sooner(result.RequeueAfter, readRetry)
 			}
 			rootHash = md.RootHash
 		}
@@ -213,7 +240,7 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		case ReasonNodeConfigFailed:
 			failed = append(failed, msg)
 		case ReasonSecretSources:
-			result.RequeueAfter = readRetry
+			result.RequeueAfter = sooner(result.RequeueAfter, readRetry)
 		}
 		rm := runs.Member{Name: name, Locked: p.Spec.Machines[name].Locked, DesiredConfig: version, DesiredImage: rootHash}
 		if m, ok := machines[name]; ok {
@@ -243,10 +270,11 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		}
 	}
 	if len(failed) > 0 {
-		err = r.clusterStatus(ctx, &cluster, members, metav1.ConditionFalse, ReasonNodeConfigFailed, strings.Join(failed, "; "))
+		conds = append(conds, readyCondition(metav1.ConditionFalse, ReasonNodeConfigFailed, strings.Join(failed, "; ")))
 	} else {
-		err = r.clusterStatus(ctx, &cluster, members, metav1.ConditionTrue, ReasonBuilt, "the fleet builds, and so does each node's config")
+		conds = append(conds, readyCondition(metav1.ConditionTrue, ReasonBuilt, "the cluster builds, and so does each node's config"))
 	}
+	err = r.clusterStatus(ctx, before, &cluster, members, conds...)
 	// controller-runtime ignores the result of a reconcile that returns an error.
 	if err != nil || r.Runs == nil {
 		return result, err
@@ -257,26 +285,48 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		return result, r.runConditions(ctx, &cluster, metav1.Condition{Type: v1.ConditionProgressing, Status: metav1.ConditionFalse,
 			Reason: ReasonNodeConfigFailed, Message: "the config of some nodes does not build"})
 	case len(unpinned) > 0:
-		// A pin of the images changes the Fleet's status, which reconciles the cluster again.
+		// The reconcile that reads the images again pins them.
 		return result, r.runConditions(ctx, &cluster, metav1.Condition{Type: v1.ConditionProgressing, Status: metav1.ConditionFalse,
-			Reason: ReasonImagesNotPinned, Message: fmt.Sprintf("the images %s are pinned to no digest yet; the Fleet's %s condition says why", strings.Join(unpinned, ", "), ConditionImagesPinned)})
+			Reason: ReasonImagesNotPinned, Message: fmt.Sprintf("the images %s are pinned to no digest yet; the %s condition says why", strings.Join(unpinned, ", "), ConditionImagesPinned)})
 	}
-	dc := deliver.NewCluster(set, fc, nil, secrets)
-	after, err := r.decide(ctx, &cluster, &objs.Fleets[0], dc, runMembers)
+	dc := deliver.NewCluster(fc, nil, secrets)
+	after, err := r.decide(ctx, &cluster, dc, runMembers)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	if after > 0 && (result.RequeueAfter == 0 || after < result.RequeueAfter) {
-		result.RequeueAfter = after
+	if after > 0 {
+		result.RequeueAfter = sooner(result.RequeueAfter, after)
 	}
 	return result, nil
 }
 
+// sooner is the sooner of two requeue intervals, of which zero is none.
+func sooner(a, b time.Duration) time.Duration {
+	if a == 0 || (b > 0 && b < a) {
+		return b
+	}
+	return a
+}
+
+// trust writes into c's status.trust the trust the secrets store records, as st read it. A store
+// it did not read keeps the trust c has.
+func (r *ClusterReconciler) trust(ctx context.Context, c *v1.Cluster, st stored) {
+	if st.secrets == nil {
+		return
+	}
+	t, err := secretsourcekube.TrustStatus(*st.secrets, st.declarations)
+	if err != nil {
+		ctrl.LoggerFrom(ctx).Error(err, "read the trust the secrets store records")
+		return
+	}
+	c.Status.Trust = t
+}
+
 // decide decides what the controller does about the cluster's runs, does it, and writes the
 // Progressing and Initialized conditions. It returns how soon to look at the cluster again.
-func (r *ClusterReconciler) decide(ctx context.Context, c *v1.Cluster, f *v1.Fleet, dc *deliver.Cluster, members []runs.Member) (time.Duration, error) {
+func (r *ClusterReconciler) decide(ctx context.Context, c *v1.Cluster, dc *deliver.Cluster, members []runs.Member) (time.Duration, error) {
 	key := client.ObjectKeyFromObject(c)
-	s := runs.State{Paused: f.Spec.Paused || c.Spec.Paused, Members: members, Target: runs.TargetOf(members),
+	s := runs.State{Paused: c.Spec.Paused, Members: members, Target: runs.TargetOf(members),
 		Abandoned: c.Annotations[AnnotationAbandonRun], Now: time.Now(), RetryAfter: r.RetryAfter}
 	// The record past the cache: the one a job that just ended saved last.
 	var now v1.Cluster
@@ -297,7 +347,7 @@ func (r *ClusterReconciler) decide(ctx context.Context, c *v1.Cluster, f *v1.Fle
 	at, lastErr := r.Runs.Last(key)
 	s.Attempt = attemptOf(at, lastErr)
 	var initialized metav1.Condition
-	s.BringUp, initialized = r.bringUp(ctx, f, dc)
+	s.BringUp, initialized = r.bringUp(ctx, c, dc)
 	// An unknown desired value changes the target, which would stop a run that is not stale, or
 	// start one for a node whose image or config may not drift at all.
 	if unknown := desiredUnknown(members); len(unknown) > 0 {
@@ -362,15 +412,15 @@ func attemptOf(at time.Time, err error) *runs.Attempt {
 
 // bringUp reports whether the cluster's images declare a bootstrap the secrets store does not
 // record, and the Initialized condition that says so.
-func (r *ClusterReconciler) bringUp(ctx context.Context, f *v1.Fleet, dc *deliver.Cluster) (bool, metav1.Condition) {
+func (r *ClusterReconciler) bringUp(ctx context.Context, c *v1.Cluster, dc *deliver.Cluster) (bool, metav1.Condition) {
 	cond := func(status metav1.ConditionStatus, reason, msg string) metav1.Condition {
 		return metav1.Condition{Type: v1.ConditionInitialized, Status: status, Reason: reason, Message: msg}
 	}
-	store, err := secretstore.Load(ctx, r.SecretReader, f)
+	store, err := secretsourcekube.LoadStore(ctx, r.SecretReader, c)
 	if err != nil {
 		return false, cond(metav1.ConditionUnknown, ReasonNoSecrets, err.Error())
 	}
-	if i := store.Secrets.InitializedOf(dc.Name()); i != nil {
+	if i := store.Secrets.Initialized; i != nil {
 		return false, cond(metav1.ConditionTrue, "Bootstrapped", fmt.Sprintf("the cluster %s was bootstrapped at %s", i.ID, i.At.UTC().Format(time.RFC3339)))
 	}
 	b, err := dc.Bundle()
@@ -437,15 +487,33 @@ func (r *ClusterReconciler) machineStatus(ctx context.Context, m *v1.Machine, ve
 	})
 }
 
-// clusterStatus writes the Cluster's members and its Ready condition.
-func (r *ClusterReconciler) clusterStatus(ctx context.Context, c *v1.Cluster, members []v1.ClusterMember, status metav1.ConditionStatus, reason, msg string) error {
-	before := c.DeepCopy()
+// readyCondition is a Cluster's Ready condition.
+func readyCondition(status metav1.ConditionStatus, reason, msg string) metav1.Condition {
+	return metav1.Condition{Type: v1.ConditionReady, Status: status, Reason: reason, Message: msg}
+}
+
+// clusterStatus writes c's members and conditions at its generation, with the images and trust
+// the reconcile set in c already, over its status before. It records a tag that moved anew, and
+// once the images are resolved again on request, removes AnnotationResolveImages.
+func (r *ClusterReconciler) clusterStatus(ctx context.Context, before, c *v1.Cluster, members []v1.ClusterMember, conds ...metav1.Condition) error {
 	c.Status.ObservedGeneration = c.Generation
 	c.Status.Members = members
-	meta.SetStatusCondition(&c.Status.Conditions, metav1.Condition{
-		Type: v1.ConditionReady, Status: status, Reason: reason, Message: msg, ObservedGeneration: c.Generation,
-	})
-	return patchStatus(ctx, r.Client, c, client.MergeFrom(before), before.Status, c.Status)
+	for _, cd := range conds {
+		cd.ObservedGeneration = c.Generation
+		meta.SetStatusCondition(&c.Status.Conditions, cd)
+	}
+	images := meta.FindStatusCondition(c.Status.Conditions, ConditionImagesPinned)
+	if was := meta.FindStatusCondition(before.Status.Conditions, ConditionImagesPinned); images.Reason == ReasonTagMoved && (was == nil || was.Message != images.Message) {
+		r.Recorder.Eventf(c, nil, corev1.EventTypeWarning, "TagMoved", "PinImages", "%s", images.Message)
+	}
+	if err := patchStatus(ctx, r.Client, c, client.MergeFrom(before), before.Status, c.Status); err != nil {
+		return err
+	}
+	// A resolve that could not read every image is asked for again by the annotation it keeps.
+	if _, resolve := c.Annotations[AnnotationResolveImages]; resolve && images.Reason != ReasonImagesUnread {
+		return r.resolved(ctx, c)
+	}
+	return nil
 }
 
 // patchStatus patches the status of obj, unless it is the status before.

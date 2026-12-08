@@ -31,10 +31,9 @@ import (
 	secretsourcekube "github.com/chalkos-dev/chalkos/pkg/sdk/secretsource/kube"
 
 	"github.com/chalkos-dev/chalkos-controller/pkg/node"
-	"github.com/chalkos-dev/chalkos-controller/pkg/secretstore"
 )
 
-// +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=fleets;machines;machinepools,verbs=get;list;watch
+// +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machines;machinepools,verbs=get;list;watch
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machines,verbs=patch
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machines/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get
@@ -47,17 +46,15 @@ const (
 	ReasonAddress = "Address"
 	// ReasonNoAddress: the machine has no address yet.
 	ReasonNoAddress = "NoAddress"
-	// ReasonNoCluster: the machine's pool does not exist, so it belongs to no cluster.
+	// ReasonNoCluster: the Cluster the machine's clusterRef names does not exist.
 	ReasonNoCluster = "NoCluster"
-	// ReasonNoFleet: the namespace holds no Fleet, or several.
-	ReasonNoFleet = "NoFleet"
-	// ReasonNoSecrets: the fleet's secrets store cannot be read.
+	// ReasonNoSecrets: the cluster's secrets store cannot be read.
 	ReasonNoSecrets = "NoSecrets"
 	// ReasonReachable: the installed node answers with its node certificate.
 	ReasonReachable = "Reachable"
-	// ReasonUnreachable: the node does not answer, or not as a node of the fleet.
+	// ReasonUnreachable: the node does not answer, or not as a node of the cluster.
 	ReasonUnreachable = "Unreachable"
-	// ReasonOtherNode: the node at the address is another node of the fleet.
+	// ReasonOtherNode: the node at the address is another node of the cluster.
 	ReasonOtherNode = "OtherNode"
 	// ReasonInstalled: the node runs chalkos in normal mode.
 	ReasonInstalled = "Installed"
@@ -83,14 +80,13 @@ type Timing struct {
 }
 
 // MachineReconciler labels each Machine with its cluster, fleet.chalkos.dev/cluster, from its
-// pool's clusterRef: a Machine written by hand as well as one its pool created. A Machine whose
-// pool does not exist loses the label. It reads the node at the Machine's address into its
-// status: the image and config it runs, its certificate's expiry and its trust generation. A node
+// clusterRef: a Machine written by hand as well as one its pool created. It reads the node at the
+// Machine's address into its status: the image and config it runs, its certificate's expiry and its trust generation. A node
 // that waits in maintenance mode it installs. Nodes do not push, so it reads each node again
 // every Timing.Observe.
 type MachineReconciler struct {
 	Client client.Client
-	// SecretReader reads the fleet's secrets store past the cache: the manager's API reader.
+	// SecretReader reads the cluster's secrets store past the cache: the manager's API reader.
 	SecretReader client.Reader
 	// Recorder records what installs do: a fingerprint pinned, verified or changed, an install
 	// sent or failed, a node installed.
@@ -143,26 +139,32 @@ func (o *Observations) set(key client.ObjectKey, at time.Time, config, image str
 }
 
 // SetupWithManager registers the reconciler. It runs for a change of a Machine's spec or labels,
-// for each Machine of a pool when the pool changes, and again after each Timing interval.
+// for each Machine of a pool or a Cluster when its spec changes, and again after each Timing
+// interval.
 func (r *MachineReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("machine").
 		WithOptions(controller.Options{MaxConcurrentReconciles: max(r.Timing.Concurrency, 1)}).
 		For(&v1.Machine{}, builder.WithPredicates(predicate.Or[client.Object](predicate.GenerationChangedPredicate{}, predicate.LabelChangedPredicate{}))).
 		Watches(&v1.MachinePool{}, handler.EnqueueRequestsFromMapFunc(r.members), specChanged).
+		Watches(&v1.Cluster{}, handler.EnqueueRequestsFromMapFunc(r.members), specChanged).
 		Complete(r)
 }
 
-// members are the Machines whose poolRef names the pool.
+// members are the Machines whose poolRef names the pool, or whose clusterRef names the Cluster.
 func (r *MachineReconciler) members(ctx context.Context, o client.Object) []reconcile.Request {
 	var l v1.MachineList
 	if err := r.Client.List(ctx, &l, client.InNamespace(o.GetNamespace())); err != nil {
-		ctrl.LoggerFrom(ctx).Error(err, "list the Machines of a pool's namespace")
+		ctrl.LoggerFrom(ctx).Error(err, "list the Machines of a namespace")
 		return nil
 	}
 	var out []reconcile.Request
 	for _, m := range l.Items {
-		if m.Spec.PoolRef.Name == o.GetName() {
+		ref := m.Spec.PoolRef
+		if _, ok := o.(*v1.Cluster); ok {
+			ref = m.Spec.ClusterRef
+		}
+		if ref.Name == o.GetName() {
 			out = append(out, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&m)})
 		}
 	}
@@ -182,29 +184,17 @@ func (r *MachineReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	return r.observe(ctx, &m)
 }
 
-// label sets the Machine's cluster label to its pool's cluster and reports whether it changed it.
+// label sets the Machine's cluster label to its clusterRef and reports whether it changed it.
 func (r *MachineReconciler) label(ctx context.Context, m *v1.Machine) (bool, error) {
-	var pool v1.MachinePool
-	cluster := ""
-	switch err := r.Client.Get(ctx, client.ObjectKey{Namespace: m.Namespace, Name: m.Spec.PoolRef.Name}, &pool); {
-	case err == nil:
-		cluster = pool.Spec.ClusterRef.Name
-	case !apierrors.IsNotFound(err):
-		return false, err
-	}
-	have, ok := m.Labels[v1.LabelCluster]
-	if have == cluster && ok == (cluster != "") {
+	cluster := m.Spec.ClusterRef.Name
+	if have, ok := m.Labels[v1.LabelCluster]; ok && have == cluster {
 		return false, nil
 	}
 	before := m.DeepCopy()
-	if cluster == "" {
-		delete(m.Labels, v1.LabelCluster)
-	} else {
-		if m.Labels == nil {
-			m.Labels = map[string]string{}
-		}
-		m.Labels[v1.LabelCluster] = cluster
+	if m.Labels == nil {
+		m.Labels = map[string]string{}
 	}
+	m.Labels[v1.LabelCluster] = cluster
 	return true, r.Client.Patch(ctx, m, client.MergeFrom(before))
 }
 
@@ -234,18 +224,14 @@ func (r *MachineReconciler) observe(ctx context.Context, m *v1.Machine) (ctrl.Re
 			condition(m, v1.ConditionReady, metav1.ConditionFalse, reason, msg)
 		})
 	}
-	cluster := m.Labels[v1.LabelCluster]
-	if cluster == "" {
-		return ctrl.Result{}, notReady(ReasonNoCluster, fmt.Sprintf("the MachinePool %s does not exist, so the machine belongs to no cluster", m.Spec.PoolRef.Name))
-	}
-	f, msg, err := r.fleet(ctx, m.Namespace)
-	if err != nil {
+	var c v1.Cluster
+	switch err := r.Client.Get(ctx, client.ObjectKey{Namespace: m.Namespace, Name: m.Spec.ClusterRef.Name}, &c); {
+	case apierrors.IsNotFound(err):
+		return ctrl.Result{}, notReady(ReasonNoCluster, fmt.Sprintf("the Cluster %s that clusterRef names does not exist", m.Spec.ClusterRef.Name))
+	case err != nil:
 		return ctrl.Result{}, err
 	}
-	if f == nil {
-		return again, notReady(ReasonNoFleet, msg)
-	}
-	store, err := secretstore.Load(ctx, r.SecretReader, f)
+	store, err := secretsourcekube.LoadStore(ctx, r.SecretReader, &c)
 	if err != nil {
 		return again, notReady(ReasonNoSecrets, err.Error())
 	}
@@ -256,14 +242,10 @@ func (r *MachineReconciler) observe(ctx context.Context, m *v1.Machine) (ctrl.Re
 	}
 	octx, cancel := context.WithTimeout(ctx, r.Timing.Call)
 	read := time.Now()
-	o, err := node.Observe(octx, m.Spec.Address, store.Secrets, cluster, m.Name, cert)
+	o, err := node.Observe(octx, m.Spec.Address, store.Secrets, m.Name, cert)
 	cancel()
 	switch {
 	case err == nil:
-		var c v1.Cluster
-		if err := r.Client.Get(ctx, client.ObjectKey{Namespace: m.Namespace, Name: cluster}, &c); err != nil && !apierrors.IsNotFound(err) {
-			return ctrl.Result{}, err
-		}
 		// Before the write, so the Cluster reconcile the write starts finds the read.
 		r.Observations.set(key, read, o.Running, o.RootHash)
 		return ctrl.Result{RequeueAfter: r.Timing.Observe}, r.observed(ctx, m, o, store.Secrets.TrustGeneration, c.Status.Run)
@@ -275,21 +257,15 @@ func (r *MachineReconciler) observe(ctx context.Context, m *v1.Machine) (ctrl.Re
 	// The node said over an unverified connection that it runs in maintenance mode, which anyone
 	// at the address can say. node.Install pins the node's fingerprint with sdk.DialMaintenance
 	// and records it before it sends anything.
-	return r.maintenance(ctx, m, f, store, cert)
+	return r.maintenance(ctx, m, &c, store, cert)
 }
 
-// maintenance installs the node that waits in maintenance mode, unless its fleet or cluster is
-// paused.
-func (r *MachineReconciler) maintenance(ctx context.Context, m *v1.Machine, f *v1.Fleet, store *secretstore.Store, cert *tls.Certificate) (ctrl.Result, error) {
+// maintenance installs the node that waits in maintenance mode, unless its cluster is paused.
+func (r *MachineReconciler) maintenance(ctx context.Context, m *v1.Machine, c *v1.Cluster, store *secretsourcekube.Store, cert *tls.Certificate) (ctrl.Result, error) {
 	key := client.ObjectKeyFromObject(m)
 	again := ctrl.Result{RequeueAfter: r.Timing.Retry}
-	var c v1.Cluster
-	err := r.Client.Get(ctx, client.ObjectKey{Namespace: m.Namespace, Name: m.Labels[v1.LabelCluster]}, &c)
-	if err != nil && !apierrors.IsNotFound(err) {
-		return ctrl.Result{}, err
-	}
-	if f.Spec.Paused || c.Spec.Paused {
-		const msg = "the node waits in maintenance mode; its fleet or cluster is paused, so the controller does not install it"
+	if c.Spec.Paused {
+		const msg = "the node waits in maintenance mode; its cluster is paused, so the controller does not install it"
 		return again, r.setStatus(ctx, key, func(m *v1.Machine) {
 			m.Status.Phase = v1.MachineMaintenance
 			condition(m, v1.ConditionAddressKnown, metav1.ConditionTrue, ReasonAddress, "the machine has an address")
@@ -297,29 +273,30 @@ func (r *MachineReconciler) maintenance(ctx context.Context, m *v1.Machine, f *v
 			condition(m, v1.ConditionReady, metav1.ConditionFalse, ReasonPaused, msg)
 		})
 	}
-	objs, err := kube.List(ctx, r.Client, m.Namespace)
+	objs, err := kube.List(ctx, r.Client, m.Namespace, c.Name)
 	if err != nil {
-		return ctrl.Result{}, err
+		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	// A node is installed with the image its pool's pin names, or the tag's while none.
+	objs.Cluster = *c
 	pinned(&objs)
-	set, err := objs.Build(ctx, fleet.Options{})
+	fc, err := objs.Build(ctx, fleet.Options{})
 	if err != nil {
-		return again, r.installFailed(ctx, m, &node.Error{Reason: ReasonBuildFailed, Message: "the namespace's objects build no fleet: " + err.Error()})
+		return again, r.installFailed(ctx, m, &node.Error{Reason: ReasonBuildFailed, Message: "the cluster's objects do not build it: " + err.Error()})
 	}
-	fc, err := set.NodeCluster(m.Name)
-	if err != nil {
-		return ctrl.Result{RequeueAfter: r.Timing.Observe}, r.installFailed(ctx, m, &node.Error{Reason: ReasonNotInCluster, Permanent: true, Message: err.Error()})
+	if fc.Pool(m.Name) == nil {
+		return ctrl.Result{RequeueAfter: r.Timing.Observe}, r.installFailed(ctx, m, &node.Error{Reason: ReasonNotInCluster, Permanent: true,
+			Message: fmt.Sprintf("the machine is no node of cluster %s", c.Name)})
 	}
 	ictx, cancel := context.WithTimeout(ctx, r.Timing.Install)
 	defer cancel()
 	err = node.Install(ictx, node.InstallRequest{
 		Address: m.Spec.Address, Node: m.Name,
-		Cluster: deliver.NewCluster(set, fc, nil, secretsourcekube.New(ctx, r.SecretReader, m.Namespace)),
+		Cluster: deliver.NewCluster(fc, nil, secretsourcekube.New(ctx, r.SecretReader, m.Namespace)),
 		Secrets: store.Secrets, Certificate: cert,
 		Fingerprint: m.Spec.Fingerprint, DialTimeout: r.Timing.Call,
 		Pinned:  func(ctx context.Context, fp string) error { return r.pinned(ctx, m, fp) },
-		Recheck: func(ctx context.Context) error { return store.Unchanged(ctx, r.SecretReader, f) },
+		Recheck: func(ctx context.Context) error { return store.Unchanged(ctx, r.SecretReader, c) },
 		Warn: func(w string) {
 			r.Recorder.Eventf(m, nil, corev1.EventTypeWarning, "InstallWarning", "Install", "%s", w)
 		},
@@ -413,18 +390,6 @@ func (r *MachineReconciler) backoff(m *v1.Machine, typ, reason string) time.Dura
 		return r.Timing.Retry
 	}
 	return min(max(time.Since(c.LastTransitionTime.Time), r.Timing.Retry), max(r.Timing.Observe, r.Timing.Retry))
-}
-
-// fleet is the one Fleet of the namespace; without one, msg says why.
-func (r *MachineReconciler) fleet(ctx context.Context, ns string) (f *v1.Fleet, msg string, err error) {
-	var l v1.FleetList
-	if err := r.Client.List(ctx, &l, client.InNamespace(ns)); err != nil {
-		return nil, "", err
-	}
-	if len(l.Items) != 1 {
-		return nil, fmt.Sprintf("the namespace holds %d Fleets; a namespace holds exactly one", len(l.Items)), nil
-	}
-	return &l.Items[0], "", nil
 }
 
 // observed writes what the installed node reported. store is the secrets store's trust

@@ -96,35 +96,42 @@ func roundTrip(t *testing.T, obj, got client.Object, spec func(client.Object) an
 	}
 }
 
-func TestFleetRoundTrips(t *testing.T) {
-	f := &v1.Fleet{
-		ObjectMeta: meta("site-a"),
-		Spec: v1.FleetSpec{
-			Images: map[string]v1.Image{
-				"node-metal": {Source: v1.ImageSource{OCI: "registry.site.local/chalkos/node-metal@sha256:00"}},
-			},
-			Files:          []v1.File{{MachineConfigRef: v1.LocalRef{Name: "site"}}},
-			Secrets:        &v1.SecretsSource{SecretRef: v1.LocalRef{Name: "site-a-secrets"}},
-			RotationPolicy: &v1.RotationPolicy{Auto: true},
-			Paused:         true,
-		},
-	}
-	roundTrip(t, f, &v1.Fleet{}, func(o client.Object) any { return o.(*v1.Fleet).Spec })
-}
-
 func TestClusterRoundTrips(t *testing.T) {
 	stop := true
 	c := &v1.Cluster{
 		ObjectMeta: meta("prod"),
 		Spec: v1.ClusterSpec{
-			Flavor:    "kubernetes",
-			DependsOn: []v1.LocalRef{{Name: "edge"}},
-			Files:     []v1.File{{MachineConfigRef: v1.LocalRef{Name: "prod-cluster"}}},
-			Rollout:   &v1.Rollout{MaxUnavailable: 1, StopOnFailure: &stop, Trial: "10m"},
-			Paused:    true,
+			Flavor: "kubernetes",
+			Images: map[string]v1.Image{
+				"node-metal": {Source: v1.ImageSource{OCI: "registry.site.local/chalkos/node-metal@sha256:00"}},
+			},
+			Files:          []v1.File{{MachineConfigRef: v1.LocalRef{Name: "prod-cluster"}}},
+			Secrets:        &v1.SecretsSource{SecretRef: v1.LocalRef{Name: "prod-secrets"}},
+			Rollout:        &v1.Rollout{MaxUnavailable: 1, StopOnFailure: &stop, Trial: "10m"},
+			RotationPolicy: &v1.RotationPolicy{Auto: true},
+			Paused:         true,
 		},
 	}
 	roundTrip(t, c, &v1.Cluster{}, func(o client.Object) any { return o.(*v1.Cluster).Spec })
+
+	// The status subresource takes the pinned images and the trust.
+	ctx := context.Background()
+	at := metav1.NewTime(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
+	c.Status = v1.ClusterStatus{
+		Images: map[string]v1.ResolvedImage{"node-metal": {Reference: "registry.site.local/chalkos/node-metal:v1", Digest: "sha256:00", ResolvedAt: &at}},
+		Trust: &v1.ClusterTrust{Generation: 3, CAFingerprints: []string{"aa"},
+			Expiries: []v1.CAExpiry{{Target: "prod/ca", NotAfter: at, RenewAt: at}}},
+	}
+	if err := k8sClient.Status().Update(ctx, c); err != nil {
+		t.Fatalf("update the status: %v", err)
+	}
+	var got v1.Cluster
+	if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(c), &got); err != nil {
+		t.Fatal(err)
+	}
+	if !equality.Semantic.DeepEqual(got.Status.Images, c.Status.Images) || !equality.Semantic.DeepEqual(got.Status.Trust, c.Status.Trust) {
+		t.Fatalf("status did not round-trip: %+v", got.Status)
+	}
 }
 
 func TestMachinePoolRoundTrips(t *testing.T) {
@@ -170,7 +177,8 @@ func TestMachineRoundTrips(t *testing.T) {
 	m := &v1.Machine{
 		ObjectMeta: meta("prod-workers-7xk2p"),
 		Spec: v1.MachineSpec{
-			PoolRef: v1.LocalRef{Name: "prod-workers"},
+			ClusterRef: v1.LocalRef{Name: "prod"},
+			PoolRef:    v1.LocalRef{Name: "prod-workers"},
 			MachineSettings: v1.MachineSettings{
 				Address: "10.244.3.17",
 				Facts:   raw(`{"rootDisk":"/dev/vda","disks":["/dev/vdb","/dev/vdc"],"gpu":{"count":2}}`),
@@ -241,12 +249,13 @@ func TestValidationRefuses(t *testing.T) {
 		{"a template document without metadata", pool(func(p *v1.MachinePool) {
 			p.Spec.NodeTemplate = []v1.TemplateDocument{doc(t, `{"apiVersion":"chalkos.dev/v1alpha1","kind":"Node"}`)}
 		}), "spec.nodeTemplate[0].metadata"},
-		{"a machine without poolRef", &v1.Machine{ObjectMeta: meta("m")}, "spec.poolRef.name"},
+		{"a machine without poolRef", &v1.Machine{ObjectMeta: meta("m"), Spec: v1.MachineSpec{ClusterRef: v1.LocalRef{Name: "prod"}}}, "spec.poolRef.name"},
+		{"a machine without clusterRef", &v1.Machine{ObjectMeta: meta("m"), Spec: v1.MachineSpec{PoolRef: v1.LocalRef{Name: "pool"}}}, "spec.clusterRef.name"},
 		{"a MachineConfig without documents", &v1.MachineConfig{ObjectMeta: meta("empty")}, "spec.documents"},
-		{"an image without a reference", &v1.Fleet{ObjectMeta: meta("noref"), Spec: v1.FleetSpec{Images: map[string]v1.Image{
+		{"an image without a reference", &v1.Cluster{ObjectMeta: meta("noref"), Spec: v1.ClusterSpec{Images: map[string]v1.Image{
 			"a": {},
 		}}}, "spec.images.a.source.oci"},
-		{"secrets without a Secret", &v1.Fleet{ObjectMeta: meta("secrets"), Spec: v1.FleetSpec{Secrets: &v1.SecretsSource{}}},
+		{"secrets without a Secret", &v1.Cluster{ObjectMeta: meta("secrets"), Spec: v1.ClusterSpec{Secrets: &v1.SecretsSource{}}},
 			"spec.secrets.secretRef.name"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -259,5 +268,19 @@ func TestValidationRefuses(t *testing.T) {
 				t.Fatalf("got %v, want an invalid error that names %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// TestMachineClusterRefIsImmutable refuses to move a Machine to another cluster.
+func TestMachineClusterRefIsImmutable(t *testing.T) {
+	ctx := context.Background()
+	m := &v1.Machine{ObjectMeta: meta("moved"), Spec: v1.MachineSpec{ClusterRef: v1.LocalRef{Name: "prod"}, PoolRef: v1.LocalRef{Name: "pool"}}}
+	if err := k8sClient.Create(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = k8sClient.Delete(ctx, m) })
+	m.Spec.ClusterRef.Name = "edge"
+	if err := k8sClient.Update(ctx, m); !apierrors.IsInvalid(err) || !strings.Contains(err.Error(), "clusterRef is immutable") {
+		t.Fatalf("update = %v, want clusterRef is immutable", err)
 	}
 }

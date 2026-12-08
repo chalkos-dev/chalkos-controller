@@ -20,16 +20,15 @@ import (
 // otherRootHash is the root hash of a pool's image that no test node runs.
 var otherRootHash = strings.Repeat("cd", 32)
 
-// installFleet creates in ns the fleet of the cluster c whose pool p runs the image tag and
-// lists n1 with settings, whose secrets are secrets, and whose Fleet is paused when paused.
-func installFleet(t *testing.T, ns, tag string, secrets clustersecrets.Secrets, settings v1.MachineSettings, paused bool) {
+// installCluster creates in ns the cluster c whose pool p runs the image tag and lists n1 with
+// settings, whose secrets are secrets, and which is paused when paused.
+func installCluster(t *testing.T, ns, tag string, secrets clustersecrets.Secrets, settings v1.MachineSettings, paused bool) {
 	t.Helper()
-	f := withStore(&v1.Fleet{ObjectMeta: metav1.ObjectMeta{Name: "f"}, Spec: v1.FleetSpec{
+	c := withStore(&v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "c"}, Spec: v1.ClusterSpec{
 		Images: map[string]v1.Image{"img": {Source: v1.ImageSource{OCI: tag}}}, Files: ref("sys"), Paused: paused,
 	}}, "site-secrets")
 	create(t, ns,
-		storeSecret(t, "site-secrets", secrets), f,
-		&v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "c"}},
+		storeSecret(t, "site-secrets", secrets), c,
 		machineConfig("sys", nodetest.SystemDisk+"---\n"+nodetest.Network),
 		&v1.MachinePool{ObjectMeta: metav1.ObjectMeta{Name: "p"}, Spec: v1.MachinePoolSpec{
 			ClusterRef: v1.LocalRef{Name: "c"}, ImageName: "img", Machines: map[string]v1.MachineSettings{"n1": settings},
@@ -46,7 +45,7 @@ func TestInstallFromMaintenance(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
 	tag, digest := nodetest.Image(t, otherRootHash)
 	maint, installs := nodetest.Maintenance(t, secrets)
-	installFleet(t, ns, tag, secrets, v1.MachineSettings{Address: maint.Addr}, false)
+	installCluster(t, ns, tag, secrets, v1.MachineSettings{Address: maint.Addr}, false)
 	eventually(t, func() error {
 		return machine(t, ns, "n1", func(m *v1.Machine) error {
 			if m.Status.Phase != v1.MachineInstalling || m.Status.OS == nil || m.Status.OS.Fingerprint != maint.Fingerprint {
@@ -59,7 +58,7 @@ func TestInstallFromMaintenance(t *testing.T) {
 	if h.GetSource().GetOci().GetReference() != digest || h.GetInPlace() == nil {
 		t.Errorf("install header: source %v, target %v", h.GetSource(), h.GetTarget())
 	}
-	cert, err := pki.VerifyNode(string(h.GetNodeCertificate()), string(h.GetNodeKey()), secrets.OSCA.Certificate, time.Now())
+	cert, err := pki.VerifyNode(string(h.GetNodeCertificate()), string(h.GetNodeKey()), secrets.CA.Current.Certificate, time.Now())
 	if err != nil || cert.Leaf.Subject.CommonName != "n1" {
 		t.Errorf("node certificate: %v", err)
 	}
@@ -80,7 +79,7 @@ func TestInstallFromMaintenance(t *testing.T) {
 			return condition(m.Status.Conditions, v1.ConditionInstalled, metav1.ConditionFalse, controllers.ReasonRebooting)
 		})
 	})
-	installed := nodetest.Installed(t, secrets, "c", "n1")
+	installed := nodetest.Installed(t, secrets, "n1")
 	update(t, ns, "p", &v1.MachinePool{}, func(p *v1.MachinePool) { p.Spec.Machines["n1"] = v1.MachineSettings{Address: installed.Addr} })
 	eventually(t, func() error {
 		return machine(t, ns, "n1", func(m *v1.Machine) error {
@@ -100,7 +99,7 @@ func TestPresetFingerprint(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
 	tag, _ := nodetest.Image(t, otherRootHash)
 	maint, installs := nodetest.Maintenance(t, secrets)
-	installFleet(t, ns, tag, secrets, v1.MachineSettings{Address: maint.Addr, Fingerprint: strings.Repeat("00", 32)}, false)
+	installCluster(t, ns, tag, secrets, v1.MachineSettings{Address: maint.Addr, Fingerprint: strings.Repeat("00", 32)}, false)
 	eventually(t, func() error {
 		return machine(t, ns, "n1", func(m *v1.Machine) error {
 			if m.Status.Phase != v1.MachineFailed || (m.Status.OS != nil && m.Status.OS.Fingerprint != "") {
@@ -123,13 +122,13 @@ func TestPresetFingerprint(t *testing.T) {
 	})
 }
 
-// TestPausedFleetInstallsNothing leaves a node of a paused fleet in maintenance mode.
-func TestPausedFleetInstallsNothing(t *testing.T) {
+// TestPausedClusterInstallsNothing leaves a node of a paused cluster in maintenance mode.
+func TestPausedClusterInstallsNothing(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
 	tag, _ := nodetest.Image(t, otherRootHash)
 	maint, installs := nodetest.Maintenance(t, secrets)
-	installFleet(t, ns, tag, secrets, v1.MachineSettings{Address: maint.Addr}, true)
+	installCluster(t, ns, tag, secrets, v1.MachineSettings{Address: maint.Addr}, true)
 	eventually(t, func() error {
 		return machine(t, ns, "n1", func(m *v1.Machine) error {
 			if m.Status.Phase != v1.MachineMaintenance {
@@ -150,7 +149,7 @@ func TestAChangedFingerprintIsRecorded(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
 	tag, _ := nodetest.Image(t, otherRootHash)
 	maint, installs := nodetest.Maintenance(t, secrets)
-	installFleet(t, ns, tag, secrets, v1.MachineSettings{Address: maint.Addr}, false)
+	installCluster(t, ns, tag, secrets, v1.MachineSettings{Address: maint.Addr}, false)
 	eventually(t, func() error {
 		return machine(t, ns, "n1", func(m *v1.Machine) error {
 			if m.Status.OS == nil || m.Status.OS.Fingerprint != maint.Fingerprint {

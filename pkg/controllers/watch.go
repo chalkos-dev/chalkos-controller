@@ -21,7 +21,7 @@ import (
 var specChanged = builder.WithPredicates(predicate.GenerationChangedPredicate{})
 
 // machineChanged passes a change of a Machine's spec or of its owner references: whether a pool
-// owns a Machine decides whether the fleet reads it as a document of its own.
+// owns a Machine decides whether its cluster reads it as a document of its own.
 var machineChanged = builder.WithPredicates(machinePredicate)
 
 // machinePredicate is the predicate of machineChanged.
@@ -49,19 +49,23 @@ func inNamespace(c client.Client, newList func() client.ObjectList) handler.Even
 	})
 }
 
+// clusterOf maps a MachinePool or a Machine to a request for the Cluster its spec.clusterRef
+// names. An update maps the object before and after it, so a pool moved to another cluster
+// reconciles both.
+func clusterOf(_ context.Context, o client.Object) []reconcile.Request {
+	var name string
+	switch o := o.(type) {
+	case *v1.MachinePool:
+		name = o.Spec.ClusterRef.Name
+	case *v1.Machine:
+		name = o.Spec.ClusterRef.Name
+	}
+	if name == "" {
+		return nil
+	}
+	return []reconcile.Request{{NamespacedName: client.ObjectKey{Namespace: o.GetNamespace(), Name: name}}}
+}
+
 // specOrAnnotations passes a change of an object's spec or its annotations, which ask the
 // controller for something, as to abandon a run.
 var specOrAnnotations = predicate.Or[client.Object](predicate.GenerationChangedPredicate{}, predicate.AnnotationChangedPredicate{})
-
-// namespaceWatches has the builder watch every fleet kind of a namespace through h: a change of
-// any of them can change the namespace's fleet. fleets and machines pass the Fleet and Machine
-// changes to watch.
-func namespaceWatches(b *builder.Builder, h handler.EventHandler, fleets, machines predicate.Predicate) *builder.Builder {
-	return b.
-		Watches(&v1.Fleet{}, h, builder.WithPredicates(fleets)).
-		Watches(&v1.Cluster{}, h, builder.WithPredicates(specOrAnnotations)).
-		Watches(&v1.MachinePool{}, h, specChanged).
-		Watches(&v1.Machine{}, h, builder.WithPredicates(machines)).
-		// A MachineConfig has no status, so each change is one of its documents.
-		Watches(&v1.MachineConfig{}, h)
-}

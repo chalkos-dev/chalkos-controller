@@ -19,12 +19,12 @@ func TestRunPrintsVersion(t *testing.T) {
 	}
 }
 
-func TestSchemeHasFleetKinds(t *testing.T) {
+func TestSchemeHasTheKinds(t *testing.T) {
 	s, err := newScheme()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []string{"Fleet", "Cluster", "MachinePool", "Machine", "MachineConfig"} {
+	for _, kind := range []string{"Cluster", "MachinePool", "Machine", "MachineConfig"} {
 		if !s.Recognizes(fleetv1alpha1.GroupVersion.WithKind(kind)) {
 			t.Errorf("the scheme lacks %s", kind)
 		}

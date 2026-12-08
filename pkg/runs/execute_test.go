@@ -207,7 +207,7 @@ var (
 )
 
 // An upgrade plans each node onto its pool's image in the registry, which the node pulls, and
-// delivers the fleet documents' config with it; the encrypted volume the config adds gets the
+// delivers the cluster documents' config with it; the encrypted volume the config adds gets the
 // node's recovery key from the secrets store as its fallback.
 func TestPlanUpgradeFromThePoolsImage(t *testing.T) {
 	secrets := nodetest.Secrets(t, "lab")
