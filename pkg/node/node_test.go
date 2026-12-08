@@ -4,11 +4,19 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	"github.com/chalkos-dev/chalkos/pkg/clustersecrets"
+	"github.com/chalkos-dev/chalkos/pkg/fleet"
+	"github.com/chalkos-dev/chalkos/pkg/fleet/kube"
+	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
+	"github.com/chalkos-dev/chalkos/pkg/pki"
 	"github.com/chalkos-dev/chalkos/pkg/sdk"
+	"github.com/chalkos-dev/chalkos/pkg/sdk/deliver"
 
 	"github.com/chalkos-dev/chalkos-controller/pkg/node"
 	"github.com/chalkos-dev/chalkos-controller/pkg/node/nodetest"
@@ -91,5 +99,185 @@ func TestObserveASilentNode(t *testing.T) {
 	}
 	if took := time.Since(start); took > 5*time.Second {
 		t.Errorf("Observe took %s with a deadline of 200ms", took)
+	}
+}
+
+// lab is the fleet of the cluster c, whose pool p runs the image ref and lists n1 at addr, with
+// n1's own documents docs.
+func lab(t *testing.T, ref, addr, docs string) *deliver.Cluster {
+	t.Helper()
+	objs := kube.Objects{
+		Fleets:   []v1.Fleet{{ObjectMeta: metav1.ObjectMeta{Name: "f"}, Spec: v1.FleetSpec{Images: map[string]v1.Image{"img": {Source: v1.ImageSource{OCI: ref}}}}}},
+		Clusters: []v1.Cluster{{ObjectMeta: metav1.ObjectMeta{Name: "c"}}},
+		MachinePools: []v1.MachinePool{{ObjectMeta: metav1.ObjectMeta{Name: "p"}, Spec: v1.MachinePoolSpec{
+			ClusterRef: v1.LocalRef{Name: "c"}, ImageName: "img",
+			Machines: map[string]v1.MachineSettings{"n1": {Address: addr, Files: []v1.File{{MachineConfigRef: v1.LocalRef{Name: "n1"}}}}},
+		}}},
+		MachineConfigs: []v1.MachineConfig{{ObjectMeta: metav1.ObjectMeta{Name: "n1"}, Spec: v1.MachineConfigSpec{Documents: docs}}},
+	}
+	set, err := objs.Build(t.Context(), fleet.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fc, err := set.Cluster("c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return deliver.NewCluster(set, fc, nil, nil)
+}
+
+// request is an install of n1 at addr, pinned on first use unless fingerprint is set, whose
+// Pinned records the fingerprint and fails the test when the node got an install by then.
+func request(t *testing.T, secrets clustersecrets.Secrets, c *deliver.Cluster, addr, fingerprint string, installs *nodetest.Installs, pinned *string) node.InstallRequest {
+	return node.InstallRequest{
+		Address: addr, Node: "n1", Cluster: c, Secrets: secrets, Certificate: admin(t, secrets),
+		Fingerprint: fingerprint, DialTimeout: 5 * time.Second,
+		Pinned: func(_ context.Context, fp string) error {
+			if len(installs.Headers()) != 0 {
+				t.Error("pinned after the node got the install")
+			}
+			*pinned = fp
+			return nil
+		},
+		Recheck: func(context.Context) error { return nil },
+	}
+}
+
+const docs = nodetest.SystemDisk + "---\n" + nodetest.Network
+
+// TestInstallPinsTheFirstFingerprint trusts the certificate the node presents first, says so
+// before the node gets anything, and sends the pool's image by digest and n1's config.
+func TestInstallPinsTheFirstFingerprint(t *testing.T) {
+	secrets := nodetest.Secrets(t, "c")
+	tag, digest := nodetest.Image(t, strings.Repeat("cd", 32))
+	n, installs := nodetest.Maintenance(t, secrets)
+	var pinned string
+	if err := node.Install(t.Context(), request(t, secrets, lab(t, tag, n.Addr, docs), n.Addr, "", installs, &pinned)); err != nil {
+		t.Fatal(err)
+	}
+	if pinned != n.Fingerprint {
+		t.Errorf("pinned %q, want %q", pinned, n.Fingerprint)
+	}
+	h := installs.Headers()
+	if len(h) != 1 || h[0].GetSource().GetOci().GetReference() != digest || h[0].GetInPlace() == nil || !strings.Contains(h[0].GetConfig(), `"kind":"Network"`) {
+		t.Fatalf("installs = %v", h)
+	}
+	cert, err := pki.VerifyNode(string(h[0].GetNodeCertificate()), string(h[0].GetNodeKey()), secrets.OSCA.Certificate, time.Now())
+	if err != nil || cert.Leaf.Subject.CommonName != "n1" {
+		t.Errorf("node certificate: %v, %v", cert, err)
+	}
+}
+
+// TestInstallTheRunningImageInPlace installs a node that runs the pool's image already with that
+// image, without a pull.
+func TestInstallTheRunningImageInPlace(t *testing.T) {
+	secrets := nodetest.Secrets(t, "c")
+	tag, _ := nodetest.Image(t, nodetest.RootHash)
+	n, installs := nodetest.Maintenance(t, secrets)
+	var pinned string
+	if err := node.Install(t.Context(), request(t, secrets, lab(t, tag, n.Addr, docs), n.Addr, "", installs, &pinned)); err != nil {
+		t.Fatal(err)
+	}
+	h := installs.Headers()
+	if len(h) != 1 || h[0].GetSource() != nil || h[0].GetInPlace() == nil {
+		t.Fatalf("installs = %v", h)
+	}
+}
+
+// TestInstallOntoTheInstallersDisk installs the pool's image by digest onto the system disk the
+// config names, from a node that runs the installer.
+func TestInstallOntoTheInstallersDisk(t *testing.T) {
+	secrets := nodetest.Secrets(t, "c")
+	tag, digest := nodetest.Image(t, strings.Repeat("cd", 32))
+	n, installs := nodetest.Installer(t, secrets)
+	var pinned string
+	if err := node.Install(t.Context(), request(t, secrets, lab(t, tag, n.Addr, docs), n.Addr, "", installs, &pinned)); err != nil {
+		t.Fatal(err)
+	}
+	h := installs.Headers()
+	if len(h) != 1 || h[0].GetSource().GetOci().GetReference() != digest || h[0].GetDisk().GetSerial() != "chalk-target" {
+		t.Fatalf("installs = %v", h)
+	}
+}
+
+// TestInstallTakesAPresetFingerprint installs a node whose fingerprint the operator wrote down in
+// any form the console shows, and refuses another before the node gets anything.
+func TestInstallTakesAPresetFingerprint(t *testing.T) {
+	secrets := nodetest.Secrets(t, "c")
+	tag, _ := nodetest.Image(t, strings.Repeat("cd", 32))
+	n, installs := nodetest.Maintenance(t, secrets)
+	c := lab(t, tag, n.Addr, docs)
+	var pinned string
+	err := node.Install(t.Context(), request(t, secrets, c, n.Addr, strings.Repeat("00", 32), installs, &pinned))
+	var e *node.Error
+	if !errors.As(err, &e) || e.Reason != node.ReasonFingerprintMismatch || !e.Permanent || pinned != "" || len(installs.Headers()) != 0 {
+		t.Fatalf("install with another fingerprint = %v, pinned %q, %d installs", err, pinned, len(installs.Headers()))
+	}
+	if err := node.Install(t.Context(), request(t, secrets, c, n.Addr, "SHA256:"+strings.ToUpper(n.Fingerprint), installs, &pinned)); err != nil {
+		t.Fatal(err)
+	}
+	if len(installs.Headers()) != 1 {
+		t.Errorf("%d installs, want 1", len(installs.Headers()))
+	}
+}
+
+// TestInstallRefusesConfigTheImageRefuses refuses for good a config its image refuses, without a
+// Secret's value in the message, and sends nothing.
+func TestInstallRefusesConfigTheImageRefuses(t *testing.T) {
+	secrets := nodetest.Secrets(t, "c")
+	tag, _ := nodetest.Image(t, strings.Repeat("cd", 32))
+	n, installs := nodetest.Maintenance(t, secrets)
+	refused := nodetest.SystemDisk + "---\napiVersion: chalkos.dev/v1alpha1\nkind: Host\nmetadata: {name: default}\nspec: {hostname: \"Not A Hostname s3cret-value\"}\n---\n" +
+		"apiVersion: chalkos.dev/v1alpha1\nkind: Secret\nmetadata: {name: k}\nspec: {data: {v: s3cret-value}}\n"
+	var pinned string
+	err := node.Install(t.Context(), request(t, secrets, lab(t, tag, n.Addr, refused), n.Addr, "", installs, &pinned))
+	var e *node.Error
+	if !errors.As(err, &e) || e.Reason != node.ReasonConfigRefused || !e.Permanent || len(installs.Headers()) != 0 {
+		t.Fatalf("install = %v, %d installs", err, len(installs.Headers()))
+	}
+	if strings.Contains(e.Error(), "s3cret-value") {
+		t.Errorf("message %q carries the Secret's value", e.Error())
+	}
+}
+
+// TestInstallRefusesAPasswordFallback refuses a config whose storage falls back to a password,
+// which the controller cannot ask for.
+func TestInstallRefusesAPasswordFallback(t *testing.T) {
+	secrets := nodetest.Secrets(t, "c")
+	tag, _ := nodetest.Image(t, strings.Repeat("cd", 32))
+	n, installs := nodetest.Maintenance(t, secrets)
+	password := "apiVersion: storage.chalkos.dev/v1alpha1\nkind: SystemDisk\nmetadata: {name: system}\nspec: {disk: {serial: chalk-target}, encryption: {fallback: password}}\n"
+	var pinned string
+	err := node.Install(t.Context(), request(t, secrets, lab(t, tag, n.Addr, password), n.Addr, "", installs, &pinned))
+	var e *node.Error
+	if !errors.As(err, &e) || e.Reason != node.ReasonPasswordFallback || !e.Permanent || len(installs.Headers()) != 0 {
+		t.Fatalf("install = %v, %d installs", err, len(installs.Headers()))
+	}
+}
+
+// TestInstallStopsWhenTheStoreMovedOn sends nothing when the recheck refuses.
+func TestInstallStopsWhenTheStoreMovedOn(t *testing.T) {
+	secrets := nodetest.Secrets(t, "c")
+	tag, _ := nodetest.Image(t, strings.Repeat("cd", 32))
+	n, installs := nodetest.Maintenance(t, secrets)
+	var pinned string
+	r := request(t, secrets, lab(t, tag, n.Addr, docs), n.Addr, "", installs, &pinned)
+	r.Recheck = func(context.Context) error { return errors.New("the secrets store moved on") }
+	err := node.Install(t.Context(), r)
+	var e *node.Error
+	if !errors.As(err, &e) || e.Reason != node.ReasonStoreChanged || e.Permanent || len(installs.Headers()) != 0 {
+		t.Fatalf("install = %v, %d installs", err, len(installs.Headers()))
+	}
+}
+
+// TestInstallUnreachable is a passing failure.
+func TestInstallUnreachable(t *testing.T) {
+	secrets := nodetest.Secrets(t, "c")
+	tag, _ := nodetest.Image(t, strings.Repeat("cd", 32))
+	var pinned string
+	err := node.Install(t.Context(), request(t, secrets, lab(t, tag, "127.0.0.1:1", nodetest.SystemDisk), "127.0.0.1:1", "", &nodetest.Installs{}, &pinned))
+	var e *node.Error
+	if !errors.As(err, &e) || e.Reason != node.ReasonUnreachable || e.Permanent {
+		t.Fatalf("install = %v", err)
 	}
 }

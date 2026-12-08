@@ -1,0 +1,228 @@
+package node
+
+import (
+	"cmp"
+	"context"
+	"crypto/tls"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/chalkos-dev/chalkos/pkg/clustersecrets"
+	"github.com/chalkos-dev/chalkos/pkg/config"
+	"github.com/chalkos-dev/chalkos/pkg/pki"
+	"github.com/chalkos-dev/chalkos/pkg/sdk"
+	"github.com/chalkos-dev/chalkos/pkg/sdk/deliver"
+	"github.com/chalkos-dev/chalkos/pkg/sdk/flavor"
+	"github.com/chalkos-dev/chalkos/pkg/storage"
+)
+
+// Reasons of an install that did not happen.
+const (
+	// ReasonUnreachable: the node does not answer.
+	ReasonUnreachable = "Unreachable"
+	// ReasonNormalMode: the node answered in normal mode, as after it rebooted into an install.
+	ReasonNormalMode = "NormalMode"
+	// ReasonFingerprintMismatch: the node presents another certificate than spec.fingerprint names.
+	ReasonFingerprintMismatch = "FingerprintMismatch"
+	// ReasonOSCARefused: the node's image, or the pool's, trusts another OS CA than the store's.
+	ReasonOSCARefused = "OSCARefused"
+	// ReasonNameNotIssuable: the machine's name is retired, or its cutoff lies ahead.
+	ReasonNameNotIssuable = "NameNotIssuable"
+	// ReasonConfigFailed: the node's config does not build.
+	ReasonConfigFailed = "ConfigFailed"
+	// ReasonImageUnreadable: the pool's image cannot be read from its registry.
+	ReasonImageUnreadable = "ImageUnreadable"
+	// ReasonPlatformMismatch: the node runs an image of another platform than its pool's image.
+	ReasonPlatformMismatch = "PlatformMismatch"
+	// ReasonSecretsMissing: the pool's image declares materials the store lacks.
+	ReasonSecretsMissing = "SecretsMissing"
+	// ReasonConfigRefused: the pool's image refuses the node's config.
+	ReasonConfigRefused = "ConfigRefused"
+	// ReasonPasswordFallback: the node's storage falls back to a password, which the controller
+	// cannot ask for.
+	ReasonPasswordFallback = "PasswordFallback"
+	// ReasonStoreChanged: the secrets store moved on while the install was prepared.
+	ReasonStoreChanged = "StoreChanged"
+	// ReasonInstallFailed: the node failed the install; running it again continues it.
+	ReasonInstallFailed = "InstallFailed"
+)
+
+// Error is an install that did not happen. Its message carries no Secret value of the node's
+// config. A Permanent one stands until the fleet's objects or the machine change; the others may
+// pass when tried again.
+type Error struct {
+	Reason    string
+	Permanent bool
+	Message   string
+}
+
+func (e *Error) Error() string { return e.Message }
+
+// InstallRequest is the install of a node that waits in maintenance mode.
+type InstallRequest struct {
+	// Address is where the node's chalkd answers, and Node the machine's name.
+	Address, Node string
+	// Cluster is the node's cluster of the fleet, whose images and documents the install takes.
+	Cluster *deliver.Cluster
+	// Secrets are the secrets store's, and Certificate an admin certificate of their OS CA.
+	Secrets     clustersecrets.Secrets
+	Certificate *tls.Certificate
+	// Fingerprint, when set, is the only certificate fingerprint the node may present; empty
+	// trusts the certificate it presents first.
+	Fingerprint string
+	// DialTimeout bounds reaching the node; zero leaves it to ctx.
+	DialTimeout time.Duration
+	// Pinned hears the fingerprint the install is pinned to before the node gets anything; its
+	// error stops the install and is returned as it is.
+	Pinned func(ctx context.Context, fingerprint string) error
+	// Recheck refuses the install just before it is sent, as when the secrets store moved on.
+	Recheck func(ctx context.Context) error
+	// Warn, when set, hears the warnings of the install's preflight.
+	Warn func(warning string)
+}
+
+// Install installs the node from maintenance mode, as chalkctl install --insecure does, or as
+// with --fingerprint when r.Fingerprint is set: it pins the connection to the certificate the
+// node presents, checks the node's config against the pool's image and sends the install over
+// that connection alone. A node that runs the installer installs the pool's image by digest onto
+// the system disk its config names. One that runs an image installs in place: with that image
+// when it is the pool's, without a pull, else with the pool's image by digest. A failure before
+// Pinned's or the node's is an *Error.
+//
+// The node's answer that it waits in maintenance mode comes over a connection nobody verified:
+// whoever answers at the address can give it. Install therefore sends nothing before Pinned has
+// recorded the fingerprint of the certificate the connection is pinned to.
+func Install(ctx context.Context, r InstallRequest) error {
+	var docs []config.Document
+	fail := func(reason string, permanent bool, err error) error {
+		return &Error{Reason: reason, Permanent: permanent, Message: scrub(err.Error(), docs)}
+	}
+	now := time.Now()
+	if err := sdk.IssuableName(r.Secrets, r.Node, now); err != nil {
+		return fail(ReasonNameNotIssuable, true, err)
+	}
+	dctx, cancel := ctx, context.CancelFunc(func() {})
+	if r.DialTimeout > 0 {
+		dctx, cancel = context.WithTimeout(ctx, r.DialTimeout)
+	}
+	conn, info, fp, err := sdk.DialMaintenance(dctx, r.Address, sdk.Trust{Insecure: true}, r.Certificate)
+	cancel()
+	switch {
+	case errors.Is(err, sdk.ErrInstalled):
+		return fail(ReasonNormalMode, false, fmt.Errorf("the node at %s answers in normal mode", r.Address))
+	case errors.Is(err, sdk.ErrOSCARefused):
+		return fail(ReasonOSCARefused, true, fmt.Errorf("the node at %s runs an image that trusts another OS CA than the secrets store, so it refuses the controller's certificate; build the image again with the store's OS CA", r.Address))
+	case err != nil:
+		return fail(ReasonUnreachable, false, fmt.Errorf("reach %s at %s: %w", r.Node, r.Address, err))
+	}
+	defer conn.Close()
+	if want := pki.NormalizeFingerprint(r.Fingerprint); want != "" && want != fp {
+		return fail(ReasonFingerprintMismatch, true, fmt.Errorf("the node at %s presents a certificate of fingerprint %s, not %s as spec.fingerprint says; a node in maintenance mode makes a new certificate each time it boots, so read the fingerprint off its console again", r.Address, fp, want))
+	}
+	if err := r.Pinned(ctx, fp); err != nil {
+		return err
+	}
+	nc, err := r.Cluster.Config(r.Node)
+	if err != nil {
+		return fail(ReasonConfigFailed, true, err)
+	}
+	a, err := nc.Artifact()
+	if err != nil {
+		return fail(ReasonImageUnreadable, false, fmt.Errorf("read the image %s: %w", nc.ImageOCI, err))
+	}
+	req := sdk.InstallRequest{
+		Node: r.Node, Cluster: deliver.SecretsCluster(r.Cluster, r.Secrets), Secrets: r.Secrets,
+		Flavors: r.Cluster.Flavors(), Now: now, Image: a.Reference, OntoDisk: info.GetInstaller(),
+	}
+	var ct sdk.Contract
+	switch {
+	case info.GetInstaller():
+		ct, err = r.Cluster.ImageContract(r.Node)
+	case hex.EncodeToString(info.GetRootHash()) == a.Header.RootHash:
+		// The node runs the pool's image: it installs that image in place, which needs no pull.
+		req.Image = ""
+		if ct, err = sdk.NodeContract(ctx, conn, r.Cluster.Flavors(), r.Node); err == nil {
+			req.Declarations, err = deliver.NodeDeclarations(r.Cluster, r.Node, ct, "the pool's image")
+		}
+	default:
+		if err = r.Cluster.SamePlatform(r.Node, info.GetPlatform()); err != nil {
+			return fail(ReasonPlatformMismatch, true, err)
+		}
+		ct, err = r.Cluster.ImageContract(r.Node)
+	}
+	if err != nil {
+		return fail(ReasonImageUnreadable, false, err)
+	}
+	warnings, err := deliver.CheckDeclared(r.Cluster, &r.Secrets, cmp.Or(req.Image, a.Reference), ct)
+	if err != nil {
+		return fail(ReasonSecretsMissing, false, err)
+	}
+	for _, w := range warnings {
+		if r.Warn != nil {
+			r.Warn(w)
+		}
+	}
+	// A refusal returns no documents, so the values to scrub come from the resolved config.
+	if dc, err := r.Cluster.DesiredConfig(r.Node); err == nil {
+		docs = dc.Documents
+	}
+	d, resolved, err := r.Cluster.Delivery(ctx, r.Node, ct)
+	if resolved != nil {
+		docs = resolved
+	}
+	if err != nil {
+		if refused(err) {
+			return fail(ReasonConfigRefused, true, err)
+		}
+		return fail(ReasonConfigFailed, false, err)
+	}
+	if d.Identity.Storage.Fallback == storage.FallbackPassword {
+		return fail(ReasonPasswordFallback, true, fmt.Errorf("%s's storage falls back to a password when its TPM fails, which the controller cannot ask for; use the fallback recovery-key or none, or install the node with chalkctl install", r.Node))
+	}
+	if err := r.Recheck(ctx); err != nil {
+		return fail(ReasonStoreChanged, false, err)
+	}
+	req.Documents = docs
+	err = sdk.Install(ctx, conn, req)
+	switch {
+	case err == nil, sdk.InstalledAndReboots(err):
+		return nil
+	case errors.Is(err, sdk.ErrOSCARefused):
+		return fail(ReasonOSCARefused, true, err)
+	case refused(err):
+		return fail(ReasonConfigRefused, true, err)
+	default:
+		return fail(ReasonInstallFailed, false, err)
+	}
+}
+
+// refused reports whether err refuses the node's config until the config or the image changes:
+// the client's check of it, or the node's.
+func refused(err error) bool {
+	if ne, ok := errors.AsType[*flavor.NodeError](err); ok && ne.Refused {
+		return true
+	}
+	return sdk.Refused(err)
+}
+
+// scrub replaces each value of the Secrets among docs that msg holds with <redacted>, longest
+// first, so an error that quotes a value carries it into no Machine's status and no event.
+func scrub(msg string, docs []config.Document) string {
+	var values []string
+	for _, keys := range config.Documents(docs).Secrets() {
+		for _, v := range keys {
+			if v != "" {
+				values = append(values, v)
+			}
+		}
+	}
+	slices.SortFunc(values, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
+	for _, v := range values {
+		msg = strings.ReplaceAll(msg, v, "<redacted>")
+	}
+	return msg
+}

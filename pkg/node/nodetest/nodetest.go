@@ -171,8 +171,21 @@ func (h installHandler) Install(_ context.Context, stream nodev1connect.NodeServ
 // it received.
 func Maintenance(t testing.TB, secrets clustersecrets.Secrets) (sdktest.Node, *Installs) {
 	t.Helper()
+	return serveMaintenance(t, secrets, sdktest.Maintenance())
+}
+
+// Installer is Maintenance of a node that runs the installer, which installs onto a disk.
+func Installer(t testing.TB, secrets clustersecrets.Secrets) (sdktest.Node, *Installs) {
+	t.Helper()
+	s := sdktest.Maintenance()
+	s.Installer = true
+	return serveMaintenance(t, secrets, s)
+}
+
+func serveMaintenance(t testing.TB, secrets clustersecrets.Secrets, s *chalkd.Server) (sdktest.Node, *Installs) {
+	t.Helper()
 	installs := &Installs{}
-	node := sdktest.Serve(t, sdktest.Maintenance(), secrets.OSCA, pki.CertKey{}, "", func(h http.Handler) http.Handler {
+	node := sdktest.Serve(t, s, secrets.OSCA, pki.CertKey{}, "", func(h http.Handler) http.Handler {
 		server := connect.NewServer()
 		nodev1connect.RegisterNodeServiceHandler(server, installHandler{got: installs})
 		in := http.NewServeMux()
