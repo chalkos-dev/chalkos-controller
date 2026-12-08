@@ -64,6 +64,37 @@ _Appears in:_
 | `state` _string_ | State is the member's state, such as Ready or Joining. |  | Optional: \{\} <br /> |
 
 
+#### ClusterRun
+
+
+
+ClusterRun is the record of the cluster's last run, which the controller writes, and chalkctl
+--here once it runs under the cluster's Lease: a summary for kubectl and the engine's own
+record, which a run resumes from. Neither holds a Secret value: the writer redacts the values
+of the cluster's Secret documents from every line before it saves them.
+
+
+
+_Appears in:_
+- [ClusterStatus](#clusterstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `id` _string_ | ID names the run, as prod-20261208-42; empty while the record holds only the token the last<br />command took. |  | Optional: \{\} <br /> |
+| `kind` _string_ | Kind is what the run does: deliver, upgrade, rollback or reboot. |  | Optional: \{\} <br /> |
+| `executor` _string_ | Executor names who ran it last, as controller/chalkos-controller-6d9f7-x2kq8 or<br />chalkctl/alice@x1. |  | Optional: \{\} <br /> |
+| `fence` _string_ | Fence is the token the run holds, as prod/42: the cluster and the generation every node<br />accepted from it. |  | Optional: \{\} <br /> |
+| `state` _string_ | State is where the run stands: Running, Paused, Stopped, Failed, Fenced, Succeeded or<br />RolledBack. |  | Optional: \{\} <br /> |
+| `reason` _string_ | Reason says why a run that is not Running stands where it does, as requested for a run<br />asked to stop, or the newer token that fenced it out. |  | Optional: \{\} <br /> |
+| `started` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Started is when the run started. |  | Optional: \{\} <br /> |
+| `updated` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Updated is when its record was saved last. |  | Optional: \{\} <br /> |
+| `target` _string_ | Target is the digest of the desired images and config versions the controller planned the<br />run from. The controller stops a run whose target is no longer the cluster's at its next safe<br />point and plans afresh. Empty for a run chalkctl started. |  | Optional: \{\} <br /> |
+| `current` _string array_ | Current are the nodes the run works on now. |  | Optional: \{\} <br /> |
+| `last` _string_ | Last is the last line of the run's trail. The full trail is in the writer's log. |  | Optional: \{\} <br /> |
+| `version` _integer_ | Version moves on with every save of Record. A writer saves only over the version it read. |  | Optional: \{\} <br /> |
+| `record` _[JSON](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#json-v1-apiextensions-k8s-io)_ | Record is the engine's run record, of the schema engine.chalkos.dev/v1alpha1. |  | Type: object <br />Optional: \{\} <br /> |
+
+
 #### ClusterSpec
 
 
@@ -100,6 +131,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `observedGeneration` _integer_ | ObservedGeneration is the generation of the spec the status describes. |  | Optional: \{\} <br /> |
 | `members` _[ClusterMember](#clustermember) array_ | Members are the machines of every pool of the cluster. |  | Optional: \{\} <br /> |
+| `run` _[ClusterRun](#clusterrun)_ | Run is the record of the cluster's last run. |  | Optional: \{\} <br /> |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#condition-v1-meta) array_ | Conditions are the cluster's conditions. |  | Optional: \{\} <br /> |
 
 
@@ -178,6 +210,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
+| `images` _object (keys:string, values:[ResolvedImage](#resolvedimage))_ | Images are the fleet's images pinned to the digests their references named when the<br />controller resolved them, by the name of spec.images. |  | Optional: \{\} <br /> |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#condition-v1-meta) array_ | Conditions are the fleet's conditions. |  | Optional: \{\} <br /> |
 
 
@@ -326,6 +359,7 @@ _Appears in:_
 | `fingerprint` _string_ | Fingerprint is the fingerprint of the node's chalkd certificate. |  | Optional: \{\} <br /> |
 | `rootHash` _string_ | RootHash is the root hash of the image the node runs. |  | Optional: \{\} <br /> |
 | `stagedRootHash` _string_ | StagedRootHash is the root hash of the image the node has staged for its next boot. |  | Optional: \{\} <br /> |
+| `desiredRootHash` _string_ | DesiredRootHash is the root hash of the image the machine's pool names, which the controller<br />upgrades the node to. |  | Optional: \{\} <br /> |
 | `certificateNotAfter` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | CertificateNotAfter is when the node's chalkd certificate expires. |  | Optional: \{\} <br /> |
 | `trustGeneration` _integer_ | TrustGeneration is the generation of the trust the node holds. |  | Optional: \{\} <br /> |
 
@@ -471,7 +505,49 @@ _Appears in:_
 | `phase` _[MachinePhase](#machinephase)_ | Phase is where the machine is in its life. |  | Enum: [Pending Maintenance Installing Running Updating Removing Unreachable Failed] <br />Optional: \{\} <br /> |
 | `os` _[MachineOS](#machineos)_ | OS is what the node reports about its system. |  | Optional: \{\} <br /> |
 | `config` _[MachineConfigVersions](#machineconfigversions)_ | Config are the versions of the node's config. |  | Optional: \{\} <br /> |
+| `update` _[MachineUpdate](#machineupdate)_ | Update is where the node stands in its cluster's last run. |  | Optional: \{\} <br /> |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#condition-v1-meta) array_ | Conditions are the machine's conditions, such as Ready, UpToDate, AddressKnown and<br />Installed. |  | Optional: \{\} <br /> |
+
+
+#### MachineUpdate
+
+
+
+MachineUpdate is where the node stands in its cluster's run, as the run's record says.
+
+
+
+_Appears in:_
+- [MachineStatus](#machinestatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `run` _string_ | Run is the ID of the run. |  |  |
+| `delivery` _string_ | Delivery is how the run changes the node: live for config alone, reboot for an image. |  | Optional: \{\} <br /> |
+| `state` _string_ | State is the node's state in the run, such as Pending, Staging, Rebooting, Trial or Done. |  |  |
+| `step` _string_ | Step is the ensure step the node is in, as ensure-booted. |  | Optional: \{\} <br /> |
+| `dispatched` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Dispatched is when the run sent the node its last change. |  | Optional: \{\} <br /> |
+| `error` _string_ | Error is why the node failed in the run. |  | Optional: \{\} <br /> |
+
+
+#### ResolvedImage
+
+
+
+ResolvedImage is an image of the fleet's catalogue pinned to a digest. The controller resolves
+an image's reference once and upgrades to that digest; when the tag moves later, it reports the
+move and keeps the pinned digest until the operator asks it to resolve the reference again.
+
+
+
+_Appears in:_
+- [FleetStatus](#fleetstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `reference` _string_ | Reference is the reference the digest was resolved from, as ghcr.io/example/node-metal:v1. |  |  |
+| `digest` _string_ | Digest is the digest of the image's manifest the reference named, as sha256:3f1c…. |  |  |
+| `resolvedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | ResolvedAt is when the controller resolved the reference. |  | Optional: \{\} <br /> |
 
 
 #### Rollout
