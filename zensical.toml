@@ -14,6 +14,7 @@ nav = [
   { "Kinds" = "kinds.md" },
   { "How the controller reads a fleet" = "fleet.md" },
   { "How the controller keeps secrets and reaches nodes" = "nodes.md" },
+  { "How the controller runs changes on a cluster" = "runs.md" },
   { "API reference" = "reference/api.md" },
 ]
 

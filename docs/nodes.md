@@ -227,8 +227,9 @@ way, the controller installs it, as `chalkctl install` does:
    [Trusting the node](#trusting-the-node) describes.
 2. It writes that certificate's fingerprint to `status.os.fingerprint` and sets the phase to
    `Installing`, before the node gets anything.
-3. It reads the pool's image from its registry, resolved to a digest, and checks the node's
-   documents against it: the Fleet's, the Cluster's, the pool's and the Machine's MachineConfigs,
+3. It reads the pool's image from its registry, by the digest the Fleet's `status.images` pins,
+   or resolved from its tag while none is pinned, and checks the node's documents against it:
+   the Fleet's, the Cluster's, the pool's and the Machine's MachineConfigs,
    the pool's `nodeTemplate`, and Secret sources resolved from Kubernetes Secrets.
 4. It reads the secrets store again and starts over if its `storeVersion` moved on meanwhile, so
    the node's certificate and trust come from the store as it is.
