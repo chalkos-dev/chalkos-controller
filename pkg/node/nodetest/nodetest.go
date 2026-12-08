@@ -1,8 +1,7 @@
 // Package nodetest serves in-process chalkd nodes for the controller's tests: an installed node of
 // a fleet's secrets, a node in maintenance mode that records the installs it is sent, and an
-// image in an in-process registry. The nodes' and the image's schemas are the copies of chalkos's
-// test fixtures under test/fixtures, which chalkos's schematest finds from this repository's
-// root.
+// image in an in-process registry. The nodes' and the image's schemas are chalkos's test fixtures,
+// which its schematest embeds.
 package nodetest
 
 import (
@@ -276,7 +275,7 @@ const (
 
 // Image pushes the unflavored image test-metal for metal of the root hash, whose schemas take
 // SystemDisk and Network, to a registry served in-process, and returns its reference by tag and
-// by digest. The schemas are this repository's copies of chalkos's test fixtures.
+// by digest. The schemas are chalkos's test fixtures.
 func Image(t testing.TB, rootHash string) (tag, digest string) {
 	t.Helper()
 	md := `{"schemaVersion": 0, "id": "chalkos", "name": "test-metal", "platform": "metal", "rootHash": "` + rootHash + `", "kinds": []}`
