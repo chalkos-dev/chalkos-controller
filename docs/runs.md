@@ -80,7 +80,7 @@ $ kubectl get cluster site -n fleet-site -o jsonpath='{.status.conditions[?(@.ty
 | `Running` | `True` | A run goes on. |
 | `SpecChanged` | `True` | The desired images or config changed while a run went on; the run stops at its next safe point and the controller plans again. |
 | `Paused` | `True` or `False` | The Fleet or the Cluster is paused: a run that goes on stops at its next safe point (`True`), and no run starts (`False`). |
-| `UpToDate` | `False` | Every node the controller reaches runs its desired image and config, or a run just succeeded and the controller waits to read its nodes again. |
+| `UpToDate` | `False` | Every node the controller reaches runs its desired image and config, or a run just succeeded and the controller waits to read its nodes again. The message names an unfinished run of the controller that this leaves with nothing to do. |
 | `RetryWait` | `False` | A run failed, was fenced out or failed to start; the controller tries again after `--run-retry`. |
 | `Degraded` | `False` | The cluster's health is not OK: the engine refused to start the run, or the run paused for longer than its maximum pause. The controller tries again after `--run-retry`. |
 | `RolledBack` | `False` | The last delivery ended with its trial rolled back. The controller tries again once the desired config changes. |
@@ -313,7 +313,10 @@ requested
 ```
 
 Once the pause ends, the controller resumes the stopped run when the cluster's target is still
-the one the run was planned from. A paused cluster still has its nodes read into their Machines.
+the one the run was planned from. If every node it reaches already runs its desired image and
+config, as after the operator changed them with chalkctl, the controller takes the stopped run as
+done and resumes nothing; see [Handing a cluster to chalkctl](#handing-a-cluster-between-chalkctl-and-the-controller). A
+paused cluster still has its nodes read into their Machines.
 
 A change of the desired state while a run goes on, such as an edited MachineConfig, a new image
 in the Fleet, or a node locked or unlocked, changes the cluster's target. The controller asks the
@@ -478,9 +481,19 @@ To hand the cluster back:
 
    A store left behind shows as `Ready=False` with reason `SecretsBehind` on the Machines whose
    nodes hold a newer trust generation.
-3. Decide about the controller's stopped run. When the desired state did not change, the
-   controller resumes that run as soon as the pause ends. To have it plan afresh from what the
-   nodes run now, mark the run abandoned:
+3. Decide about the controller's stopped run. When the desired state did not change and every
+   node the controller reaches runs its desired image and config, the controller takes the
+   stopped run as done once the pause ends, and resumes nothing. It does so only after it read
+   each node after the run stopped, and once no config trial of the run is open, since a resume
+   confirms such a trial. The Cluster's `Progressing` condition says so:
+
+   ```text
+   run site-20261208-42 is unfinished (Stopped), but every node the controller reaches runs its desired image and config, so the controller takes it as done
+   ```
+
+   When some node still runs another image or config, the controller resumes the run as soon as
+   the pause ends. To have it plan afresh from what the nodes run now instead, mark the run
+   abandoned:
 
    ```sh
    kubectl annotate cluster site -n fleet-site fleet.chalkos.dev/abandon-run=site-20261208-42
@@ -499,12 +512,15 @@ To hand the cluster back:
 | `--run-lease-duration` | `1m` | How long the cluster's Lease holds after each renewal. The controller renews it every third of this, and tries a Lease another executor holds again every half of it. |
 | `--run-retry` | `5m` | How long the controller waits before it resumes a run that failed, paused or was fenced out, or starts again a run that failed to start or was refused on a degraded cluster. |
 | `--run-poll` | `3s` | How often a run looks at a node it waits for, such as one that reboots. |
-| `--leader-elect` | `false` | Elect a leader among the controller's replicas, so that one of them acts. |
+| `--leader-elect` | `true` | Elect a leader among the controller's replicas, so that one of them acts. Turn it off only for local development. |
 | `--observe-interval` | `2m` | Also how often the controller looks at a cluster without a change, and reads the tags of the Fleet's images. |
 
-Run one replica of the controller, or several with `--leader-elect`. The run manager runs on the
-leader alone, and the cluster's Lease keeps two replicas without leader election from running one
-cluster at once, but their other reconcilers, such as installs, would still race.
+Leader election is on by default, so one replica of the controller or several can run. The
+run manager runs on the leader alone. Turn it off with `--leader-elect=false` only for local
+development, with a single controller running: outside a cluster, the controller finds no
+namespace for its leader Lease and does not start. The cluster's Lease keeps two replicas without
+leader election from running one cluster at once, but their other reconcilers, such as installs,
+would still race.
 
 ## What the controller does not do
 

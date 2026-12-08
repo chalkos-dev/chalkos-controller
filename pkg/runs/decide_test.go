@@ -94,8 +94,10 @@ func TestDecideWithAJobRunning(t *testing.T) {
 }
 
 // The controller resumes its own unfinished run of the same target, a failed or paused one after
-// RetryAfter; it waits for the trial an unfinished run of another target left open to end; it
-// never resumes or replaces an unfinished run chalkctl left until the operator marks it abandoned;
+// RetryAfter, unless every node it reaches was read running its desired image and config since
+// the run ended and no trial of the run is open; it waits for the trial an unfinished run of
+// another target left open to end; it never resumes or replaces an unfinished run chalkctl left
+// until the operator marks it abandoned;
 // a delivery whose trial rolled back is not tried again for the same target; a run that succeeded
 // starts no other until its nodes were read again; and a run that failed to start waits
 // RetryAfter before it is tried again.
@@ -130,11 +132,14 @@ func TestDecideAfterARun(t *testing.T) {
 		// attempt is the last attempt that failed to start a run; observed when the node was read.
 		attempt  *runs.Attempt
 		observed time.Time
-		action   runs.Action
-		reason   string
-		resume   bool
-		after    time.Duration
-		msg      string
+		// converged has the node run its desired config, as after the operator delivered it with
+		// chalkctl; bringUp leaves the cluster to bring up.
+		converged, bringUp bool
+		action             runs.Action
+		reason             string
+		resume             bool
+		after              time.Duration
+		msg                string
 	}{
 		{name: "stopped", last: run(engine.Stopped, "controller/c-0", now), action: runs.Start, reason: runs.ReasonResume, resume: true},
 		{name: "running when the controller died", last: run(engine.Running, "controller/c-1", now), action: runs.Start, reason: runs.ReasonResume, resume: true},
@@ -157,6 +162,27 @@ func TestDecideAfterARun(t *testing.T) {
 		{name: "another target, on trial", last: onTrial(now.Add(3 * time.Minute)), target: "sha256:older", action: runs.Wait, reason: runs.ReasonTrialWait, after: 3 * time.Minute},
 		{name: "another target, its trial over", last: onTrial(now.Add(-time.Second)), target: "sha256:older", action: runs.Start, reason: runs.ReasonConfigDrift},
 		{name: "the same target, on trial", last: onTrial(now.Add(3 * time.Minute)), action: runs.Start, reason: runs.ReasonResume, resume: true},
+		{name: "stopped, the nodes converged", last: run(engine.Stopped, "controller/c-0", now.Add(-time.Minute)), converged: true,
+			action: runs.Nothing, reason: runs.ReasonUpToDate, msg: "run c-20261208-3 is unfinished (Stopped)"},
+		{name: "running when the controller died, the nodes converged", last: run(engine.Running, "controller/c-1", now.Add(-time.Minute)), converged: true,
+			action: runs.Nothing, reason: runs.ReasonUpToDate},
+		{name: "failed just now, the nodes converged", last: run(engine.Failed, "controller/c-0", now.Add(-time.Minute)), converged: true,
+			action: runs.Nothing, reason: runs.ReasonUpToDate},
+		{name: "paused on a degraded cluster, the nodes converged", last: paused(engine.PausedDegraded), converged: true, action: runs.Nothing, reason: runs.ReasonUpToDate},
+		{name: "fenced out just now, the nodes converged", last: run(engine.FencedOut, "controller/c-0", now.Add(-time.Minute)), converged: true,
+			action: runs.Nothing, reason: runs.ReasonUpToDate},
+		{name: "stopped, the nodes converged but not read since", last: run(engine.Stopped, "controller/c-0", now.Add(-time.Minute)), converged: true,
+			observed: now.Add(-2 * time.Minute), action: runs.Start, reason: runs.ReasonResume, resume: true},
+		{name: "stopped, the nodes converged and the cluster to bring up", last: run(engine.Stopped, "controller/c-0", now.Add(-time.Minute)), converged: true,
+			bringUp: true, action: runs.Start, reason: runs.ReasonResume, resume: true},
+		{name: "the same target, on trial, the nodes converged", last: onTrial(now.Add(3 * time.Minute)), converged: true,
+			action: runs.Start, reason: runs.ReasonResume, resume: true},
+		{name: "the same target, its trial over, the nodes converged", last: onTrial(now.Add(-time.Second)), converged: true,
+			action: runs.Nothing, reason: runs.ReasonUpToDate},
+		{name: "chalkctl's, the nodes converged", last: run(engine.Stopped, "chalkctl/alice@x1", now.Add(-time.Minute)), converged: true,
+			action: runs.Nothing, reason: runs.ReasonForeignRun},
+		{name: "another target after the nodes converged under the stopped run", last: run(engine.Stopped, "controller/c-0", now.Add(-time.Minute)),
+			target: "sha256:older", action: runs.Start, reason: runs.ReasonConfigDrift},
 		{name: "rolled back", last: run(engine.RolledBack, "controller/c-0", now), action: runs.Nothing, reason: runs.ReasonRolledBack},
 		{name: "succeeded", last: run(engine.Succeeded, "controller/c-0", now.Add(-time.Minute)), action: runs.Start, reason: runs.ReasonConfigDrift},
 		{name: "succeeded, the node not read since", last: run(engine.Succeeded, "controller/c-0", now.Add(-time.Minute)), observed: now.Add(-2 * time.Minute),
@@ -179,8 +205,11 @@ func TestDecideAfterARun(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			drift := current("n1")
 			drift.DesiredConfig, drift.Observed = "v2", cmp.Or(tc.observed, now)
+			if tc.converged {
+				drift.Config = "v2"
+			}
 			s := state(drift)
-			s.Last, s.LastTarget, s.Abandoned, s.Attempt = tc.last, s.Target, tc.abandoned, tc.attempt
+			s.Last, s.LastTarget, s.Abandoned, s.Attempt, s.BringUp = tc.last, s.Target, tc.abandoned, tc.attempt, tc.bringUp
 			if tc.target != "" {
 				s.LastTarget = tc.target
 			}
