@@ -1,13 +1,13 @@
 ---
 title: "How the controller keeps secrets and reaches nodes"
-description: "Where the chalkos controller keeps a fleet's secrets, how it keeps the store in step with the fleet, and what it reads from installed nodes into their Machines"
+description: "Where the chalkos controller keeps a fleet's secrets, what it reads from installed nodes into their Machines, and how it installs and trusts a node that waits in maintenance mode"
 ---
 
 # How the controller keeps secrets and reaches nodes
 
 The controller reaches nodes with the fleet's secrets, as chalkctl does with its secrets file. This
-page describes where the controller keeps them and what it reads from installed nodes. It does not
-install nodes yet.
+page describes where the controller keeps them, what it reads from installed nodes, and how it
+installs a node that waits in maintenance mode.
 
 ## The secrets store
 
@@ -171,10 +171,17 @@ A node that does not answer is tried again after `--retry-interval` (30 seconds 
 after as long as it has been unreachable, so the wait doubles with each failure, up to
 `--observe-interval`. A few dead nodes thus do not keep the workers from the nodes that answer.
 
-`phase`, `os` and `config.running` are what the controller read last. When it no longer reaches
-the node, it keeps them, turns `Ready` to `False` and `UpToDate` to `Unknown`: a node that was
-`Running` stays `Running` until the controller reads it again, and `Ready` says whether that is
-current.
+When the controller does not reach the node, or the node answers as another node of the fleet, the
+phase turns `Unreachable`, `Ready` turns `False` and `UpToDate` turns `Unknown`. `os` and
+`config.running` keep what the controller read last. The next read that succeeds sets the phase
+it observes again, such as `Running`:
+
+```text
+$ kubectl get cmach -n fleet-site
+NAME    POOL      ADDRESS        PHASE         UP-TO-DATE   AGE
+node1   servers   192.168.1.11   Running       True         3d
+node2   servers   192.168.1.12   Unreachable   Unknown      3d
+```
 
 `UpToDate` compares the config the node runs with its desired config:
 
@@ -194,7 +201,7 @@ reasons that leave `desired` unknown.
 | `True` | `Reachable` | The node answers with its node certificate. |
 | `False` | `Unreachable` | The node does not answer, or presents a certificate the fleet's CAs did not issue. The message gives the error. |
 | `False` | `OtherNode` | The node at the address is another node of the fleet. |
-| `False` | `NotInstalled` | The node says it waits in maintenance mode. The Machine's phase is `Maintenance` and `Installed` is `False`. |
+| `False` | `Installing`, `Rebooting` and the reasons of [an install that did not happen](#installing-a-node-from-maintenance-mode) | The node says it waits in maintenance mode, and the controller installs it. |
 | `False` | `SecretsBehind` | The node holds a newer trust generation than the store, so the store is an older copy. Restore the newer one. |
 | `False` | `NoCluster` | The Machine's pool does not exist. |
 | `False` | `NoFleet` | The namespace holds no Fleet, or several. |
@@ -204,5 +211,124 @@ A Machine without an address stays `Pending` with `AddressKnown=False`, reason `
 
 A node says it runs in maintenance mode over a connection the controller has not verified:
 whoever answers at the address can say so. `Maintenance` therefore means that the address answers
-as a node in maintenance mode, not that the Machine's node does. The controller does not install
-nodes yet; when it does, it pins the certificate the node presents before it sends anything.
+as a node in maintenance mode, not that the Machine's node does. Before the install sends
+anything, the controller pins the certificate the node presents and records its fingerprint;
+[Trusting the node](#trusting-the-node) describes how.
+
+## Installing a node from maintenance mode
+
+A node that is not installed runs chalkd in maintenance mode. When a Machine's node answers that
+way, the controller installs it, as `chalkctl install` does:
+
+1. It dials the node and trusts the certificate the node presents, as
+   [Trusting the node](#trusting-the-node) describes.
+2. It writes that certificate's fingerprint to `status.os.fingerprint` and sets the phase to
+   `Installing`, before the node gets anything.
+3. It reads the pool's image from its registry, resolved to a digest, and checks the node's
+   documents against it: the Fleet's, the Cluster's, the pool's and the Machine's MachineConfigs,
+   the pool's `nodeTemplate`, and Secret sources resolved from Kubernetes Secrets.
+4. It reads the secrets store again and starts over if its `storeVersion` moved on meanwhile, so
+   the node's certificate and trust come from the store as it is.
+5. It sends the install over the pinned connection. A node that runs the installer installs the
+   pool's image onto the system disk its `SystemDisk` names, and pulls it by the digest the
+   controller resolved. A node that runs an image installs in place: with that image when it is
+   the pool's, without a pull, and with the pool's image by digest otherwise.
+
+The node reboots into the installed image. Once it answers with its node certificate, the
+controller reads it like any installed node and the phase turns `Running`:
+
+```text
+$ kubectl get cmach -n fleet-site -w
+NAME    POOL      ADDRESS        PHASE         UP-TO-DATE   AGE
+node4   servers   192.168.1.14   Pending                    1s
+node4   servers   192.168.1.14   Installing                 2s
+node4   servers   192.168.1.14   Running       True         2m
+$ kubectl events -n fleet-site --for machine.fleet.chalkos.dev/node4
+LAST SEEN   TYPE     REASON              OBJECT          MESSAGE
+2m          Normal   FingerprintPinned   Machine/node4   trusted the node's certificate fingerprint 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 on first use; compare it with the node's console
+2m          Normal   InstallSent         Machine/node4   the node accepted the install and reboots into the installed image
+5s          Normal   Installed           Machine/node4   the node runs its installed image 3b0c51e2a7d4…
+```
+
+The controller installs nothing while the Fleet or the Cluster has `paused: true`; the Machine
+stays in `Maintenance` with `Installed=False, reason Paused`. It never wipes a disk: the installer
+takes an empty disk or continues an earlier install of the same node. Installs of different
+Machines run side by side, up to `--machine-concurrency`. Each may take up to `--install-timeout`
+(30 minutes) and holds one of those workers meanwhile.
+
+An install that does not happen sets `Installed=False` with a reason, and a `Warning` event
+`InstallFailed`. Its message never holds the value of a Secret of the node's config: each such
+value is replaced with `<redacted>`. The controller tries a passing failure again every
+`--retry-interval`, and one that stands, with phase `Failed`, every `--observe-interval`, so a
+fixed MachineConfig is picked up without touching the Machine:
+
+| Reason | Stands | Meaning |
+|---|---|---|
+| `Unreachable` | no | The node does not answer. The phase turns `Unreachable`. |
+| `NormalMode` | no | The node answered in normal mode, as right after it rebooted into an install. |
+| `FingerprintMismatch` | yes | The node presents another certificate than `spec.fingerprint` names. Nothing was sent. |
+| `OSCARefused` | yes | The node's image, or the pool's, trusts another OS CA than the secrets store. Build the image again with the store's OS CA. |
+| `NameNotIssuable` | yes | The machine's name is retired, or its cutoff lies ahead. Give the machine a new name. |
+| `ConfigFailed` | yes | The node's config does not build. |
+| `ImageUnreadable` | no | The pool's image cannot be read from its registry. |
+| `PlatformMismatch` | yes | The node runs an image of another platform than its pool's image. |
+| `SecretsMissing` | no | The pool's image declares materials the store lacks; the Fleet reconciler adds them. |
+| `ConfigRefused` | yes | The pool's image refuses the node's config. The message says why. |
+| `PasswordFallback` | yes | The node's storage falls back to a password, which the controller cannot ask for. Use the fallback `recovery-key` or `none`, or install the node with `chalkctl install`. |
+| `StoreChanged` | no | The secrets store moved on while the install was prepared. |
+| `InstallFailed` | no | The node failed the install. The next attempt continues it. |
+| `BuildFailed` | no | The namespace's objects build no fleet. |
+| `NotInCluster` | yes | The machine is no node of its pool's cluster. |
+
+## Trusting the node
+
+A node in maintenance mode has no node certificate yet. It serves a self-signed certificate and
+shows that certificate's fingerprint on its console. The controller trusts the node in one of two
+ways, the same two as `chalkctl install`.
+
+Without `spec.fingerprint`, the controller trusts the node on first use, as
+`chalkctl install --insecure` does. It accepts the certificate the node presents, pins the
+connection to it and sends the install over that connection alone. It records the fingerprint in
+`status.os.fingerprint` with a `FingerprintPinned` event before it sends anything. Compare it with
+the console afterwards:
+
+```text
+$ kubectl get cmach node4 -n fleet-site -o jsonpath='{.status.os.fingerprint}'
+9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+```
+
+The node makes a new certificate each time it boots in maintenance mode. When a later attempt
+meets another fingerprint, the controller records the new one and emits a `FingerprintChanged`
+warning that names both, and installs all the same. It does this on every attempt, as each
+`chalkctl install --insecure` does.
+
+With `spec.fingerprint`, the controller installs the node only if its certificate has that
+fingerprint, as `chalkctl install --fingerprint` does. Read the fingerprint off the console and put
+it in the Machine, or in the pool's entry for the machine:
+
+```yaml
+apiVersion: fleet.chalkos.dev/v1alpha1
+kind: MachinePool
+metadata: {name: servers, namespace: fleet-site}
+spec:
+  clusterRef: {name: site}
+  imageName: node-metal
+  machines:
+    node4:
+      address: 192.168.1.14
+      fingerprint: "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+```
+
+The fingerprint may carry `sha256:`, colons and upper-case letters, as consoles and tools print it.
+A mismatch sends nothing and turns the Machine `Failed` with reason `FingerprintMismatch`; after a
+reboot, read the new fingerprint off the console. A match records a `FingerprintVerified` event.
+
+An image built with the fleet's OS CA (`osCA` of `mkImages`) adds the other direction: in
+maintenance mode it accepts only clients with a certificate of that CA, so only the controller,
+or someone with the secrets, can install it. It does not make the node's own certificate
+verifiable, so the controller pins and records the fingerprint for such an image too. A
+controller-made store has a new OS CA; build such images from it.
+
+The admin certificate the controller presents is issued from the store for one reconcile, lives
+an hour and stays in the controller's memory. The install, with the node's certificate, key and
+materials, goes only over the connection pinned to the recorded fingerprint.

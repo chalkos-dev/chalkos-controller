@@ -246,6 +246,7 @@ spec:
                 - Running
                 - Updating
                 - Removing
+                - Unreachable
                 - Failed
                 type: string
             type: object

@@ -3,13 +3,16 @@ package controllers
 import (
 	"cmp"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -19,8 +22,12 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	"github.com/chalkos-dev/chalkos/pkg/fleet"
+	"github.com/chalkos-dev/chalkos/pkg/fleet/kube"
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 	"github.com/chalkos-dev/chalkos/pkg/sdk"
+	"github.com/chalkos-dev/chalkos/pkg/sdk/deliver"
+	secretsourcekube "github.com/chalkos-dev/chalkos/pkg/sdk/secretsource/kube"
 
 	"github.com/chalkos-dev/chalkos-controller/pkg/node"
 	"github.com/chalkos-dev/chalkos-controller/pkg/secretstore"
@@ -30,6 +37,8 @@ import (
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machines,verbs=patch
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machines/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get
+// +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=clusters;machineconfigs,verbs=get;list;watch
+// +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
 // Reasons of a Machine's AddressKnown, Installed and Ready conditions.
 const (
@@ -51,10 +60,12 @@ const (
 	ReasonOtherNode = "OtherNode"
 	// ReasonInstalled: the node runs chalkos in normal mode.
 	ReasonInstalled = "Installed"
-	// ReasonNotInstalled: the node waits in maintenance mode.
-	ReasonNotInstalled = "NotInstalled"
 	// ReasonSecretsBehind: the node holds a newer trust generation than the secrets store.
 	ReasonSecretsBehind = "SecretsBehind"
+	// ReasonInstalling: the controller is installing the node.
+	ReasonInstalling = "Installing"
+	// ReasonRebooting: the node accepted the install and reboots into it.
+	ReasonRebooting = "Rebooting"
 )
 
 // Timing is how often and how long the Machine reconciler works on nodes.
@@ -64,6 +75,8 @@ type Timing struct {
 	Observe, Retry time.Duration
 	// Call bounds a read of a node's status.
 	Call time.Duration
+	// Install bounds an install, the node's pull of its image included.
+	Install time.Duration
 	// Concurrency is how many Machines it works on at once.
 	Concurrency int
 }
@@ -71,13 +84,17 @@ type Timing struct {
 // MachineReconciler labels each Machine with its cluster, fleet.chalkos.dev/cluster, from its
 // pool's clusterRef: a Machine written by hand as well as one its pool created. A Machine whose
 // pool does not exist loses the label. It reads the node at the Machine's address into its
-// status: the image and config it runs, its certificate's expiry and its trust generation. Nodes
-// do not push, so it reads each node again every Timing.Observe.
+// status: the image and config it runs, its certificate's expiry and its trust generation. A node
+// that waits in maintenance mode it installs. Nodes do not push, so it reads each node again
+// every Timing.Observe.
 type MachineReconciler struct {
 	Client client.Client
 	// SecretReader reads the fleet's secrets store past the cache: the manager's API reader.
 	SecretReader client.Reader
-	Timing       Timing
+	// Recorder records what installs do: a fingerprint pinned, verified or changed, an install
+	// sent or failed, a node installed.
+	Recorder events.EventRecorder
+	Timing   Timing
 }
 
 // SetupWithManager registers the reconciler. It runs for a change of a Machine's spec or labels,
@@ -163,6 +180,15 @@ func (r *MachineReconciler) observe(ctx context.Context, m *v1.Machine) (ctrl.Re
 			condition(m, v1.ConditionReady, metav1.ConditionFalse, reason, msg)
 		})
 	}
+	// unreached writes a node the controller did not reach, or that answered as another node: the
+	// phase Unreachable, and the rest of the status as it last read it.
+	unreached := func(reason, msg string) error {
+		return r.setStatus(ctx, key, func(m *v1.Machine) {
+			m.Status.Phase = v1.MachineUnreachable
+			condition(m, v1.ConditionAddressKnown, metav1.ConditionTrue, ReasonAddress, "the machine has an address")
+			condition(m, v1.ConditionReady, metav1.ConditionFalse, reason, msg)
+		})
+	}
 	cluster := m.Labels[v1.LabelCluster]
 	if cluster == "" {
 		return ctrl.Result{}, notReady(ReasonNoCluster, fmt.Sprintf("the MachinePool %s does not exist, so the machine belongs to no cluster", m.Spec.PoolRef.Name))
@@ -188,20 +214,128 @@ func (r *MachineReconciler) observe(ctx context.Context, m *v1.Machine) (ctrl.Re
 	cancel()
 	switch {
 	case err == nil:
-		return ctrl.Result{RequeueAfter: r.Timing.Observe}, r.observed(ctx, key, o, store.Secrets.TrustGeneration)
+		return ctrl.Result{RequeueAfter: r.Timing.Observe}, r.observed(ctx, m, o, store.Secrets.TrustGeneration)
 	case errors.Is(err, sdk.ErrOtherNode):
-		return ctrl.Result{RequeueAfter: r.Timing.Observe}, notReady(ReasonOtherNode, err.Error())
+		return ctrl.Result{RequeueAfter: r.Timing.Observe}, unreached(ReasonOtherNode, err.Error())
 	case !errors.Is(err, sdk.ErrNotInstalled):
-		return ctrl.Result{RequeueAfter: r.backoff(m)}, notReady(ReasonUnreachable, err.Error())
+		return ctrl.Result{RequeueAfter: r.backoff(m)}, unreached(ReasonUnreachable, err.Error())
 	}
 	// The node said over an unverified connection that it runs in maintenance mode, which anyone
-	// at the address can say. An install must pin the node's fingerprint with
-	// sdk.DialMaintenance before it sends anything.
-	return again, r.setStatus(ctx, key, func(m *v1.Machine) {
-		m.Status.Phase = v1.MachineMaintenance
+	// at the address can say. node.Install pins the node's fingerprint with sdk.DialMaintenance
+	// and records it before it sends anything.
+	return r.maintenance(ctx, m, f, store, cert)
+}
+
+// maintenance installs the node that waits in maintenance mode, unless its fleet or cluster is
+// paused.
+func (r *MachineReconciler) maintenance(ctx context.Context, m *v1.Machine, f *v1.Fleet, store *secretstore.Store, cert *tls.Certificate) (ctrl.Result, error) {
+	key := client.ObjectKeyFromObject(m)
+	again := ctrl.Result{RequeueAfter: r.Timing.Retry}
+	var c v1.Cluster
+	err := r.Client.Get(ctx, client.ObjectKey{Namespace: m.Namespace, Name: m.Labels[v1.LabelCluster]}, &c)
+	if err != nil && !apierrors.IsNotFound(err) {
+		return ctrl.Result{}, err
+	}
+	if f.Spec.Paused || c.Spec.Paused {
+		const msg = "the node waits in maintenance mode; its fleet or cluster is paused, so the controller does not install it"
+		return again, r.setStatus(ctx, key, func(m *v1.Machine) {
+			m.Status.Phase = v1.MachineMaintenance
+			condition(m, v1.ConditionAddressKnown, metav1.ConditionTrue, ReasonAddress, "the machine has an address")
+			condition(m, v1.ConditionInstalled, metav1.ConditionFalse, ReasonPaused, msg)
+			condition(m, v1.ConditionReady, metav1.ConditionFalse, ReasonPaused, msg)
+		})
+	}
+	set, err := kube.Build(ctx, r.Client, m.Namespace, fleet.Options{})
+	if err != nil {
+		return again, r.installFailed(ctx, m, &node.Error{Reason: ReasonBuildFailed, Message: "the namespace's objects build no fleet: " + err.Error()})
+	}
+	fc, err := set.NodeCluster(m.Name)
+	if err != nil {
+		return ctrl.Result{RequeueAfter: r.Timing.Observe}, r.installFailed(ctx, m, &node.Error{Reason: ReasonNotInCluster, Permanent: true, Message: err.Error()})
+	}
+	ictx, cancel := context.WithTimeout(ctx, r.Timing.Install)
+	defer cancel()
+	err = node.Install(ictx, node.InstallRequest{
+		Address: m.Spec.Address, Node: m.Name,
+		Cluster: deliver.NewCluster(set, fc, nil, secretsourcekube.New(ctx, r.SecretReader, m.Namespace)),
+		Secrets: store.Secrets, Certificate: cert,
+		Fingerprint: m.Spec.Fingerprint, DialTimeout: r.Timing.Call,
+		Pinned:  func(ctx context.Context, fp string) error { return r.pinned(ctx, m, fp) },
+		Recheck: func(ctx context.Context) error { return store.Unchanged(ctx, r.SecretReader, f) },
+		Warn: func(w string) {
+			r.Recorder.Eventf(m, nil, corev1.EventTypeWarning, "InstallWarning", "Install", "%s", w)
+		},
+	})
+	var e *node.Error
+	switch {
+	case err == nil:
+		const msg = "the node accepted the install and reboots into the installed image"
+		r.Recorder.Eventf(m, nil, corev1.EventTypeNormal, "InstallSent", "Install", msg)
+		return again, r.setStatus(ctx, key, func(m *v1.Machine) {
+			m.Status.Phase = v1.MachineInstalling
+			condition(m, v1.ConditionInstalled, metav1.ConditionFalse, ReasonRebooting, msg)
+			condition(m, v1.ConditionReady, metav1.ConditionFalse, ReasonRebooting, msg)
+		})
+	case errors.As(err, &e):
+		r.Recorder.Eventf(m, nil, corev1.EventTypeWarning, "InstallFailed", "Install", "%s: %s", e.Reason, e.Message)
+		if e.Permanent {
+			return ctrl.Result{RequeueAfter: r.Timing.Observe}, r.installFailed(ctx, m, e)
+		}
+		return again, r.installFailed(ctx, m, e)
+	default:
+		// An error of the API server, from writing the pinned fingerprint.
+		return ctrl.Result{}, err
+	}
+}
+
+// pinned writes the fingerprint the install of m is pinned to, before the node gets anything,
+// and says how it was trusted: by spec.fingerprint, on first use, or anew after the node made a
+// new certificate.
+func (r *MachineReconciler) pinned(ctx context.Context, m *v1.Machine, fp string) error {
+	recorded := ""
+	if m.Status.OS != nil {
+		recorded = m.Status.OS.Fingerprint
+	}
+	switch {
+	case m.Spec.Fingerprint != "":
+		if recorded != fp {
+			r.Recorder.Eventf(m, nil, corev1.EventTypeNormal, "FingerprintVerified", "Install",
+				"the node presents the certificate fingerprint %s, which spec.fingerprint names", fp)
+		}
+	case recorded == "":
+		r.Recorder.Eventf(m, nil, corev1.EventTypeNormal, "FingerprintPinned", "Install",
+			"trusted the node's certificate fingerprint %s on first use; compare it with the node's console", fp)
+	case recorded != fp:
+		r.Recorder.Eventf(m, nil, corev1.EventTypeWarning, "FingerprintChanged", "Install",
+			"the node presents the certificate fingerprint %s where %s was recorded; a node in maintenance mode makes a new certificate each time it boots; compare it with the node's console", fp, recorded)
+	}
+	return r.setStatus(ctx, client.ObjectKeyFromObject(m), func(m *v1.Machine) {
+		if m.Status.OS == nil {
+			m.Status.OS = &v1.MachineOS{}
+		}
+		m.Status.OS.Fingerprint = fp
+		m.Status.Phase = v1.MachineInstalling
 		condition(m, v1.ConditionAddressKnown, metav1.ConditionTrue, ReasonAddress, "the machine has an address")
-		condition(m, v1.ConditionInstalled, metav1.ConditionFalse, ReasonNotInstalled, "the node waits in maintenance mode")
-		condition(m, v1.ConditionReady, metav1.ConditionFalse, ReasonNotInstalled, "the node waits in maintenance mode")
+		condition(m, v1.ConditionInstalled, metav1.ConditionFalse, ReasonInstalling, "installing the node from maintenance mode")
+		condition(m, v1.ConditionReady, metav1.ConditionFalse, ReasonInstalling, "installing the node from maintenance mode")
+	})
+}
+
+// installFailed writes an install that did not happen: Failed when it stands until something
+// changes, else Unreachable for a node it did not reach and Maintenance for one it did.
+func (r *MachineReconciler) installFailed(ctx context.Context, m *v1.Machine, e *node.Error) error {
+	return r.setStatus(ctx, client.ObjectKeyFromObject(m), func(m *v1.Machine) {
+		switch {
+		case e.Permanent:
+			m.Status.Phase = v1.MachineFailed
+		case e.Reason == node.ReasonUnreachable:
+			m.Status.Phase = v1.MachineUnreachable
+		default:
+			m.Status.Phase = v1.MachineMaintenance
+		}
+		condition(m, v1.ConditionAddressKnown, metav1.ConditionTrue, ReasonAddress, "the machine has an address")
+		condition(m, v1.ConditionInstalled, metav1.ConditionFalse, e.Reason, e.Message)
+		condition(m, v1.ConditionReady, metav1.ConditionFalse, e.Reason, e.Message)
 	})
 }
 
@@ -230,8 +364,13 @@ func (r *MachineReconciler) fleet(ctx context.Context, ns string) (f *v1.Fleet, 
 
 // observed writes what the installed node reported. store is the secrets store's trust
 // generation: a node that holds a newer one was reached with an older copy of the store.
-func (r *MachineReconciler) observed(ctx context.Context, key client.ObjectKey, o node.Observation, store uint64) error {
-	return r.setStatus(ctx, key, func(m *v1.Machine) {
+func (r *MachineReconciler) observed(ctx context.Context, machine *v1.Machine, o node.Observation, store uint64) error {
+	installed := false
+	err := r.setStatus(ctx, client.ObjectKeyFromObject(machine), func(m *v1.Machine) {
+		// A node the controller installed: the phase may have turned Unreachable while it
+		// rebooted, so its Installed condition tells.
+		c := meta.FindStatusCondition(m.Status.Conditions, v1.ConditionInstalled)
+		installed = c != nil && (c.Reason == ReasonInstalling || c.Reason == ReasonRebooting)
 		m.Status.Phase = v1.MachineRunning
 		if m.Status.OS == nil {
 			m.Status.OS = &v1.MachineOS{}
@@ -256,6 +395,10 @@ func (r *MachineReconciler) observed(ctx context.Context, key client.ObjectKey, 
 			condition(m, v1.ConditionReady, metav1.ConditionTrue, ReasonReachable, "the node answers with its node certificate")
 		}
 	})
+	if err == nil && installed {
+		r.Recorder.Eventf(machine, nil, corev1.EventTypeNormal, "Installed", "Observe", "the node runs its installed image %s", short(o.RootHash))
+	}
+	return err
 }
 
 // setStatus changes the Machine's status as setMachineStatus does.
