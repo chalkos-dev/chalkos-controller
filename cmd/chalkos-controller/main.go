@@ -18,6 +18,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	"github.com/chalkos-dev/chalkos-controller/pkg/controllers"
+	"github.com/chalkos-dev/chalkos-controller/pkg/ops"
 	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
 	fleetv1alpha1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 )
@@ -58,7 +59,7 @@ func run(args []string, out io.Writer) error {
 		leaderElect bool
 		retry       time.Duration
 		timing      controllers.Timing
-		runTiming   struct{ lease, retry, poll time.Duration }
+		runTiming   struct{ lease, retry, poll, opTimeout, history time.Duration }
 	)
 	fs.BoolVar(&showVersion, "version", false, "Print the version and exit.")
 	fs.StringVar(&metricsAddr, "metrics-bind-address", "0", "Address the metrics endpoint binds to, such as :8080; 0 turns it off.")
@@ -72,6 +73,8 @@ func run(args []string, out io.Writer) error {
 	fs.DurationVar(&runTiming.lease, "run-lease-duration", time.Minute, "How long a cluster's Lease holds after each renewal while the controller runs the cluster's nodes.")
 	fs.DurationVar(&runTiming.retry, "run-retry", 5*time.Minute, "How long the controller waits before it tries again a run that failed, or failed to start.")
 	fs.DurationVar(&runTiming.poll, "run-poll", 3*time.Second, "How often a run looks at a node it waits for, such as one that reboots.")
+	fs.DurationVar(&runTiming.opTimeout, "operation-timeout", 10*time.Minute, "How long an Operation waits for one node to apply a rotation's phase, as chalkctl rotate's --timeout.")
+	fs.DurationVar(&runTiming.history, "operation-history", 7*24*time.Hour, "How long the controller keeps the Operations it created itself, such as a Machine's removal, once they finished.")
 	zapOpts := zap.Options{}
 	zapOpts.BindFlags(fs)
 	if err := fs.Parse(args); err != nil {
@@ -115,6 +118,18 @@ func run(args []string, out io.Writer) error {
 	jobs := &runs.Manager[runs.Job]{Execute: runner.Execute}
 	if err := mgr.Add(jobs); err != nil {
 		return fmt.Errorf("add the run manager: %w", err)
+	}
+	opRunner := &controllers.OpRunner{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: rec,
+		Executor: runs.ExecutorPrefix + host, LeaseDuration: runTiming.lease, Poll: runTiming.poll, Timeout: runTiming.opTimeout}
+	opJobs := &runs.Manager[ops.Job]{Execute: opRunner.Execute}
+	if err := mgr.Add(opJobs); err != nil {
+		return fmt.Errorf("add the operation manager: %w", err)
+	}
+	operations := &controllers.OperationReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Recorder: rec, Ops: opJobs,
+		RetryAfter: runTiming.retry, LeaseRetry: runTiming.lease / 2, Retry: retry, History: runTiming.history}
+	opJobs.Ended = operations.JobEnded
+	if err := operations.SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("set up the Operation reconciler: %w", err)
 	}
 	observations := &controllers.Observations{}
 	clusters := &controllers.ClusterReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Recorder: rec, Concurrency: timing.Concurrency,

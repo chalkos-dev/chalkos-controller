@@ -24,7 +24,7 @@ func TestSchemeHasTheKinds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []string{"Cluster", "MachinePool", "Machine", "MachineConfig"} {
+	for _, kind := range []string{"Cluster", "MachinePool", "Machine", "MachineConfig", "Operation"} {
 		if !s.Recognizes(fleetv1alpha1.GroupVersion.WithKind(kind)) {
 			t.Errorf("the scheme lacks %s", kind)
 		}
@@ -36,7 +36,7 @@ func TestRunListsTheRunFlags(t *testing.T) {
 	if err := run([]string{"-h"}, &out); !errors.Is(err, flag.ErrHelp) {
 		t.Fatalf("run(-h) = %v", err)
 	}
-	for _, f := range []string{"-run-lease-duration", "-run-retry", "-run-poll"} {
+	for _, f := range []string{"-run-lease-duration", "-run-retry", "-run-poll", "-operation-timeout", "-operation-history"} {
 		if !strings.Contains(out.String(), f) {
 			t.Errorf("-h lists no %s:\n%s", f, out.String())
 		}

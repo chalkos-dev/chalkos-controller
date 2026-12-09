@@ -32,6 +32,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	"github.com/chalkos-dev/chalkos-controller/pkg/controllers"
+	"github.com/chalkos-dev/chalkos-controller/pkg/ops"
 	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 )
@@ -106,6 +107,18 @@ func start(ctx context.Context, cfg *rest.Config, done chan<- error) error {
 		Executor: runs.ExecutorPrefix + "test", LeaseDuration: 10 * time.Second, Poll: 100 * time.Millisecond}
 	jobs := &runs.Manager[runs.Job]{Execute: runner.Execute}
 	if err := mgr.Add(jobs); err != nil {
+		return err
+	}
+	opRunner := &controllers.OpRunner{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: rec,
+		Executor: runs.ExecutorPrefix + "test", LeaseDuration: 10 * time.Second, Poll: 100 * time.Millisecond, Timeout: 20 * time.Second}
+	opJobs := &runs.Manager[ops.Job]{Execute: opRunner.Execute}
+	if err := mgr.Add(opJobs); err != nil {
+		return err
+	}
+	operations := &controllers.OperationReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Recorder: rec, Ops: opJobs,
+		RetryAfter: time.Second, LeaseRetry: time.Second, Retry: retry, History: 30 * time.Minute}
+	opJobs.Ended = operations.JobEnded
+	if err := operations.SetupWithManager(mgr); err != nil {
 		return err
 	}
 	observations := &controllers.Observations{}
