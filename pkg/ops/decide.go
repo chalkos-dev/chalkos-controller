@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -33,6 +34,9 @@ type State struct {
 	OutputsCurrent bool
 	// Active is set while a job of the Operation runs.
 	Active bool
+	// Paused is set while the Operation's cluster is paused: no job of it starts, and a job that
+	// runs goes on.
+	Paused bool
 	// Now is the time of the decision; RetryAfter how long a failed attempt waits.
 	Now        time.Time
 	RetryAfter time.Duration
@@ -74,6 +78,7 @@ type Decision struct {
 //   - An Operation that ended stays as it is, but a run Operation whose outputs went stale is
 //     refreshed once no older Operation wants the Lease, and a failed refresh waits RetryAfter.
 //   - One whose job runs goes on.
+//   - Nothing starts while the Operation's cluster is paused, a refresh neither.
 //   - The oldest unfinished Operation that rotates a target owns its rotation: a younger one of the
 //     same target waits for it. A rotation waits while the store records a rotation of another
 //     target. It goes on with a recorded rotation of its target, its own or one chalkctl began.
@@ -91,6 +96,10 @@ func Decide(s State) Decision {
 	}
 	if s.Active {
 		return Decision{Action: Nothing, Phase: v1.OperationRunning, Reason: ReasonRunning, Message: Describe(o.Spec) + " runs"}
+	}
+	if s.Paused {
+		return Decision{Action: Nothing, Phase: cmp.Or(o.Status.Phase, v1.OperationPending), Reason: ReasonClusterPaused,
+			Message: fmt.Sprintf("the cluster %s is paused, so the controller starts nothing of the Operation; unpause it to go on", o.Spec.ClusterRef.Name)}
 	}
 	begin := false
 	if o.Spec.Rotate != nil {
@@ -131,6 +140,10 @@ func decideEnded(s State) Decision {
 		}
 	}
 	cluster := o.Spec.ClusterRef.Name
+	if s.Paused {
+		stay.Stale, stay.StaleMessage = ReasonMaterialsChanged, "the refresh waits: the cluster "+cluster+" is paused"
+		return stay
+	}
 	if first := firstBefore(s.Others, o); first != nil {
 		stay.Stale, stay.StaleMessage = ReasonMaterialsChanged, fmt.Sprintf("the refresh waits for Operation %s on %s", first.Name, cluster)
 		return stay

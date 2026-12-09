@@ -475,6 +475,7 @@ func (r *OperationReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	case err != nil:
 		return ctrl.Result{}, err
 	}
+	s.Paused = c.Spec.Paused
 	var list v1.OperationList
 	if err := r.Client.List(ctx, &list, client.InNamespace(op.Namespace)); err != nil {
 		return ctrl.Result{}, err

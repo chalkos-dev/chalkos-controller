@@ -336,8 +336,9 @@ node that reboots finishes its boot first, and a config on trial stays on trial 
 its deadline unless a later run confirms it.
 
 `paused: true` on the Cluster asks the run to stop at its next safe point. The run
-ends `Stopped` with reason `requested`, and no run or maintenance job starts while the pause
-lasts. The cluster's Operations still run:
+ends `Stopped` with reason `requested`, and no run, maintenance job or
+[Operation](operations.md#how-operations-and-runs-share-a-cluster) starts while the pause lasts.
+An Operation that was running goes on to its end:
 
 ```text
 $ kubectl patch cluster site -n fleet-site --type merge -p '{"spec":{"paused":true}}'

@@ -90,6 +90,18 @@ func TestQueued(t *testing.T) {
 	}
 }
 
+// An Operation held back by its paused cluster still wants the Lease: once the cluster is
+// unpaused it goes before a run and before younger Operations.
+func TestQueuedWhilePaused(t *testing.T) {
+	list := []ops.Op{
+		opOf("young", 5, v1.OperationPending, ops.ReasonQueued),
+		opOf("held", 1, v1.OperationPending, ops.ReasonClusterPaused),
+	}
+	if got := ops.Queued(list, "prod"); got != "held" {
+		t.Fatalf("Queued = %q, want held", got)
+	}
+}
+
 // OpOf reads the reasons of the Progressing and of a True Stale condition, and the label of a
 // controller-made Operation.
 func TestOpOf(t *testing.T) {
