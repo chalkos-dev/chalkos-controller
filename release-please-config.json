@@ -12,7 +12,8 @@
     ".": {
       "changelog-path": "CHANGELOG.md",
       "extra-files": [
-        "version.nix"
+        "version.nix",
+        "config/manager/manager.yaml"
       ],
       "changelog-sections": [
         {
