@@ -22,6 +22,8 @@ type lab struct {
 	env   *ops.Env
 	nodes *rotationtest.Cluster
 	store *rotationtest.Store
+	// writes counts the store's writes through env.Update.
+	writes int
 }
 
 // nodes are rotationtest's nodes as flavor.Nodes, reached with the store's secrets as they are.
@@ -59,6 +61,7 @@ func newLab(t *testing.T) *lab {
 		if err != nil || !changed {
 			return s, err
 		}
+		l.writes++
 		return s, l.store.Save(ctx, s, version, rotation.TransitionNone)
 	}
 	return l
