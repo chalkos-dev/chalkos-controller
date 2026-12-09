@@ -1,0 +1,46 @@
+# Who may create which kind of Operation: RBAC grants each kind as a virtual subresource of
+# operations, which this policy checks with the API server's authorizer. The kinds are
+# core.rotate, core.revoke, core.retire, core.unrevoke, core.prune-revoked, core.remove,
+# core.renew, and <flavor>.<operation> for spec.run.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: operations.fleet.chalkos.dev
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [fleet.chalkos.dev]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE]
+        resources: [operations]
+  matchConditions:
+    # Status writes go through the status subresource; this skips metadata-only updates too.
+    - name: spec-changes
+      expression: "request.operation == 'CREATE' || object.spec != oldObject.spec"
+  variables:
+    - name: kind
+      expression: >-
+        has(object.spec.run) ? object.spec.run.operation.replace('/', '.') :
+        has(object.spec.rotate) ? 'core.rotate' :
+        has(object.spec.revoke) ? (object.spec.revoke.?retire.orValue(false) ? 'core.retire' : 'core.revoke') :
+        has(object.spec.unrevoke) ? 'core.unrevoke' :
+        has(object.spec.pruneRevoked) ? 'core.prune-revoked' :
+        has(object.spec.remove) ? 'core.remove' :
+        'core.renew'
+  validations:
+    - expression: >-
+        authorizer.group('fleet.chalkos.dev').resource('operations').subresource(variables.kind)
+        .namespace(object.metadata.namespace).check('create').allowed()
+      messageExpression: >-
+        'user ' + request.userInfo.username + ' may not create operations/' + variables.kind +
+        ' in namespace ' + object.metadata.namespace
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: operations.fleet.chalkos.dev
+spec:
+  policyName: operations.fleet.chalkos.dev
+  validationActions: [Deny]

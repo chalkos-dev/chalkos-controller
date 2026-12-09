@@ -1,0 +1,84 @@
+package controllers_test
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
+)
+
+var prod = v1.LocalRef{Name: "prod"}
+
+// op is an Operation of the spec in ns.
+func op(ns, name string, spec v1.OperationSpec) *v1.Operation {
+	return &v1.Operation{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}, Spec: spec}
+}
+
+// The API server refuses Operations without a cluster, of two kinds or none, that change their
+// cluster or request, or that unset a rotation's finishNow.
+func TestOperationRules(t *testing.T) {
+	ns := namespace(t)
+	for name, spec := range map[string]v1.OperationSpec{
+		"no-cluster":     {Revoke: &v1.RevokeOperation{Name: "n1"}},
+		"none":           {ClusterRef: prod},
+		"two":            {ClusterRef: prod, Revoke: &v1.RevokeOperation{Name: "n1"}, Unrevoke: &v1.NameOperation{Name: "n1"}},
+		"renew-both":     {ClusterRef: prod, Renew: &v1.RenewOperation{All: true, Nodes: []string{"n1"}}},
+		"run-bad-name":   {ClusterRef: prod, Run: &v1.RunOperation{Operation: "kubeconfig"}},
+		"output-nowhere": {ClusterRef: prod, Run: &v1.RunOperation{Operation: "kubernetes/kubeconfig", Outputs: map[string]v1.OperationOutput{"k": {}}}},
+	} {
+		if err := k8sClient.Create(t.Context(), op(ns, name, spec)); err == nil {
+			t.Errorf("%s: created", name)
+		}
+	}
+	rot := op(ns, "rot", v1.OperationSpec{ClusterRef: prod, Rotate: &v1.RotateOperation{Target: "ca"}})
+	if err := k8sClient.Create(t.Context(), rot); err != nil {
+		t.Fatal(err)
+	}
+	rot.Spec.Rotate.FinishNow = true
+	if err := k8sClient.Update(t.Context(), rot); err != nil {
+		t.Fatalf("set finishNow: %v", err)
+	}
+	rot.Spec.Rotate.FinishNow = false
+	if err := k8sClient.Update(t.Context(), rot); err == nil || !strings.Contains(err.Error(), "finishNow cannot be unset once set") {
+		t.Fatalf("unset finishNow: %v", err)
+	}
+	rot.Spec.Rotate.FinishNow, rot.Spec.Rotate.Target = true, "node-issuer"
+	if err := k8sClient.Update(t.Context(), rot); err == nil || !strings.Contains(err.Error(), "target cannot change") {
+		t.Fatalf("change target: %v", err)
+	}
+	rot.Spec.Rotate.Target, rot.Spec.ClusterRef = "ca", v1.LocalRef{Name: "edge"}
+	if err := k8sClient.Update(t.Context(), rot); err == nil || !strings.Contains(err.Error(), "clusterRef cannot change") {
+		t.Fatalf("change cluster: %v", err)
+	}
+	rev := op(ns, "rev", v1.OperationSpec{ClusterRef: prod, Revoke: &v1.RevokeOperation{Name: "n1"}})
+	if err := k8sClient.Create(t.Context(), rev); err != nil {
+		t.Fatal(err)
+	}
+	rev.Spec.Revoke.Name = "n2"
+	if err := k8sClient.Update(t.Context(), rev); err == nil || !strings.Contains(err.Error(), "request cannot change") {
+		t.Fatalf("change a revoke: %v", err)
+	}
+}
+
+// A user may create an Operation only of a kind RBAC grants them as the virtual subresource
+// operations/core.<kind>, or operations/<flavor>.<operation>.
+func TestPolicyChecksTheKind(t *testing.T) {
+	ns := namespace(t)
+	carol := userClient(t, "carol")
+	grant(t, ns, "carol", "operations", "operations/core.rotate")
+	rotate := op(ns, "rot", v1.OperationSpec{ClusterRef: prod, Rotate: &v1.RotateOperation{Target: "node-issuer"}})
+	retire := op(ns, "ret", v1.OperationSpec{ClusterRef: prod, Revoke: &v1.RevokeOperation{Name: "w7", Retire: true}})
+	eventually(t, func() error {
+		err := carol.Create(t.Context(), retire.DeepCopy())
+		if err == nil || !strings.Contains(err.Error(), "may not create operations/core.retire") {
+			return fmt.Errorf("retire as carol: %v", err)
+		}
+		return nil
+	})
+	if err := carol.Create(t.Context(), rotate); err != nil {
+		t.Fatalf("rotate as carol: %v", err)
+	}
+}
