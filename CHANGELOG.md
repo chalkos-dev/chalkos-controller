@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/chalkos-dev/chalkos-controller/compare/v0.3.0...v0.3.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* **release:** keep the chart's versions in step with the release ([#54](https://github.com/chalkos-dev/chalkos-controller/issues/54)) ([daa7d12](https://github.com/chalkos-dev/chalkos-controller/commit/daa7d123b8490725dc1a571e640a4fed47c79d24))
+
 ## [0.3.0](https://github.com/chalkos-dev/chalkos-controller/compare/v0.2.0...v0.3.0) (2026-12-09)
 
 
