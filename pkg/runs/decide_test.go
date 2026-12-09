@@ -278,3 +278,52 @@ func TestAQueuedOperationGoesFirst(t *testing.T) {
 		}
 	}
 }
+
+// With nothing to deliver, a cluster renews the due certificates of the nodes it reaches, once
+// each was read after the last renewal, and runs its pending revocations at most once per
+// RetryAfter; a paused cluster does neither.
+func TestMaintenanceJobs(t *testing.T) {
+	m := func(name string, renewAt time.Time) runs.Member {
+		c := current(name)
+		c.Observed, c.RenewAt = now, renewAt
+		return c
+	}
+	s := state(m("n1", now.Add(-time.Hour)), m("n2", now.Add(time.Hour)), m("n3", time.Time{}))
+	s.Renews, s.RetryAfter = true, time.Minute
+	if d := runs.Decide(s); d.Action != runs.Start || d.Job.Kind != runs.KindRenew || !slices.Equal(d.Job.Nodes, []string{"n1"}) ||
+		!slices.Equal(d.Job.All, []string{"n1", "n2", "n3"}) || d.Reason != runs.ReasonCertificatesDue {
+		t.Fatalf("due: %+v", d)
+	}
+	s.Renews = false
+	if d := runs.Decide(s); d.Action != runs.Nothing {
+		t.Fatalf("the flavor renews: %+v", d)
+	}
+	s.Renews = true
+	s.Maintained = map[engine.Kind]time.Time{runs.KindRenew: now.Add(time.Second)}
+	if d := runs.Decide(s); d.Action != runs.Nothing {
+		t.Fatalf("read before the renewal ended: %+v", d)
+	}
+	s.Maintained, s.Pending = nil, []string{"w7"}
+	if d := runs.Decide(s); d.Action != runs.Start || d.Job.Kind != runs.KindRevocations || d.Reason != runs.ReasonPendingRevocations {
+		t.Fatalf("pending: %+v", d)
+	}
+	s.Maintained = map[engine.Kind]time.Time{runs.KindRevocations: now.Add(-30 * time.Second)}
+	if d := runs.Decide(s); d.Job.Kind != runs.KindRenew {
+		t.Fatalf("pending again within RetryAfter: %+v", d)
+	}
+	s.Paused = true
+	if d := runs.Decide(s); d.Action != runs.Nothing {
+		t.Fatalf("paused: %+v", d)
+	}
+}
+
+// A drift goes before maintenance.
+func TestMaintenanceAfterDrift(t *testing.T) {
+	n1 := current("n1")
+	n1.Config, n1.RenewAt = "v0", now.Add(-time.Hour)
+	s := state(n1)
+	s.Renews, s.Pending = true, []string{"w7"}
+	if d := runs.Decide(s); d.Job.Kind != engine.KindDeliver {
+		t.Fatalf("drift: %+v", d)
+	}
+}

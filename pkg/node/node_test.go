@@ -34,8 +34,8 @@ func admin(t *testing.T, s clustersecrets.Secrets) *tls.Certificate {
 	return cert
 }
 
-// TestObserveReadsTheInstalledNode reads the image an installed node runs and its certificate's
-// expiry, verified by the cluster CA.
+// TestObserveReadsTheInstalledNode reads the image an installed node runs, its certificate's
+// expiry and when it is due for renewal, verified by the cluster CA.
 func TestObserveReadsTheInstalledNode(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
 	n := nodetest.Installed(t, secrets, "n1")
@@ -43,7 +43,8 @@ func TestObserveReadsTheInstalledNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o.RootHash != nodetest.RootHash || !o.CertificateNotAfter.After(time.Now()) || o.Running != "" {
+	if o.RootHash != nodetest.RootHash || !o.CertificateNotAfter.After(time.Now()) || o.Running != "" ||
+		o.CertificateRenewAt.IsZero() || !o.CertificateRenewAt.Before(o.CertificateNotAfter) {
 		t.Errorf("observation = %+v", o)
 	}
 }

@@ -34,6 +34,8 @@ type Member struct {
 	// never. A drift read before the last run ended may predate the run, so it starts nothing
 	// after a run that succeeded.
 	Observed time.Time
+	// RenewAt is from when the node's certificate is due for renewal; zero is unknown, never due.
+	RenewAt time.Time
 }
 
 // eligible reports whether a run over the cluster changes the node.
@@ -57,10 +59,18 @@ func TargetOf(members []Member) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
+// The kinds of maintenance jobs, which change no node's image or config and save no run record.
+const (
+	// KindRenew renews the node certificates of Job.Nodes.
+	KindRenew engine.Kind = "renew"
+	// KindRevocations runs the cluster's pending revocations.
+	KindRevocations engine.Kind = "revocations"
+)
+
 // Job is a run of a cluster's nodes the controller executes.
 type Job struct {
-	// Kind is engine.KindUpgrade or engine.KindDeliver; empty brings the cluster up and runs
-	// nothing else.
+	// Kind is engine.KindUpgrade, engine.KindDeliver or a maintenance job's kind; empty brings
+	// the cluster up and runs nothing else.
 	Kind engine.Kind
 	// Nodes are the nodes the run changes: the unlocked ones the controller reaches, in name
 	// order. All are every node of the cluster, whose fences the run raises.
@@ -82,6 +92,13 @@ type State struct {
 	// BringUp is set while the cluster's images declare a bootstrap the secrets store does not
 	// record.
 	BringUp bool
+	// Renews is set when the controller renews the cluster's node certificates: its flavor does
+	// not renew them itself.
+	Renews bool
+	// Pending are the names whose revocation the cluster's secrets store records pending.
+	Pending []string
+	// Maintained is when the last maintenance job of each kind ended without an error.
+	Maintained map[engine.Kind]time.Time
 	// Target is the cluster's target, TargetOf its members.
 	Target string
 	// Last is the record of the cluster's last run, LastTarget the target it was planned from.
@@ -145,6 +162,9 @@ const (
 	ReasonDegraded = "Degraded"
 	// ReasonOperationQueued is a cluster whose run waits for an Operation.
 	ReasonOperationQueued = "OperationQueued"
+	// ReasonPendingRevocations and ReasonCertificatesDue start maintenance jobs.
+	ReasonPendingRevocations = "PendingRevocations"
+	ReasonCertificatesDue    = "CertificatesDue"
 )
 
 // Decision is what the controller does about a cluster.
@@ -180,6 +200,9 @@ type Decision struct {
 //     that runs another config than its desired one starts a delivery, else a cluster to bring up
 //     starts a bring-up alone. Only the unlocked nodes the controller reaches count, and only they
 //     are changed.
+//   - With nothing of that to do, the cluster's pending revocations run, at most once per
+//     RetryAfter, else the due node certificates of the nodes it reaches are renewed, when Renews
+//     holds, each node read after the last renewal ended.
 func Decide(s State) Decision {
 	d := decide(s)
 	if a := s.Attempt; d.Action == Start && a != nil && (s.Last == nil || !s.Last.Updated.After(a.At)) {
@@ -284,8 +307,29 @@ func decide(s State) Decision {
 		return Decision{Action: Start, Job: job, Reason: ReasonConfigDrift, Message: fmt.Sprintf("delivering config: %s %s another config than the desired one%s", strs.And(config), runsVerb(config), note)}
 	case s.BringUp:
 		return Decision{Action: Start, Job: job, Reason: ReasonBringUp, Message: "bringing the cluster up" + note}
+	case len(s.Pending) > 0 && !s.Now.Before(s.Maintained[KindRevocations].Add(s.RetryAfter)):
+		job.Kind, job.Nodes = KindRevocations, nil
+		return Decision{Action: Start, Job: job, Reason: ReasonPendingRevocations,
+			Message: "running the pending revocations of " + strs.And(s.Pending)}
+	case s.Renews && len(due(s)) > 0:
+		job.Kind, job.Nodes = KindRenew, due(s)
+		return Decision{Action: Start, Job: job, Reason: ReasonCertificatesDue,
+			Message: fmt.Sprintf("renewing the node certificates of %s, which are due", strs.And(job.Nodes))}
 	}
 	return Decision{Action: Nothing, Reason: ReasonUpToDate, Message: "every node the controller reaches runs its desired image and config" + note}
+}
+
+// due are the nodes the controller reaches and that are not locked whose node certificate is due,
+// each read after the last renewal ended, in name order.
+func due(s State) []string {
+	var out []string
+	for _, m := range s.Members {
+		if m.eligible() && !m.RenewAt.IsZero() && !s.Now.Before(m.RenewAt) && m.Observed.After(s.Maintained[KindRenew]) {
+			out = append(out, m.Name)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // retryWait waits before the failed, paused or fenced run l is resumed; a run paused for its

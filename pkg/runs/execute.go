@@ -299,6 +299,37 @@ func planUpgrade(ctx context.Context, env Env, job Job, e *engine.Engine, req en
 	return p, nil
 }
 
+// runPending runs the cluster's pending revocations under a token over every node, as a run
+// does after it took its own.
+func runPending(ctx context.Context, env Env, job Job) error {
+	st := env.setup()
+	ctx, _, err := st.Fence(ctx, env.Store, job.All, job.All)
+	if err != nil {
+		return err
+	}
+	st.RunPending(ctx)
+	return nil
+}
+
+// renew gives each of the job's nodes a new node certificate under a token above every node's
+// fence, as chalkctl node renew does; a node that fails leaves the others to go on.
+func renew(ctx context.Context, env Env, job Job) error {
+	st := env.setup()
+	ctx, _, err := st.Fence(ctx, env.Store, job.All, nil)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, n := range job.Nodes {
+		if _, err := st.RenewNode(ctx, n); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		env.say("%s: renewed its node certificate", n)
+	}
+	return errors.Join(errs...)
+}
+
 // Drive starts the planned run, or resumes it, under a new token over every node of the cluster,
 // runs the cluster's pending revocations under it, and runs it to its end. A Stopper ctx carries
 // stops it at its next safe point. It returns the run's record as it ended.
@@ -325,9 +356,15 @@ func Drive(ctx context.Context, env Env, p *Planned) (*engine.Record, error) {
 // Execute runs the job: the delivery or upgrade it names, and before a new delivery or for a job
 // of no kind the cluster's bring-up, as chalkctl config apply does. An upgrade and a resume do not
 // bring the cluster up, as chalkctl upgrade and config apply --resume do not: the bring-up reaches
-// every node, and a node that is down would fail them. It returns the run's record as it ended;
-// nil for a bring-up alone.
+// every node, and a node that is down would fail them. A maintenance job runs alone, under a token
+// of its own. It returns the run's record as it ended; nil for a bring-up or maintenance alone.
 func Execute(ctx context.Context, env Env, job Job) (*engine.Record, error) {
+	switch job.Kind {
+	case KindRevocations:
+		return nil, runPending(ctx, env, job)
+	case KindRenew:
+		return nil, renew(ctx, env, job)
+	}
 	if job.Resume == nil && (job.Kind == "" || job.Kind == engine.KindDeliver) {
 		if err := BringUp(ctx, env); err != nil {
 			return nil, fmt.Errorf("bring-up: %w", err)

@@ -12,6 +12,7 @@ import (
 
 	nodev1 "github.com/chalkos-dev/chalkos/pkg/api/node/v1"
 	"github.com/chalkos-dev/chalkos/pkg/clustersecrets"
+	"github.com/chalkos-dev/chalkos/pkg/pki"
 	"github.com/chalkos-dev/chalkos/pkg/sdk"
 )
 
@@ -24,6 +25,8 @@ type Observation struct {
 	RootHash, StagedRootHash string
 	// CertificateNotAfter is when the node's certificate expires.
 	CertificateNotAfter time.Time
+	// CertificateRenewAt is from when the node's certificate is due for renewal.
+	CertificateRenewAt time.Time
 	// TrustGeneration is the generation of the trust the node holds.
 	TrustGeneration uint64
 	// Running and Staged are the versions of the config the node runs and has staged.
@@ -53,7 +56,7 @@ func Observe(ctx context.Context, addr string, s clustersecrets.Secrets, name st
 		o.StagedRootHash = hex.EncodeToString(staged)
 	}
 	if peer := conn.PeerCertificates(); len(peer) > 0 {
-		o.CertificateNotAfter = peer[0].NotAfter
+		o.CertificateNotAfter, o.CertificateRenewAt = peer[0].NotAfter, pki.RenewAt(peer[0])
 	}
 	return o, nil
 }

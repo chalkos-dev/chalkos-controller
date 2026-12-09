@@ -17,6 +17,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 
 	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
 
@@ -113,10 +114,52 @@ func TestTheEndOfARunIsRedacted(t *testing.T) {
 		{ID: "c-1", State: engine.Failed},
 	} {
 		r := events.NewFakeRecorder(1)
-		(&Runner{Recorder: r}).ended(&v1.Cluster{}, rec, errors.New("s3cret"), redact)
+		(&Runner{Recorder: r}).ended(&v1.Cluster{}, runs.Job{Kind: engine.KindDeliver}, rec, errors.New("s3cret"), redact)
 		if e := <-r.Events; strings.Contains(e, "s3cret") {
 			t.Errorf("%s: %s", rec.State, e)
 		}
+	}
+}
+
+// The end of a maintenance job says what it did, and a failure is a warning.
+func TestTheEndOfAMaintenanceJob(t *testing.T) {
+	same := func(s string) string { return s }
+	for _, tc := range []struct {
+		job  runs.Job
+		err  error
+		want string
+	}{
+		{runs.Job{Kind: runs.KindRenew, Nodes: []string{"n1", "n2"}}, nil, "Normal RunSucceeded renewed the node certificates of n1 and n2"},
+		{runs.Job{Kind: runs.KindRevocations}, nil, "Normal RunSucceeded ran the pending revocations"},
+		{runs.Job{Kind: runs.KindRenew, Nodes: []string{"n1"}}, errors.New("n1 does not answer"), "Warning RunFailed n1 does not answer"},
+	} {
+		r := events.NewFakeRecorder(1)
+		(&Runner{Recorder: r}).ended(&v1.Cluster{}, tc.job, nil, tc.err, same)
+		if e := <-r.Events; e != tc.want {
+			t.Errorf("%s: %q, want %q", tc.job.Kind, e, tc.want)
+		}
+	}
+}
+
+// A maintenance job that ended without an error is noted for its cluster; any other job and a
+// failed one are not.
+func TestJobEndedNotesMaintenance(t *testing.T) {
+	r := &ClusterReconciler{ended: make(chan event.GenericEvent, 8)}
+	key := client.ObjectKey{Namespace: "ns", Name: "c"}
+	r.JobEnded(key, runs.Job{Kind: runs.KindRenew}, errors.New("down"))
+	r.JobEnded(key, runs.Job{Kind: engine.KindDeliver}, nil)
+	if m := r.maintainedOf(key); len(m) != 0 {
+		t.Fatalf("noted %v", m)
+	}
+	before := time.Now()
+	r.JobEnded(key, runs.Job{Kind: runs.KindRevocations}, nil)
+	r.JobEnded(key, runs.Job{Kind: runs.KindRenew}, nil)
+	m := r.maintainedOf(key)
+	if len(m) != 2 || m[runs.KindRevocations].Before(before) || m[runs.KindRenew].Before(before) {
+		t.Fatalf("noted %v", m)
+	}
+	if m := r.maintainedOf(client.ObjectKey{Namespace: "ns", Name: "other"}); m != nil {
+		t.Fatalf("another cluster: %v", m)
 	}
 }
 
