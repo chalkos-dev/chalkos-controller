@@ -146,7 +146,7 @@ takes after `<cluster>/`:
 | `node-issuer` | The node issuer, and every node certificate |
 | a material or group | What the cluster's images declare, such as the Kubernetes flavor's `cas`, `serviceAccountKey` or `encryptionKey` |
 
-chalkos's [Manage access and certificates](https://chalkos.dev/operate/access/) says which target
+chalkos's [Rotations](https://chalkos.dev/operate/rotations/#choose-what-to-rotate) says which target
 to rotate when, and the Kubernetes flavor's
 [Rotate the Kubernetes CAs and keys](https://k8s.chalkos.dev/k8s/rotate-kubernetes-cas/) describes
 its targets.
