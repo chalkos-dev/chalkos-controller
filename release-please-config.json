@@ -20,11 +20,11 @@
         },
         {
           "type": "generic",
-          "path": "docs/install.md"
+          "path": "docs/get-started/install.md"
         },
         {
           "type": "generic",
-          "path": "docs/provisioning.md"
+          "path": "docs/concepts/provisioning.md"
         }
       ],
       "changelog-sections": [

@@ -1,9 +1,9 @@
 ---
-title: "How the controller keeps secrets and reaches nodes"
+title: "Machines"
 description: "Where the chalkos controller keeps a cluster's secrets, what trust it reports, what it reads from installed nodes into their Machines, and how it installs and trusts a node that waits in maintenance mode"
 ---
 
-# How the controller keeps secrets and reaches nodes
+# Machines
 
 The controller reaches a cluster's nodes with the cluster's secrets, as chalkctl does with its
 secrets file. This page describes where the controller keeps them, what trust it reports, what it

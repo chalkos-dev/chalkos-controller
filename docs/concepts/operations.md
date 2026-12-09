@@ -1,5 +1,5 @@
 ---
-title: "Operations: rotations, revocation, removal and flavor operations"
+title: "Operations"
 description: "How to ask the chalkos controller to rotate a cluster's CA or materials, revoke or retire a name, remove a node, renew certificates or run a flavor's operation, and how it runs them next to the cluster's runs"
 ---
 
@@ -578,7 +578,7 @@ authorizer whether the user may `create` the virtual subresource of the Operatio
 | a flavor operation `<flavor>/<operation>` | `operations/<flavor>.<operation>`, as `operations/k8s.kubeconfig` |
 
 A release's `install.yaml` installs the policy with the CRDs and the controller;
-[Install the controller](install.md) describes it.
+[Install](../get-started/install.md) describes it.
 
 The API server has no such subresources. A Role names them for the policy to check:
 

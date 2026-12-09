@@ -1,9 +1,9 @@
 ---
-title: "Provisioning machines and load balancers"
+title: "Provisioning"
 description: "How the chalkos controller makes the infrastructure of a cluster from ProvisionClasses and Provisions, and the example classes kubevirt-node and service-lb"
 ---
 
-# Provisioning machines and load balancers
+# Provisioning
 
 A Provision asks the controller for infrastructure: virtual machines that join a MachinePool, or a
 load balancer in front of a cluster's API. A ProvisionClass says how that infrastructure is made.

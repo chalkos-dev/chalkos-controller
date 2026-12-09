@@ -1,13 +1,13 @@
 ---
-title: "How the controller builds a cluster"
+title: "Clusters"
 description: "How the chalkos controller builds each Cluster from the objects that name it, creates Machines from a pool's inline machines, and computes each Machine's desired config version"
 ---
 
-# How the controller builds a cluster
+# Clusters
 
 The controller reads a cluster the way chalkctl does. It builds the same cluster documents with
 chalkos's `pkg/fleet` package. The documents come from objects of a namespace instead of files.
-[How the controller keeps secrets and reaches nodes](nodes.md) describes what it does with the
+[Machines](machines.md) describes what it does with the
 nodes.
 
 ## One Cluster, built on its own

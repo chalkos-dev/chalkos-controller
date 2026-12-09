@@ -1,9 +1,9 @@
 ---
-title: "Install the controller"
+title: "Install"
 description: "How to install chalkos-controller from a release's install.yaml or its Helm chart, verify its image, and run a local build in kind"
 ---
 
-# Install the controller
+# Install
 
 Each release publishes the controller's image, `ghcr.io/chalkos-dev/chalkos-controller`, tagged
 with the release's version, the asset `install.yaml`, which installs everything the controller
@@ -46,10 +46,10 @@ controller and its CRDs in place.
 | Object | What it does |
 |---|---|
 | Namespace `chalkos-system` | Holds the controller. It enforces the restricted Pod Security Standard. |
-| The CRDs of `fleet.chalkos.dev` | The kinds that [Kinds](kinds.md) describes. |
+| The CRDs of `fleet.chalkos.dev` | The kinds that [Kinds](../concepts/kinds.md) describes. |
 | ServiceAccount, ClusterRole and ClusterRoleBinding `chalkos-controller` | The controller's rights. The ClusterRole covers the Leases of leader election and of the clusters' runs. |
-| ClusterRole and ClusterRoleBinding `chalkos-controller-provision` | What ProvisionClasses make. The ClusterRole has no rules of its own: it aggregates every ClusterRole labelled `fleet.chalkos.dev/aggregate-to-controller: "true"`, such as those of the [example classes](provisioning.md#how-to-apply-the-example-classes). |
-| ValidatingAdmissionPolicy and its binding `operations.fleet.chalkos.dev` | Lets a user create an Operation only of a kind RBAC grants them; [Who may run what](operations.md#who-may-run-what) describes it. |
+| ClusterRole and ClusterRoleBinding `chalkos-controller-provision` | What ProvisionClasses make. The ClusterRole has no rules of its own: it aggregates every ClusterRole labelled `fleet.chalkos.dev/aggregate-to-controller: "true"`, such as those of the [example classes](../concepts/provisioning.md#how-to-apply-the-example-classes). |
+| ValidatingAdmissionPolicy and its binding `operations.fleet.chalkos.dev` | Lets a user create an Operation only of a kind RBAC grants them; [Who may run what](../concepts/operations.md#who-may-run-what) describes it. |
 | Deployment `chalkos-controller` | One replica with `--leader-elect`. It runs as the user 65532 on a read-only root filesystem, and serves its health and readiness probes on port 8081. |
 
 The image holds the static controller binary and the CA certificates, nothing else.

@@ -11,14 +11,20 @@ docs_dir = "docs"
 site_dir = "site"
 nav = [
   { "Home" = "index.md" },
-  { "Install the controller" = "install.md" },
-  { "Kinds" = "kinds.md" },
-  { "Provisioning" = "provisioning.md" },
-  { "How the controller builds a cluster" = "clusters.md" },
-  { "How the controller keeps secrets and reaches nodes" = "nodes.md" },
-  { "How the controller runs changes on a cluster" = "runs.md" },
-  { "Operations" = "operations.md" },
-  { "API reference" = "reference/api.md" },
+  { "Get started" = [
+    { "Install" = "get-started/install.md" },
+  ] },
+  { "Concepts" = [
+    { "Kinds" = "concepts/kinds.md" },
+    { "Clusters" = "concepts/clusters.md" },
+    { "Machines" = "concepts/machines.md" },
+    { "Runs" = "concepts/runs.md" },
+    { "Operations" = "concepts/operations.md" },
+    { "Provisioning" = "concepts/provisioning.md" },
+  ] },
+  { "Reference" = [
+    { "API" = "reference/api.md" },
+  ] },
 ]
 
 # The theme of the chalkos sites, chalkos.lib.docs.theme, which sets the logo, the palette, the

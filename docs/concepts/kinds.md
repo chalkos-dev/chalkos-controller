@@ -24,16 +24,16 @@ A namespace holds any number of Clusters. Each MachinePool and each Machine name
 `clusterRef`, and the controller manages each Cluster on its own.
 
 The controller creates the Machines of a pool's inline machines, and writes each cluster's members
-and each machine's desired config version; [How the controller builds a cluster](clusters.md)
+and each machine's desired config version; [Clusters](clusters.md)
 describes how. It keeps each cluster's secrets in a Kubernetes Secret, which
-[How the controller keeps secrets and reaches nodes](nodes.md) describes along with what it reads
+[Machines](machines.md) describes along with what it reads
 from installed nodes. The CRDs are in `config/crd/`. The controller's ClusterRole is in
 `config/rbac/`, next to the aggregated ClusterRole that grants what ProvisionClasses make.
 `config/policy/` holds a ValidatingAdmissionPolicy that lets a user create an Operation only of a
 kind RBAC grants them as the subresource `operations/core.<kind>` or
 `operations/<flavor>.<operation>`, which [Who may run what](operations.md#who-may-run-what)
 describes. A release's `install.yaml` installs them with the controller, and
-[Install the controller](install.md) describes it. The [API reference](reference/api.md)
+[Install](../get-started/install.md) describes it. The [API reference](../reference/api.md)
 lists every field of each kind.
 
 | Kind | Holds | Status |
@@ -75,15 +75,15 @@ spec:
 ```
 
 Without `secrets`, the controller keeps the cluster's secrets in a Secret it creates, named
-`<cluster>-secrets`. [The secrets store](nodes.md#the-secrets-store) describes both. The
+`<cluster>-secrets`. [The secrets store](machines.md#the-secrets-store) describes both. The
 `SecretsReady` condition tells whether the store holds the materials the cluster's images declare,
 and `status.trust` shows the trust the store records:
-[The trust status](nodes.md#the-trust-status) lists its fields. The controller pins each image's
+[The trust status](machines.md#the-trust-status) lists its fields. The controller pins each image's
 tag to a digest in `status.images`; [Pinned images](runs.md#pinned-images) describes how a moved
 tag is picked up.
 
 `status.run` records the cluster's last run, and the `Progressing` condition says whether a run
-goes on and why. [How the controller runs changes on a cluster](runs.md) describes when the
+goes on and why. [Runs](runs.md) describes when the
 controller starts a run and what `paused` does to one.
 
 ## MachinePool
@@ -124,7 +124,7 @@ A Machine is one node. Its name is the node's name, which install writes into th
 certificate, so a Machine is never renamed. `clusterRef` names its cluster, the same one its
 pool's `clusterRef` names, and never changes. `facts` holds free-form values that the pool's
 `nodeTemplate` reads. `fingerprint` pins the certificate the node presents in maintenance mode;
-[Trusting the node](nodes.md#trusting-the-node) describes it. The controller writes `status`. A Machine is written by hand, or created by
+[Trusting the node](machines.md#trusting-the-node) describes it. The controller writes `status`. A Machine is written by hand, or created by
 the controller from an entry of its pool's `machines`; the pool owns such a Machine.
 
 ```yaml
@@ -158,7 +158,7 @@ its hash. When `desired` equals `running`, the node runs its desired config. `st
 where the node stands in its cluster's last run, and the phase is `Updating` while a run changes
 it; [Where is a run recorded?](runs.md#where-is-a-run-recorded) describes both. `locked: true`
 keeps the controller's runs from changing the node.
-[What the controller reads from installed nodes](nodes.md#what-the-controller-reads-from-installed-nodes)
+[What the controller reads from installed nodes](machines.md#what-the-controller-reads-from-installed-nodes)
 lists every status field and condition the controller writes. `status.os.certificateRenewAt` is
 from when the node's certificate is due for renewal, two thirds into its lifetime;
 [Node certificates](operations.md#node-certificates) describes how the controller renews it.
@@ -179,8 +179,7 @@ prod-workers-7xk2p   prod      prod-workers   10.244.3.17   Running   True      
 A MachineConfig holds config documents as multi-document YAML, the same text chalkctl reads from a
 file. A Cluster, MachinePool or Machine names it in `files`. Secret values never go in a
 MachineConfig: Secret documents name their sources, such as `kubernetes://<secret>/<key>` for a
-key of a Kubernetes Secret in the same namespace. [How the controller builds a
-cluster](clusters.md#members-and-desired-config-versions) says how the controller resolves them.
+key of a Kubernetes Secret in the same namespace. [Clusters](clusters.md#members-and-desired-config-versions) says how the controller resolves them.
 
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1

@@ -1,9 +1,9 @@
 ---
-title: "How the controller runs changes on a cluster"
+title: "Runs"
 description: "When the chalkos controller delivers config, upgrades images, brings a cluster up and runs its maintenance jobs, where it records each run, how it shares the cluster's Lease, and how a cluster passes between chalkctl and the controller"
 ---
 
-# How the controller runs changes on a cluster
+# Runs
 
 The controller changes a cluster's installed nodes in runs, the same runs that `chalkctl upgrade`
 and `chalkctl config apply` make: it plans a run, takes a fencing token over the cluster's nodes,
