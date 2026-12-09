@@ -339,7 +339,8 @@ its deadline unless a later run confirms it.
 `paused: true` on the Cluster asks the run to stop at its next safe point. The run
 ends `Stopped` with reason `requested`, and no run, maintenance job or
 [Operation](operations.md#how-operations-and-runs-share-a-cluster) starts while the pause lasts.
-An Operation that was running goes on to its end:
+The job of an Operation that holds the Lease when the pause begins goes on until it ends; what
+the Operation does after that waits for the unpause:
 
 ```text
 $ kubectl patch cluster site -n fleet-site --type merge -p '{"spec":{"paused":true}}'

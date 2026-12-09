@@ -642,8 +642,10 @@ $ kubectl get cop site-ca-2026 -n fleet-site -o jsonpath='{.status.conditions[?(
 the cluster site is paused, so the controller starts nothing of the Operation; unpause it to go on
 ```
 
-An Operation that was running when the pause began goes on to its end. Deleting a Machine of a
-paused Cluster waits too: its `<machine>-remove` Operation starts once the Cluster is unpaused.
+A pause does not stop the job that holds the Lease when the pause begins: that attempt goes on
+until it ends. Nothing after it starts while the pause lasts. A rotation whose finish reaches its
+guards after the pause began stays `Paused` until the unpause, and an attempt that failed waits
+for the unpause before it is tried again. Deleting a Machine of a paused Cluster waits too: its `<machine>-remove` Operation starts once the Cluster is unpaused.
 Once it is unpaused, the Operations that waited go before the cluster's runs, oldest first.
 
 An Operation whose `clusterRef` names no Cluster of the namespace waits `Pending` with reason
