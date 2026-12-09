@@ -157,15 +157,15 @@ func decideRotation(s State) (Decision, bool) {
 	case owner != nil:
 		return Decision{Action: Nothing, Phase: v1.OperationPending, Reason: ReasonRotationRuns,
 			Message: fmt.Sprintf("Operation %s rotates %s; this one starts once it ends", owner.Name, target)}, true
-	case r != nil && r.Target != target:
-		return Decision{Action: Nothing, Phase: v1.OperationPending, Reason: ReasonRotationRuns,
-			Message: fmt.Sprintf("the cluster's store records rotation %s (%s phase); this rotation starts once it ends", r.Target, r.Phase)}, true
-	case r == nil && rot != nil && rot.Begun != nil:
+	case (r == nil || r.Target != target) && rot != nil && rot.Begun != nil:
 		msg := fmt.Sprintf("the cluster's store records no rotation of %s any more: it ended", target)
 		if rot.Finished != "" {
 			msg += ": " + rot.Finished
 		}
 		return Decision{Action: End, Phase: v1.OperationSucceeded, Reason: ReasonEnded, Message: msg}, true
+	case r != nil && r.Target != target:
+		return Decision{Action: Nothing, Phase: v1.OperationPending, Reason: ReasonRotationRuns,
+			Message: fmt.Sprintf("the cluster's store records rotation %s (%s phase); this rotation starts once it ends", r.Target, r.Phase)}, true
 	}
 	if rot == nil || r == nil {
 		return Decision{}, false

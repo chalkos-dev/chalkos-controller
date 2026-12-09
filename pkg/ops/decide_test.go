@@ -56,6 +56,7 @@ func TestDecide(t *testing.T) {
 		{"another target runs", ops.State{Op: rotateOp("r", 0, "ca"), Recorded: &ops.Recorded{Target: "prod/kubernetes-ca", Phase: "switch"}}, ops.Nothing, v1.OperationPending, ops.ReasonRotationRuns, "rotation prod/kubernetes-ca", false},
 		{"an older Operation rotates it", ops.State{Op: rotateOp("r", 0, "ca"), Recorded: recorded, Others: []ops.Op{olderCA}}, ops.Nothing, v1.OperationPending, ops.ReasonRotationRuns, "Operation older-ca", false},
 		{"ended outside", ops.State{Op: begun(rotateOp("r", 0, "ca"), "refresh")}, ops.End, v1.OperationSucceeded, ops.ReasonEnded, "records no rotation of prod/ca", false},
+		{"ended, another target runs", ops.State{Op: begun(rotateOp("r", 0, "ca"), "refresh"), Recorded: &ops.Recorded{Target: "prod/node-issuer", Phase: "accept"}}, ops.End, v1.OperationSucceeded, ops.ReasonEnded, "records no rotation of prod/ca", false},
 		{"waits to retry", ops.State{Op: failed, RetryAfter: 5 * time.Minute}, ops.Wait, v1.OperationPaused, ops.ReasonRetryWait, "n2 does not answer", false},
 		{"retries", ops.State{Op: failed, RetryAfter: time.Second}, ops.Start, v1.OperationPending, ops.ReasonQueued, "", true},
 		{"an older Operation goes first", ops.State{Op: rotateOp("r", 0, "ca"), Others: []ops.Op{older}}, ops.Nothing, v1.OperationPending, ops.ReasonQueued, "Operation older goes first", false},
