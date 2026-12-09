@@ -1,6 +1,6 @@
 ---
 title: "Install"
-description: "How to install chalkos-controller from a release's install.yaml or its Helm chart, verify its image, and run a local build in kind"
+description: "How to install chalkos-controller from a release's install.yaml or its Helm chart, upgrade it, and verify the release"
 ---
 
 # Install
@@ -145,49 +145,3 @@ helm install chalkos-controller oci://ghcr.io/chalkos-dev/charts/chalkos-control
 The controller's binary has a CycloneDX SBOM. It is the release asset `chalkos-controller.cdx.json`
 and an attestation on the image's digest, which
 `cosign verify-attestation --type cyclonedx` finds.
-
-## Run a local build in kind
-
-`nix build .#image` builds the image as a Docker image archive, tagged with the version of
-`version.nix`. `kind load image-archive` loads it into a kind cluster's nodes:
-
-```sh
-nix build .#image
-kind load image-archive result
-kubectl apply -k config/default
-```
-
-`config/default` names the image by the same tag, such as
-`ghcr.io/chalkos-dev/chalkos-controller:v0.3.2`, so `kubectl apply -k config/default` runs the <!-- x-release-please-version -->
-loaded image. The Deployment pulls an image only when the node lacks it, so the kind node uses the
-loaded one rather than the release's.
-
-To run the image under another name or tag, set it in a kustomization of your own that builds on
-`config/default`. This one runs `localhost/chalkos-controller:dev`, an image you have tagged and
-loaded with docker:
-
-```yaml
-# dev/kustomization.yaml
-apiVersion: kustomize.config.k8s.io/v1beta1
-kind: Kustomization
-resources:
-  - ../config/default
-images:
-  - name: ghcr.io/chalkos-dev/chalkos-controller
-    newName: localhost/chalkos-controller
-    newTag: dev
-```
-
-```sh
-docker load -i result
-docker tag ghcr.io/chalkos-dev/chalkos-controller:v0.3.2 localhost/chalkos-controller:dev # x-release-please-version
-kind load docker-image localhost/chalkos-controller:dev
-kubectl apply -k dev
-```
-
-`nix build .#install` renders `install.yaml` as a release does: `result/install.yaml` names the
-image by its tag and the digest of the local archive, and `result/digest` holds the digest.
-`nix build .#chart` packages the chart the same way, as
-`result/chalkos-controller-<version>.tgz`. The chart in `charts/chalkos-controller` names the
-image by its tag alone, so `helm install chalkos-controller charts/chalkos-controller` runs a
-loaded image as `kubectl apply -k config/default` does.

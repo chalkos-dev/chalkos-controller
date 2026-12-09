@@ -43,6 +43,11 @@ nav = [
     { "Events" = "reference/events.md" },
     { "Helm values" = "reference/helm-values.md" },
   ] },
+  { "Contribute" = [
+    { "Develop" = "contribute/develop.md" },
+    { "Change the API" = "contribute/change-the-api.md" },
+    { "Releases" = "contribute/releases.md" },
+  ] },
 ]
 
 # The theme of the chalkos sites, chalkos.lib.docs.theme, which sets the logo, the palette, the

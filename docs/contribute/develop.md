@@ -1,0 +1,113 @@
+---
+title: "Develop"
+description: "Set up a development shell for chalkos-controller, run its tests and its end-to-end test, and run a local build in kind"
+---
+
+# Develop
+
+chalkos-controller takes changes as pull requests against `main`, under the rules of
+[CONTRIBUTING.md](https://github.com/chalkos-dev/chalkos-controller/blob/main/CONTRIBUTING.md). It
+follows chalkos's conventions, which chalkos's [Contribute](https://chalkos.dev/contribute/) pages
+describe in more detail.
+
+## Set up
+
+You need an x86-64 Linux machine with Nix and flakes enabled. The development shell has every
+other tool:
+
+```sh
+git clone https://github.com/chalkos-dev/chalkos-controller
+cd chalkos-controller
+nix develop
+```
+
+## Build and test
+
+```text
+nix build                     # the chalkos-controller program
+nix build .#image             # the container image, as a Docker image archive
+nix build .#install           # install.yaml, with the image pinned by its digest
+nix build .#chart             # the Helm chart's package, with the image pinned by its digest
+nix build .#docs              # this site, built strictly
+nix flake check               # the Go tests, the lint, the generated files, the strict docs build,
+                              # the image, install.yaml, the Helm chart, the example classes and the SBOM
+nix develop -c go test ./...  # the Go tests alone, with the envtest suite
+nix run .#generate            # the CRDs, the RBAC and the API reference
+```
+
+The envtest suite runs kube-apiserver and etcd from nixpkgs. The development shell sets
+`KUBEBUILDER_ASSETS` to their directory. The `generated` check fails when the CRDs, the RBAC or the
+API reference (`docs/reference/api.md`) differ from what `nix run .#generate` writes.
+
+After a change to an RBAC marker, run `nix run .#generate` and commit the RBAC it writes.
+
+## Run the end-to-end test
+
+The end-to-end test runs the controller in a kind cluster with KubeVirt and CDI, and lets it
+provision a chalkos Kubernetes cluster of KubeVirt VMs through the example ProvisionClasses. It
+needs Docker, `/dev/kvm`, about 10 GiB of free memory and 20 GB of free disk, and takes about
+25 minutes:
+
+```sh
+nix run .#e2e                                # every test
+nix run .#e2e -- -run TestProvisionedCluster # one test; the arguments go to go test
+E2E_KEEP=1 nix run .#e2e                     # keep the kind cluster chalkos-e2e afterwards
+```
+
+`nix run .#e2e` creates the kind cluster, installs KubeVirt, CDI and cloud-provider-kind, loads the
+controller's image built from the tree, installs the controller with `config/default` and the
+classes with `examples/classes`, and runs `go test -tags e2e ./test/e2e`. It deletes the cluster
+at the end unless `E2E_KEEP` is set. A failed run writes the kind logs, the objects, the
+controller's log and the VMs' serial consoles to `e2e-artifacts/`, or to the directory
+`E2E_ARTIFACTS` names. With the cluster kept, `kind get kubeconfig --name chalkos-e2e` gives its
+kubeconfig and `virtctl console -n e2e <vm>` a VM's console. When other VM tests share the
+machine, run one at a time, for example under `flock`.
+
+CI runs the test on a ready pull request with the label `e2e`, nightly on `main`, and by hand from
+the Actions tab. It is no required check.
+
+## Run a local build in kind
+
+`nix build .#image` builds the image as a Docker image archive, tagged with the version of
+`version.nix`. `kind load image-archive` loads it into a kind cluster's nodes:
+
+```sh
+nix build .#image
+kind load image-archive result
+kubectl apply -k config/default
+```
+
+`config/default` names the image by the same tag, such as
+`ghcr.io/chalkos-dev/chalkos-controller:v0.3.2`, so `kubectl apply -k config/default` runs the <!-- x-release-please-version -->
+loaded image. The Deployment pulls an image only when the node lacks it, so the kind node uses the
+loaded one rather than the release's.
+
+To run the image under another name or tag, set it in a kustomization of your own that builds on
+`config/default`. This one runs `localhost/chalkos-controller:dev`, an image you have tagged and
+loaded with docker:
+
+```yaml
+# dev/kustomization.yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../config/default
+images:
+  - name: ghcr.io/chalkos-dev/chalkos-controller
+    newName: localhost/chalkos-controller
+    newTag: dev
+```
+
+```sh
+docker load -i result
+docker tag ghcr.io/chalkos-dev/chalkos-controller:v0.3.2 localhost/chalkos-controller:dev # x-release-please-version
+kind load docker-image localhost/chalkos-controller:dev
+kubectl apply -k dev
+```
+
+`nix build .#install` renders `install.yaml` as a release does: `result/install.yaml` names the
+image by its tag and the digest of the local archive, and `result/digest` holds the digest.
+`nix build .#chart` packages the chart the same way, as
+`result/chalkos-controller-<version>.tgz`. The chart in `charts/chalkos-controller` names the
+image by its tag alone, so `helm install chalkos-controller charts/chalkos-controller` runs a
+loaded image as `kubectl apply -k config/default` does.

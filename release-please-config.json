@@ -33,6 +33,10 @@
         {
           "type": "generic",
           "path": "docs/guides/kubevirt.md"
+        },
+        {
+          "type": "generic",
+          "path": "docs/contribute/develop.md"
         }
       ],
       "changelog-sections": [
