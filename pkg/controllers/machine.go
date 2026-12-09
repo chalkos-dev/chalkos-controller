@@ -221,8 +221,8 @@ func removes(_ context.Context, o client.Object) []reconcile.Request {
 	return nil
 }
 
-// Reconcile removes a deleted Machine's node; otherwise it sets the Machine's cluster label, holds
-// an installed Machine with the remove finalizer, and reads its node.
+// Reconcile removes a deleted Machine's node; otherwise it sets the Machine's cluster label and
+// reads its node, holding the Machine of an installed node with the remove finalizer.
 func (r *MachineReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var m v1.Machine
 	if err := r.Client.Get(ctx, req.NamespacedName, &m); err != nil {
@@ -235,20 +235,7 @@ func (r *MachineReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		// A changed label runs the reconciler again.
 		return ctrl.Result{}, err
 	}
-	if installed(&m) && controllerutil.AddFinalizer(&m, FinalizerRemove) {
-		// A finalizer changes neither the generation nor the labels, so the update does not run
-		// the reconciler again: it goes on to read the node.
-		if err := r.Client.Update(ctx, &m); err != nil {
-			return ctrl.Result{}, err
-		}
-	}
 	return r.observe(ctx, &m)
-}
-
-// installed reports whether the Machine's node was installed: it holds a certificate of its name,
-// so its name is retired when it goes.
-func installed(m *v1.Machine) bool {
-	return meta.IsStatusConditionTrue(m.Status.Conditions, v1.ConditionInstalled)
 }
 
 // remove removes the node of a deleted Machine before the Machine goes: it waits while its pool
@@ -380,6 +367,15 @@ func (r *MachineReconciler) observe(ctx context.Context, m *v1.Machine) (ctrl.Re
 	case err == nil:
 		// Before the write, so the Cluster reconcile the write starts finds the read.
 		r.Observations.set(key, read, o.Running, o.RootHash, o.Materials)
+		// The node holds a certificate of its name: the finalizer goes on before the status says
+		// Installed, so a Machine deleted at any time after waits for its name to be retired. A
+		// finalizer changes neither the generation nor the labels, so the update does not run the
+		// reconciler again.
+		if controllerutil.AddFinalizer(m, FinalizerRemove) {
+			if err := r.Client.Update(ctx, m); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
 		return ctrl.Result{RequeueAfter: r.Timing.Observe}, r.observed(ctx, m, o, store.Secrets.TrustGeneration, c.Status.Run)
 	case errors.Is(err, sdk.ErrOtherNode):
 		return ctrl.Result{RequeueAfter: r.Timing.Observe}, unreached(ReasonOtherNode, err.Error())
