@@ -1,6 +1,6 @@
 ---
 title: "How the controller runs changes on a cluster"
-description: "When the chalkos controller delivers config, upgrades images and brings a cluster up, where it records each run, how it shares the cluster's Lease, and how a cluster passes between chalkctl and the controller"
+description: "When the chalkos controller delivers config, upgrades images, brings a cluster up and runs its maintenance jobs, where it records each run, how it shares the cluster's Lease, and how a cluster passes between chalkctl and the controller"
 ---
 
 # How the controller runs changes on a cluster
@@ -38,6 +38,10 @@ ends, and at least every `--observe-interval`. It compares what each node runs, 
 3. A bring-up alone, when every node runs its image and config, and the cluster's images declare a
    bootstrap that the secrets store does not record yet.
 
+With none of these to do, the controller runs a [maintenance job](#maintenance-jobs): the
+cluster's pending revocations, or the renewal of node certificates that are due. An
+[Operation](operations.md) of the cluster goes before all of them.
+
 A new delivery brings the cluster up first, as `chalkctl config apply` does. An upgrade and a
 resumed run do not, as `chalkctl upgrade` and `config apply --resume` do not: a bring-up reaches
 every node, and a node that is down would fail it.
@@ -73,10 +77,13 @@ $ kubectl get cluster site -n fleet-site -o jsonpath='{.status.conditions[?(@.ty
 
 | Reason | Status | Meaning |
 |---|---|---|
+| `OperationQueued` | `True` or `False` | An Operation of the cluster, named in the message, waits for the cluster's Lease or holds it: a run that goes on stops at its next safe point (`True`), and no run starts (`False`). See [How Operations and runs share a cluster](operations.md#how-operations-and-runs-share-a-cluster). |
 | `ImageDrift` | `True` | An upgrade started: the message names the nodes that run another image than their pool's. |
 | `ConfigDrift` | `True` | A delivery started: the message names the nodes that run another config. |
 | `BringUp` | `True` | A bring-up started, as the cluster's bootstrap is not recorded. |
 | `Resume` | `True` | The controller resumed its own unfinished run, named in the message. |
+| `PendingRevocations` | `True` | The maintenance job `revocations` started: the message names the pending revocations. |
+| `CertificatesDue` | `True` | The maintenance job `renew` started: the message names the nodes whose certificates are due. |
 | `Running` | `True` | A run goes on. |
 | `SpecChanged` | `True` | The desired images or config changed while a run went on; the run stops at its next safe point and the controller plans again. |
 | `Paused` | `True` or `False` | The Cluster is paused: a run that goes on stops at its next safe point (`True`), and no run starts (`False`). |
@@ -130,6 +137,34 @@ A cluster whose nodes drift can still wait, for one of these reasons:
 - An unfinished run of the controller planned from another target left a trial open. A fresh run
   refuses a node with an open trial, so the controller waits for the trial's deadline, after which
   the node rolls back by itself (`TrialWait`).
+
+## Maintenance jobs
+
+When every node the controller reaches runs its desired image and config and the cluster needs no
+bring-up, the controller runs two kinds of maintenance job. Neither changes a node's image or
+config, and neither saves a run record; each takes a fencing token over the cluster's nodes,
+which moves `status.run.fence`, as any run does.
+
+- `revocations` runs the cluster's pending revocations: those whose flavor did not take them when
+  the lists changed, which the Cluster's `status.trust.pending` lists. It runs at most once every
+  `--run-retry`. Every run and every Operation runs them first anyway.
+- `renew` renews the node certificates that are due, from `status.os.certificateRenewAt` of their
+  Machines, on the unlocked nodes the controller reaches. It renews a node only once the
+  controller read the node after the last renewal ended. It runs only on clusters whose nodes do
+  not renew their certificates themselves; the Kubernetes flavor's do.
+
+```text
+$ kubectl get cluster site -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="Progressing")].message}'
+renewing the node certificates of node2 and node3, which are due
+$ kubectl events -n fleet-site --for cluster.fleet.chalkos.dev/site
+LAST SEEN   TYPE     REASON         OBJECT         MESSAGE
+40s         Normal   RunStarted     Cluster/site   renewing the node certificates of node2 and node3
+31s         Normal   RunSucceeded   Cluster/site   renewed the node certificates of node2 and node3
+```
+
+A maintenance job that fails gets a `RunFailed` event and is tried again after `--run-retry`.
+Neither job runs on a paused cluster, nor while an Operation of the cluster waits for its Lease.
+A delivery or an upgrade also renews the due certificate of each node it changes.
 
 ## Where is a run recorded?
 
@@ -237,7 +272,7 @@ LAST SEEN   TYPE      REASON          OBJECT         MESSAGE
 
 | Reason | Type | Meaning |
 |---|---|---|
-| `RunStarted` | Normal | A delivery, upgrade or bring-up started. |
+| `RunStarted` | Normal | A delivery, upgrade, bring-up or maintenance job started. |
 | `RunResumed` | Normal | The controller resumed its unfinished run. |
 | `RunSucceeded` | Normal | The run took every node where it should, or the bring-up is done. |
 | `RunStopped` | Normal | The run stopped at a safe point, as it was asked to. |
@@ -276,7 +311,9 @@ chalkos-cluster-site   controller/chalkos-controller-6d9f7-x2kq8#1-K3QF7ZPA     
 ```
 
 The Lease is the lock of every executor that runs a cluster from Kubernetes and records the run in
-`status.run`. chalkctl's `--here` mode is meant to take the same Lease. While another executor
+`status.run`. The cluster's [Operations](operations.md) take it too, and go first: while one waits
+for the Lease, the cluster's run stops at its next safe point and none starts, with reason
+`OperationQueued`. chalkctl's `--here` mode is meant to take the same Lease. While another executor
 holds it, the controller starts nothing, sets `LeaseHeld`, and tries again every half of
 `--run-lease-duration`:
 
@@ -299,7 +336,8 @@ node that reboots finishes its boot first, and a config on trial stays on trial 
 its deadline unless a later run confirms it.
 
 `paused: true` on the Cluster asks the run to stop at its next safe point. The run
-ends `Stopped` with reason `requested`, and no run starts while the pause lasts:
+ends `Stopped` with reason `requested`, and no run or maintenance job starts while the pause
+lasts. The cluster's Operations still run:
 
 ```text
 $ kubectl patch cluster site -n fleet-site --type merge -p '{"spec":{"paused":true}}'
@@ -531,6 +569,5 @@ would still race.
 - It does not start a run on a degraded cluster, as it gives no reason for `--allow-degraded`.
 - It does not read `rollout.stopOnFailure`: a run stops at its first failed node.
 - It does not change locked nodes or nodes it does not reach.
-- It starts no rotation of a cluster's CAs or materials and no revocation. Run those with
-  chalkctl against the store, as [Handing a cluster between chalkctl and the
-  controller](#handing-a-cluster-between-chalkctl-and-the-controller) describes.
+- It starts no rotation of a cluster's CAs or materials and no revocation by itself. An
+  [Operation](operations.md) asks for one.
