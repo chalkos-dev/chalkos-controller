@@ -61,8 +61,11 @@ func Observe(ctx context.Context, addr string, s clustersecrets.Secrets, name st
 // UnknownCertificate reports whether Observe's error is a node that presents a certificate the
 // cluster CAs did not issue, without saying it waits in maintenance mode: a node in maintenance
 // mode whose image carries a Bootstrap CA refuses the call that would say so, and so does a node
-// of another cluster.
-func UnknownCertificate(err error) bool {
-	_, ok := errors.AsType[x509.UnknownAuthorityError](err)
-	return ok && !errors.Is(err, sdk.ErrNotInstalled)
+// of another cluster. It returns that certificate, when the error holds it.
+func UnknownCertificate(err error) (*x509.Certificate, bool) {
+	e, ok := errors.AsType[x509.UnknownAuthorityError](err)
+	if !ok || errors.Is(err, sdk.ErrNotInstalled) {
+		return nil, false
+	}
+	return e.Cert, true
 }

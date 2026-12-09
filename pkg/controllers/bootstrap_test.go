@@ -14,6 +14,7 @@ import (
 
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 	"github.com/chalkos-dev/chalkos/pkg/pki"
+	"github.com/chalkos-dev/chalkos/pkg/sdk/sdktest"
 
 	"github.com/chalkos-dev/chalkos-controller/pkg/controllers"
 	"github.com/chalkos-dev/chalkos-controller/pkg/node"
@@ -142,4 +143,87 @@ func TestInvalidBootstrapClients(t *testing.T) {
 		t.Fatalf("%d installs sent with an invalid bootstrap client", n)
 	}
 	eventually(t, func() error { return event(t, ns, "n1", "InstallFailed") })
+}
+
+// bootstrapAfter sets up a Machine n1 at a node in maintenance mode whose image carries a
+// Bootstrap CA of its own, with a bootstrap client of that CA, and with change applied to n1's
+// status before its paused Cluster lets the controller install it.
+func bootstrapAfter(t *testing.T, ns string, change func(*v1.MachineOS)) (sdktest.Node, *nodetest.Installs) {
+	t.Helper()
+	secrets := nodetest.Secrets(t, "c")
+	tag, _ := nodetest.Image(t, otherRootHash)
+	ca := nodetest.BootstrapCA(t, "acme bootstrap 2027")
+	maint, installs := nodetest.Bootstrap(t, ca)
+	create(t, ns, tlsSecret("prod-installer", nodetest.BootstrapClient(t, ca, "prod-installer", time.Now())))
+	installCluster(t, ns, tag, secrets, v1.MachineSettings{Address: maint.Addr}, true, secretRef("prod-installer"))
+	eventually(t, func() error {
+		return machine(t, ns, "n1", func(m *v1.Machine) error {
+			return condition(m.Status.Conditions, v1.ConditionInstalled, metav1.ConditionFalse, controllers.ReasonPaused)
+		})
+	})
+	eventually(t, func() error {
+		var m v1.Machine
+		if err := get(t, ns, "n1", &m); err != nil {
+			return err
+		}
+		if m.Status.OS == nil {
+			m.Status.OS = &v1.MachineOS{}
+		}
+		change(m.Status.OS)
+		return k8sClient.Status().Update(t.Context(), &m)
+	})
+	update(t, ns, "c", &v1.Cluster{}, func(c *v1.Cluster) { c.Spec.Paused = false })
+	return maint, installs
+}
+
+// TestAnUnknownCertificateAtAnInstalledMachine sends no install to a server whose certificate the
+// cluster CAs did not issue at the address of a Machine that ran as an installed node, names the
+// certificate's issuer and fingerprint, and installs it once spec.fingerprint names that
+// certificate.
+func TestAnUnknownCertificateAtAnInstalledMachine(t *testing.T) {
+	ns := namespace(t)
+	maint, installs := bootstrapAfter(t, ns, func(os *v1.MachineOS) { os.RootHash = otherRootHash })
+	eventually(t, func() error {
+		return machine(t, ns, "n1", func(m *v1.Machine) error {
+			if m.Status.Phase != v1.MachineUnreachable {
+				return fmt.Errorf("phase %s", m.Status.Phase)
+			}
+			if err := condition(m.Status.Conditions, v1.ConditionReady, metav1.ConditionFalse, controllers.ReasonUnknownIdentity); err != nil {
+				return err
+			}
+			msg := meta.FindStatusCondition(m.Status.Conditions, v1.ConditionReady).Message
+			for _, s := range []string{"chalkd", maint.Fingerprint, "spec.fingerprint"} {
+				if !strings.Contains(msg, s) {
+					return fmt.Errorf("Ready message %q does not say %q", msg, s)
+				}
+			}
+			return nil
+		})
+	})
+	if n := len(installs.Headers()); n != 0 {
+		t.Fatalf("%d installs sent to an unknown certificate at an installed machine", n)
+	}
+	update(t, ns, "p", &v1.MachinePool{}, func(p *v1.MachinePool) {
+		p.Spec.Machines["n1"] = v1.MachineSettings{Address: maint.Addr, Fingerprint: "sha256:" + maint.Fingerprint}
+	})
+	eventually(t, func() error {
+		if len(installs.Headers()) == 0 {
+			return fmt.Errorf("no install yet")
+		}
+		return event(t, ns, "n1", "FingerprintVerified")
+	})
+}
+
+// TestAnUnknownCertificateAtANewMachine installs a node that presents a certificate the cluster
+// CAs did not issue at the address of a Machine that never ran as an installed node, even with a
+// fingerprint recorded by an earlier attempt.
+func TestAnUnknownCertificateAtANewMachine(t *testing.T) {
+	ns := namespace(t)
+	_, installs := bootstrapAfter(t, ns, func(os *v1.MachineOS) { os.Fingerprint = strings.Repeat("00", 32) })
+	eventually(t, func() error {
+		if len(installs.Headers()) == 0 {
+			return fmt.Errorf("no install yet")
+		}
+		return event(t, ns, "n1", "FingerprintChanged")
+	})
 }

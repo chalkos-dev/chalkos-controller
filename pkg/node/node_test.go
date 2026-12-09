@@ -452,7 +452,11 @@ func TestObserveABootstrapNode(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
 	n, _ := nodetest.Bootstrap(t, nodetest.BootstrapCA(t, "acme bootstrap 2027"))
 	_, err := node.Observe(t.Context(), n.Addr, secrets, "n1", admin(t, secrets))
-	if err == nil || errors.Is(err, sdk.ErrNotInstalled) || !node.UnknownCertificate(err) {
-		t.Errorf("Observe = %v, want UnknownCertificate", err)
+	cert, ok := node.UnknownCertificate(err)
+	if err == nil || errors.Is(err, sdk.ErrNotInstalled) || !ok {
+		t.Fatalf("Observe = %v, want UnknownCertificate", err)
+	}
+	if cert == nil || pki.Fingerprint(cert.Raw) != n.Fingerprint {
+		t.Errorf("UnknownCertificate gives %v, want the node's certificate of fingerprint %s", cert, n.Fingerprint)
 	}
 }
