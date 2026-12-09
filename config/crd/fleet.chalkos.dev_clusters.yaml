@@ -323,6 +323,10 @@ spec:
                     pool:
                       description: Pool is the Machine's pool.
                       type: string
+                    provision:
+                      description: Provision is the Provision that made the member's
+                        Machine, if one did.
+                      type: string
                     role:
                       description: Role is the node's role in the cluster's flavor,
                         such as coordinator.

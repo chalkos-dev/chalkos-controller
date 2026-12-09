@@ -1,0 +1,132 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: endpoints.fleet.chalkos.dev
+spec:
+  group: fleet.chalkos.dev
+  names:
+    categories:
+    - chalkos
+    kind: Endpoint
+    listKind: EndpointList
+    plural: endpoints
+    shortNames:
+    - cep
+    singular: endpoint
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.clusterRef.name
+      name: Cluster
+      type: string
+    - jsonPath: .spec.name
+      name: Endpoint
+      type: string
+    - jsonPath: .spec.addresses
+      name: Addresses
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          Endpoint is an Endpoint document of a cluster's config held as an object, such as the address
+          a load balancer got. Its cluster's nodes get it next to the documents of the cluster's files; a
+          document of the same name in those files is refused.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              EndpointSpec is an Endpoint object's spec: an Endpoint document of its cluster's config, which
+              fields such as a Kubernetes Cluster's endpoint reference with an endpointRef.
+            properties:
+              addresses:
+                description: Addresses are the endpoint's IP addresses.
+                items:
+                  maxLength: 45
+                  type: string
+                maxItems: 16
+                minItems: 1
+                type: array
+                x-kubernetes-validations:
+                - message: addresses are IP addresses
+                  rule: self.all(a, isIP(a))
+              clusterRef:
+                description: ClusterRef names the cluster whose config holds the document.
+                properties:
+                  name:
+                    description: Name of the object.
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+                x-kubernetes-validations:
+                - message: clusterRef is immutable
+                  rule: self == oldSelf
+              host:
+                description: Host is the endpoint's DNS name, which URLs name; every
+                  dial uses the addresses.
+                type: string
+              name:
+                description: Name is the Endpoint document's name in the cluster's
+                  config.
+                pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                type: string
+              ports:
+                description: Ports are the endpoint's named ports.
+                items:
+                  description: EndpointPort is a named port of an Endpoint.
+                  properties:
+                    name:
+                      description: Name of the port, which an endpointRef's port names.
+                      maxLength: 63
+                      minLength: 1
+                      type: string
+                    port:
+                      description: Port number.
+                      format: int32
+                      maximum: 65535
+                      minimum: 1
+                      type: integer
+                  required:
+                  - name
+                  - port
+                  type: object
+                maxItems: 32
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+            required:
+            - addresses
+            - clusterRef
+            - name
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources: {}

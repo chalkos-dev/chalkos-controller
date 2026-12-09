@@ -9,14 +9,15 @@
 ## fleet.chalkos.dev/v1alpha1
 
 Package v1alpha1 holds the fleet.chalkos.dev/v1alpha1 kinds the chalkos controller serves:
-Cluster, MachinePool, Machine, MachineConfig and Operation. Their specs carry the fields of the
-cluster documents chalkctl reads, with the same names, plus the fields only the controller reads.
-Where chalkctl takes a file path, the controller takes a MachineConfig. Package
-github.com/chalkos-dev/chalkos/pkg/fleet/kube builds one cluster from these objects.
+Cluster, MachinePool, Machine, MachineConfig, Operation and Endpoint. Their specs carry the
+fields of the cluster documents chalkctl reads, with the same names, plus the fields only the
+controller reads. Where chalkctl takes a file path, the controller takes a MachineConfig.
+Package github.com/chalkos-dev/chalkos/pkg/fleet/kube builds one cluster from these objects.
 
 
 ### Resource Types
 - [Cluster](#cluster)
+- [Endpoint](#endpoint)
 - [Machine](#machine)
 - [MachineConfig](#machineconfig)
 - [MachinePool](#machinepool)
@@ -113,6 +114,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `name` _string_ | Name is the Machine's name. |  |  |
 | `pool` _string_ | Pool is the Machine's pool. |  | Optional: \{\} <br /> |
+| `provision` _string_ | Provision is the Provision that made the member's Machine, if one did. |  | Optional: \{\} <br /> |
 | `address` _string_ | Address is where the node's chalkd answers. |  | Optional: \{\} <br /> |
 | `role` _string_ | Role is the node's role in the cluster's flavor, such as coordinator. |  | Optional: \{\} <br /> |
 | `state` _string_ | State is the member's state, such as Ready or Joining. |  | Optional: \{\} <br /> |
@@ -216,6 +218,64 @@ _Appears in:_
 | `expiries` _[CAExpiry](#caexpiry) array_ | Expiries are when the CAs that issue now expire, and from when their rotation is due. |  | Optional: \{\} <br /> |
 
 
+#### Endpoint
+
+
+
+Endpoint is an Endpoint document of a cluster's config held as an object, such as the address
+a load balancer got. Its cluster's nodes get it next to the documents of the cluster's files; a
+document of the same name in those files is refused.
+
+
+
+
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `apiVersion` _string_ | `fleet.chalkos.dev/v1alpha1` | | |
+| `kind` _string_ | `Endpoint` | | |
+| `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
+| `spec` _[EndpointSpec](#endpointspec)_ |  |  | Required: \{\} <br /> |
+
+
+#### EndpointPort
+
+
+
+EndpointPort is a named port of an Endpoint.
+
+
+
+_Appears in:_
+- [EndpointSpec](#endpointspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ | Name of the port, which an endpointRef's port names. |  | MaxLength: 63 <br />MinLength: 1 <br /> |
+| `port` _integer_ | Port number. |  | Maximum: 65535 <br />Minimum: 1 <br /> |
+
+
+#### EndpointSpec
+
+
+
+EndpointSpec is an Endpoint object's spec: an Endpoint document of its cluster's config, which
+fields such as a Kubernetes Cluster's endpoint reference with an endpointRef.
+
+
+
+_Appears in:_
+- [Endpoint](#endpoint)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `clusterRef` _[LocalRef](#localref)_ | ClusterRef names the cluster whose config holds the document. |  |  |
+| `name` _string_ | Name is the Endpoint document's name in the cluster's config. |  | Pattern: `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$` <br /> |
+| `host` _string_ | Host is the endpoint's DNS name, which URLs name; every dial uses the addresses. |  | Optional: \{\} <br /> |
+| `addresses` _string array_ | Addresses are the endpoint's IP addresses. |  | MaxItems: 16 <br />MinItems: 1 <br />items:MaxLength: 45 <br /> |
+| `ports` _[EndpointPort](#endpointport) array_ | Ports are the endpoint's named ports. |  | MaxItems: 32 <br />Optional: \{\} <br /> |
+
+
 #### File
 
 
@@ -279,6 +339,7 @@ LocalRef names an object of the same namespace.
 
 _Appears in:_
 - [BootstrapClient](#bootstrapclient)
+- [EndpointSpec](#endpointspec)
 - [File](#file)
 - [MachinePoolSpec](#machinepoolspec)
 - [MachineSpec](#machinespec)

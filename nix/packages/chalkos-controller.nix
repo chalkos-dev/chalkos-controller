@@ -24,7 +24,7 @@
   # are a module download rather than vendor/, so the SBOM reads their licences from their source,
   # as chalkos's programs do.
   proxyVendor = true;
-  vendorHash = "sha256-xAiDYStr9CE3Soz3Eq7babuGdx8WQhIRjPB1ceF7uT4=";
+  vendorHash = "sha256-WF88/OSbMZ92T7q6R7buocjuZT6DUwkL147M/iKKrL0=";
   subPackages = [ "cmd/chalkos-controller" ];
   doCheck = false;
   env.CGO_ENABLED = 0;
