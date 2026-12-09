@@ -141,13 +141,16 @@ func start(ctx context.Context, cfg *rest.Config, done chan<- error) error {
 	return nil
 }
 
-// applyPolicies creates every document of config/policy.
+// applyPolicies creates every document of config/policy but its kustomization.
 func applyPolicies(ctx context.Context) error {
 	files, err := filepath.Glob(filepath.Join("..", "..", "config", "policy", "*.yaml"))
 	if err != nil {
 		return err
 	}
 	for _, name := range files {
+		if filepath.Base(name) == "kustomization.yaml" {
+			continue
+		}
 		data, err := os.ReadFile(name)
 		if err != nil {
 			return err

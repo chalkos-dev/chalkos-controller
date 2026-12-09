@@ -16,7 +16,23 @@
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system}.extend chalkos.overlays.default;
-      chalkos-controller = pkgs.callPackage ./nix/packages/chalkos-controller.nix { };
+      # The controller, whose sbom is the CycloneDX SBOM of its binary, built by chalkos's
+      # nix/sbom.nix as chalkos builds chalkctl's.
+      chalkos-controller = (pkgs.callPackage ./nix/packages/chalkos-controller.nix { }).overrideAttrs (
+        final: old: {
+          passthru = old.passthru // {
+            sbom = sbom.program final.finalPackage;
+          };
+        }
+      );
+      sbom = import "${chalkos}/nix/sbom.nix" {
+        inherit pkgs;
+        # Only the SBOMs of images need bombon.
+        bombon = null;
+      };
+      # The container image and install.yaml, the release's manifests with the image pinned.
+      image = pkgs.callPackage ./nix/packages/image.nix { inherit chalkos-controller; };
+      install = pkgs.callPackage ./nix/packages/install.nix { inherit image; };
       # kube-apiserver and etcd for the envtest suite.
       envtest-assets = import ./nix/packages/envtest-assets.nix { inherit pkgs; };
       # Writes the API reference of the docs from the API types.
@@ -35,6 +51,8 @@
           docs
           envtest-assets
           generate
+          image
+          install
           ;
         default = chalkos-controller;
       };
@@ -47,9 +65,21 @@
         meta.description = "Regenerate the CRDs, the RBAC and the API reference";
       };
 
-      # nix flake check: the Go tests, the lint and the strict docs build.
+      # nix flake check: the Go tests, the lint, the strict docs build, the image, install.yaml and
+      # the SBOM.
       checks.${system} = {
-        inherit docs;
+        inherit docs image install;
+        sbom =
+          pkgs.runCommand "chalkos-controller-sbom"
+            {
+              nativeBuildInputs = sbom.validateInputs;
+              file = chalkos-controller.sbom;
+            }
+            ''
+              ${sbom.validate}
+              validate-cyclonedx "$file"
+              touch $out
+            '';
       }
       // import ./nix/checks {
         inherit
@@ -66,6 +96,8 @@
           pkgs.chalkos.go
           pkgs.chalkos.go.tools.gopls.latest
           pkgs.kubernetes-controller-tools
+          pkgs.kustomize
+          pkgs.crane
           pkgs.nixfmt
           pkgs.deadnix
           generate
