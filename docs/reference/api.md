@@ -9,8 +9,8 @@
 ## fleet.chalkos.dev/v1alpha1
 
 Package v1alpha1 holds the fleet.chalkos.dev/v1alpha1 kinds the chalkos controller serves:
-Cluster, MachinePool, Machine and MachineConfig. Their specs carry the fields of the cluster
-documents chalkctl reads, with the same names, plus the fields only the controller reads.
+Cluster, MachinePool, Machine, MachineConfig and Operation. Their specs carry the fields of the
+cluster documents chalkctl reads, with the same names, plus the fields only the controller reads.
 Where chalkctl takes a file path, the controller takes a MachineConfig. Package
 github.com/chalkos-dev/chalkos/pkg/fleet/kube builds one cluster from these objects.
 
@@ -20,6 +20,7 @@ github.com/chalkos-dev/chalkos/pkg/fleet/kube builds one cluster from these obje
 - [Machine](#machine)
 - [MachineConfig](#machineconfig)
 - [MachinePool](#machinepool)
+- [Operation](#operation)
 
 
 
@@ -281,6 +282,9 @@ _Appears in:_
 - [File](#file)
 - [MachinePoolSpec](#machinepoolspec)
 - [MachineSpec](#machinespec)
+- [OperationOutput](#operationoutput)
+- [OperationOutputStatus](#operationoutputstatus)
+- [OperationSpec](#operationspec)
 - [SecretsSource](#secretssource)
 
 | Field | Description | Default | Validation |
@@ -382,6 +386,7 @@ _Appears in:_
 | `stagedRootHash` _string_ | StagedRootHash is the root hash of the image the node has staged for its next boot. |  | Optional: \{\} <br /> |
 | `desiredRootHash` _string_ | DesiredRootHash is the root hash of the image the machine's pool names, which the controller<br />upgrades the node to. |  | Optional: \{\} <br /> |
 | `certificateNotAfter` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | CertificateNotAfter is when the node's chalkd certificate expires. |  | Optional: \{\} <br /> |
+| `certificateRenewAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | CertificateRenewAt is from when the node's chalkd certificate is due for renewal, two<br />thirds into its lifetime. |  | Optional: \{\} <br /> |
 | `trustGeneration` _integer_ | TrustGeneration is the generation of the trust the node holds. |  | Optional: \{\} <br /> |
 
 
@@ -552,6 +557,254 @@ _Appears in:_
 | `error` _string_ | Error is why the node failed in the run. |  | Optional: \{\} <br /> |
 
 
+#### MaterialVersion
+
+
+
+MaterialVersion is what a flavor operation's run read of one managed material: the SHA-256
+fingerprint of the value it issued from or signed with, and those of the values trusted for it,
+as "sha256:" and 12 hex digits.
+
+
+
+_Appears in:_
+- [OperationStatus](#operationstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ |  |  |  |
+| `issuer` _string_ |  |  |  |
+| `trust` _string array_ |  |  |  |
+
+
+#### NameOperation
+
+
+
+NameOperation names one node, by the name its certificates carry.
+
+
+
+_Appears in:_
+- [OperationSpec](#operationspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ |  |  | MinLength: 1 <br /> |
+
+
+#### Operation
+
+
+
+Operation is a one-off request on a cluster: rotate its CA, its node issuer or a material,
+revoke, retire or unrevoke a name, prune its revocation list, remove a node, renew node
+certificates, or run an operation of the cluster's flavor. The controller runs each Operation
+once, under the cluster's Lease, except a flavor operation whose outputs derive from the
+cluster's materials, which it runs again when they go stale; running one again otherwise means
+creating another. Who may create which kind is checked against the virtual subresource
+operations/core.<kind> or operations/<flavor>.<operation>.
+
+
+
+
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `apiVersion` _string_ | `fleet.chalkos.dev/v1alpha1` | | |
+| `kind` _string_ | `Operation` | | |
+| `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
+| `spec` _[OperationSpec](#operationspec)_ |  |  | Required: \{\} <br /> |
+| `status` _[OperationStatus](#operationstatus)_ |  |  |  |
+
+
+#### OperationOutput
+
+
+
+OperationOutput is where an output of a flavor's operation goes: a Secret the Operation owns, or
+the Operation's status. A credential goes to a Secret alone.
+
+
+
+_Appears in:_
+- [RunOperation](#runoperation)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `secret` _[LocalRef](#localref)_ | Secret names the Secret the output is written to, under the output's name. The Operation<br />owns it, so deleting the Operation deletes the Secret. |  | Optional: \{\} <br /> |
+| `status` _[OutputToStatus](#outputtostatus)_ | Status writes the output into status.outputs. |  | Optional: \{\} <br /> |
+
+
+#### OperationOutputStatus
+
+
+
+OperationOutputStatus is where an output went: the Secret, or its value.
+
+
+
+_Appears in:_
+- [OperationStatus](#operationstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `secretRef` _[LocalRef](#localref)_ |  |  | Optional: \{\} <br /> |
+| `value` _string_ | Value is a non-credential output written into the status. |  | Optional: \{\} <br /> |
+
+
+#### OperationPhase
+
+_Underlying type:_ _string_
+
+OperationPhase is where an Operation stands.
+
+_Validation:_
+- Enum: [Pending Running Paused Succeeded Failed]
+
+_Appears in:_
+- [OperationStatus](#operationstatus)
+
+| Field | Description |
+| --- | --- |
+| `Pending` | OperationPending waits to start: for the cluster's Lease, for an older Operation of the<br />cluster, or for a rotation the store records to end.<br /> |
+| `Running` | OperationRunning holds the cluster's Lease and acts on its nodes.<br /> |
+| `Paused` | OperationPaused holds nothing: a rotation waits at its finish guards, or the Operation waits<br />to be tried again.<br /> |
+| `Succeeded` | OperationSucceeded and OperationFailed are the ends.<br /> |
+| `Failed` |  |
+
+
+#### OperationRetry
+
+
+
+OperationRetry is the attempt that failed last, which the controller tries again.
+
+
+
+_Appears in:_
+- [OperationStatus](#operationstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `at` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | At is when it failed. |  |  |
+| `error` _string_ | Error is why, redacted. |  |  |
+
+
+#### OperationRevocation
+
+
+
+OperationRevocation is what a change of the cluster's lists did. The controller writes it before
+it writes the lists, so a resumed Operation writes the same cutoff and no other.
+
+
+
+_Appears in:_
+- [OperationStatus](#operationstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `issuedBefore` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | IssuedBefore is a revoke's cutoff. |  | Optional: \{\} <br /> |
+| `pruned` _string array_ | Pruned are the names a prune dropped. |  | Optional: \{\} <br /> |
+| `trustFrom` _integer_ | TrustFrom and TrustTo are the cluster's trust generation before and after the change. |  |  |
+| `trustTo` _integer_ |  |  | Optional: \{\} <br /> |
+| `pushed` _integer_ | Pushed counts the nodes that took the new trust; Unreachable are those that did not answer,<br />which get it with their next delivery. |  | Optional: \{\} <br /> |
+| `unreachable` _string array_ |  |  | Optional: \{\} <br /> |
+| `pending` _boolean_ | Pending is set when the cluster's flavor did not take the revocation, which its next run<br />tries again. |  | Optional: \{\} <br /> |
+
+
+#### OperationRotation
+
+
+
+OperationRotation is the rotation an Operation runs, as the cluster's store records it.
+
+
+
+_Appears in:_
+- [OperationStatus](#operationstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `target` _string_ | Target is the rotation's target as chalkctl rotate names it: <cluster>/<name>. |  |  |
+| `begun` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Begun is when the rotation began; unset until it did. |  | Optional: \{\} <br /> |
+| `phase` _string_ | Phase is the phase the rotation is in: accept, switch, refresh or finish. |  | Optional: \{\} <br /> |
+| `applied` _boolean_ | Applied is set once every node confirmed the phase. |  | Optional: \{\} <br /> |
+| `guards` _[RotationGuard](#rotationguard) array_ | Guards are the waits the rotation's finish waits for. |  | Optional: \{\} <br /> |
+| `asked` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Asked is when the guards were last asked. |  | Optional: \{\} <br /> |
+| `waiting` _string array_ | Waiting are the nodes that have not confirmed the phase, as "<node>: waiting for <what>". |  | Optional: \{\} <br /> |
+| `finished` _string_ | Finished says what the end of the rotation left and what the operator still does. |  | Optional: \{\} <br /> |
+
+
+#### OperationSpec
+
+
+
+OperationSpec is what an Operation does on its cluster: exactly one of its kinds.
+
+
+
+_Appears in:_
+- [Operation](#operation)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `clusterRef` _[LocalRef](#localref)_ | ClusterRef names the cluster the Operation acts on, whose Lease it takes. |  |  |
+| `rotate` _[RotateOperation](#rotateoperation)_ |  |  | Optional: \{\} <br /> |
+| `revoke` _[RevokeOperation](#revokeoperation)_ |  |  | Optional: \{\} <br /> |
+| `unrevoke` _[NameOperation](#nameoperation)_ | Unrevoke drops a name's cutoff. A retired name cannot be unrevoked. |  | Optional: \{\} <br /> |
+| `pruneRevoked` _[PruneRevokedOperation](#prunerevokedoperation)_ |  |  | Optional: \{\} <br /> |
+| `remove` _[NameOperation](#nameoperation)_ | Remove runs the remove phase of the cluster's descriptor about the node and retires its<br />name. The controller creates it when an installed Machine is deleted. |  | Optional: \{\} <br /> |
+| `renew` _[RenewOperation](#renewoperation)_ |  |  | Optional: \{\} <br /> |
+| `run` _[RunOperation](#runoperation)_ |  |  | Optional: \{\} <br /> |
+
+
+#### OperationStatus
+
+
+
+OperationStatus is where an Operation stands.
+
+
+
+_Appears in:_
+- [Operation](#operation)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `observedGeneration` _integer_ | ObservedGeneration is the generation of the spec the status describes. |  | Optional: \{\} <br /> |
+| `operation` _string_ | Operation says what the Operation does, as "rotate prod/ca" or "revoke cp2 on prod". |  | Optional: \{\} <br /> |
+| `phase` _[OperationPhase](#operationphase)_ |  |  | Enum: [Pending Running Paused Succeeded Failed] <br />Optional: \{\} <br /> |
+| `executor` _string_ | Executor names who runs it, as controller/<pod>/<operation>. |  | Optional: \{\} <br /> |
+| `fence` _string_ | Fence is the token it took last on the cluster's nodes, as prod/43. |  | Optional: \{\} <br /> |
+| `started` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Started and Finished are when it first started and when it ended. |  | Optional: \{\} <br /> |
+| `finished` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ |  |  | Optional: \{\} <br /> |
+| `last` _string_ | Last is the last line of its trail. The full trail is in the controller's log. |  | Optional: \{\} <br /> |
+| `retry` _[OperationRetry](#operationretry)_ | Retry is the attempt that failed last, while the controller waits to try again. |  | Optional: \{\} <br /> |
+| `rotation` _[OperationRotation](#operationrotation)_ |  |  | Optional: \{\} <br /> |
+| `revocation` _[OperationRevocation](#operationrevocation)_ |  |  | Optional: \{\} <br /> |
+| `renewed` _string array_ | Renewed are the nodes whose certificates it renewed. |  | Optional: \{\} <br /> |
+| `outputs` _object (keys:string, values:[OperationOutputStatus](#operationoutputstatus))_ | Outputs are where a flavor operation's outputs went, by name. |  | Optional: \{\} <br /> |
+| `materials` _[MaterialVersion](#materialversion) array_ | Materials are the versions of the materials a flavor operation's outputs derive from, as its<br />last successful run read them. The condition Stale compares them with the cluster's. |  | Optional: \{\} <br /> |
+| `expires` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Expires is when the first certificate the last successful run issued expires. |  | Optional: \{\} <br /> |
+| `refreshed` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Refreshed is when the controller last ran the operation again for stale outputs. |  | Optional: \{\} <br /> |
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#condition-v1-meta) array_ | Conditions are the Operation's conditions: Progressing says why it stands where it does;<br />Stale, on a flavor operation whose outputs derive from the cluster's materials, whether a<br />rotation made them stale. |  | Optional: \{\} <br /> |
+
+
+#### OutputToStatus
+
+
+
+OutputToStatus writes an output into the Operation's status.
+
+
+
+_Appears in:_
+- [OperationOutput](#operationoutput)
+
+
+
 #### PendingRevocation
 
 
@@ -568,6 +821,19 @@ _Appears in:_
 | `name` _string_ |  |  |  |
 | `retired` _boolean_ |  |  | Optional: \{\} <br /> |
 | `recorded` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ |  |  |  |
+
+
+#### PruneRevokedOperation
+
+
+
+PruneRevokedOperation drops the cutoffs whose certificates have all expired.
+
+
+
+_Appears in:_
+- [OperationSpec](#operationspec)
+
 
 
 #### RecordedRotation
@@ -589,6 +855,24 @@ _Appears in:_
 | `begun` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ |  |  |  |
 
 
+#### RenewOperation
+
+
+
+RenewOperation issues nodes of the cluster new node certificates from its node issuer, whether
+or not they are due.
+
+
+
+_Appears in:_
+- [OperationSpec](#operationspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `nodes` _string array_ | Nodes are the nodes to renew. |  | Optional: \{\} <br /> |
+| `all` _boolean_ | All renews every node of the cluster, as after a rotation of the node issuer on a cluster<br />whose nodes do not renew their certificates themselves. |  | Optional: \{\} <br /> |
+
+
 #### ResolvedImage
 
 
@@ -607,6 +891,25 @@ _Appears in:_
 | `reference` _string_ | Reference is the reference the digest was resolved from, as ghcr.io/example/node-metal:v1. |  |  |
 | `digest` _string_ | Digest is the digest of the image's manifest the reference named, as sha256:3f1c…. |  |  |
 | `resolvedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | ResolvedAt is when the controller resolved the reference. |  | Optional: \{\} <br /> |
+
+
+#### RevokeOperation
+
+
+
+RevokeOperation revokes a name's certificates issued until the Operation runs, on the cluster,
+or retires the name for good, as chalkctl node revoke does.
+
+
+
+_Appears in:_
+- [OperationSpec](#operationspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ | Name is the node's or client's name, which its certificates carry. |  | MinLength: 1 <br /> |
+| `reason` _string_ | Reason is kept with the cutoff, as why the name was revoked. |  | Optional: \{\} <br /> |
+| `retire` _boolean_ | Retire retires the name: no certificate is ever issued for it again, and the cluster's own<br />software refuses it too. A retired name cannot be restored. |  | Optional: \{\} <br /> |
 
 
 #### RevokedName
@@ -648,6 +951,66 @@ _Appears in:_
 | `allowDisruption` _boolean_ | AllowDisruption is whether a run may disrupt the workloads. |  | Optional: \{\} <br /> |
 
 
+#### RotateOperation
+
+
+
+RotateOperation rotates the cluster's CA, its node issuer, or a material or group of materials
+that the cluster's images declare, as chalkctl rotate <cluster>/<target> does.
+
+
+
+_Appears in:_
+- [OperationSpec](#operationspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `target` _string_ | Target is what rotates: ca for the cluster CA, node-issuer for its node issuer, or a<br />material or group of materials the cluster's images declare, as chalkctl rotate names it<br />after "<cluster>/". |  | MinLength: 1 <br /> |
+| `finishNow` _boolean_ | FinishNow finishes without waiting for an overridable guard, as the cluster CA's old client<br />certificates or outputs not yet refreshed. It can be set at any time, also when the<br />Operation is created, and once set it stays set. It never removes an old value data still<br />needs: a guard that protects data is not overridable. |  | Optional: \{\} <br /> |
+
+
+#### RotationGuard
+
+
+
+RotationGuard is a wait a rotation's finish asks for.
+
+
+
+_Appears in:_
+- [OperationRotation](#operationrotation)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `kind` _[RotationGuardKind](#rotationguardkind)_ |  |  | Enum: [Time Hook Outputs] <br /> |
+| `name` _string_ | Name tells the guards of one rotation apart: clientCertificates, finishAfter, outputs, or<br />the flavor's name of a Hook guard. |  |  |
+| `reason` _string_ | Reason says what is waited for. |  |  |
+| `until` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Until is when a Time guard passes by itself. |  | Optional: \{\} <br /> |
+| `overridable` _boolean_ | Overridable is set when spec.rotate.finishNow goes past it. |  | Optional: \{\} <br /> |
+| `answer` _string_ | Answer is a Hook guard's last answer: RETRY, DENIED <reason> or UNANSWERED. |  | Optional: \{\} <br /> |
+| `outputs` _string array_ | Outputs are the stale outputs an Outputs guard waits for, as "Operation <namespace>/<name>"<br />or a file's path. |  | Optional: \{\} <br /> |
+| `overdue` _boolean_ | Overdue is set once the guard has held longer than the flavor expects. |  | Optional: \{\} <br /> |
+
+
+#### RotationGuardKind
+
+_Underlying type:_ _string_
+
+RotationGuardKind is what a guard waits for.
+
+_Validation:_
+- Enum: [Time Hook Outputs]
+
+_Appears in:_
+- [RotationGuard](#rotationguard)
+
+| Field | Description |
+| --- | --- |
+| `Time` | GuardTime passes by itself at Until.<br /> |
+| `Hook` | GuardHook passes once a hook of the cluster's flavor answers OK.<br /> |
+| `Outputs` | GuardOutputs passes once every output derived from the rotated materials is refreshed.<br /> |
+
+
 #### RotationPolicy
 
 
@@ -662,6 +1025,25 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `auto` _boolean_ | Auto rotates material in its renewal window without an operator. |  |  |
+
+
+#### RunOperation
+
+
+
+RunOperation runs an operation that the descriptor of the cluster's images declares, as chalkctl
+run does.
+
+
+
+_Appears in:_
+- [OperationSpec](#operationspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `operation` _string_ | Operation is "<flavor>/<operation>", as kubernetes/kubeconfig. |  | Pattern: `^[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-a-z0-9]*[a-z0-9])?$` <br /> |
+| `args` _[JSON](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#json-v1-apiextensions-k8s-io)_ | Args are the operation's arguments by name; those left out take their defaults. |  | Type: object <br />Optional: \{\} <br /> |
+| `outputs` _object (keys:string, values:[OperationOutput](#operationoutput))_ | Outputs say where each output the operation declares goes; every one must be named. |  | Optional: \{\} <br /> |
 
 
 #### SecretsSource
