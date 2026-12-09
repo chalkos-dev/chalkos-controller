@@ -21,6 +21,12 @@ rules:
   - create
   - patch
 - apiGroups:
+  - authorization.k8s.io
+  resources:
+  - selfsubjectaccessreviews
+  verbs:
+  - create
+- apiGroups:
   - coordination.k8s.io
   resources:
   - leases
@@ -48,6 +54,8 @@ rules:
   - machinepools/status
   - machines/status
   - operations/status
+  - provisionclasses/status
+  - provisions/status
   verbs:
   - get
   - patch
@@ -55,21 +63,7 @@ rules:
 - apiGroups:
   - fleet.chalkos.dev
   resources:
-  - machineconfigs
-  - machinepools
-  verbs:
-  - get
-  - list
-  - watch
-- apiGroups:
-  - fleet.chalkos.dev
-  resources:
-  - machinepools/finalizers
-  verbs:
-  - update
-- apiGroups:
-  - fleet.chalkos.dev
-  resources:
+  - endpoints
   - machines
   verbs:
   - create
@@ -79,6 +73,23 @@ rules:
   - patch
   - update
   - watch
+- apiGroups:
+  - fleet.chalkos.dev
+  resources:
+  - machineconfigs
+  - machinepools
+  - provisionclasses
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - fleet.chalkos.dev
+  resources:
+  - machinepools/finalizers
+  - provisions/finalizers
+  verbs:
+  - update
 - apiGroups:
   - fleet.chalkos.dev
   resources:
@@ -95,3 +106,13 @@ rules:
   - operations/core.remove
   verbs:
   - create
+- apiGroups:
+  - fleet.chalkos.dev
+  resources:
+  - provisions
+  verbs:
+  - get
+  - list
+  - patch
+  - update
+  - watch

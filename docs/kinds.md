@@ -1,15 +1,17 @@
 ---
 title: "Kinds"
-description: "The fleet.chalkos.dev/v1alpha1 kinds the chalkos controller serves: Cluster, MachinePool, Machine, MachineConfig and Operation, with one example each"
+description: "The fleet.chalkos.dev/v1alpha1 kinds the chalkos controller serves: Cluster, MachinePool, Machine, MachineConfig, Operation, Endpoint, ProvisionClass and Provision, with examples"
 ---
 
 # Kinds
 
-The controller serves five kinds in the API group `fleet.chalkos.dev`, version `v1alpha1`. All five
-are namespaced. Cluster, MachinePool and Machine have the same fields as the cluster documents that
+The controller serves eight kinds in the API group `fleet.chalkos.dev`, version `v1alpha1`. All but
+ProvisionClass are namespaced. Cluster, MachinePool and Machine have the same fields as the cluster documents that
 chalkctl reads, so a cluster means the same in both tools. The controller adds a few fields of its
 own, such as `paused`. Operation is the controller's own: a one-off request on a cluster, such as a
-rotation, that chalkctl makes with a command.
+rotation, that chalkctl makes with a command. ProvisionClass and Provision are the controller's too:
+they make the infrastructure of machines and load balancers, described under
+[Provisions](#provisions).
 
 Three things differ, because the controller reads nothing from local files:
 
@@ -26,8 +28,9 @@ and each machine's desired config version; [How the controller builds a cluster]
 describes how. It keeps each cluster's secrets in a Kubernetes Secret, which
 [How the controller keeps secrets and reaches nodes](nodes.md) describes along with what it reads
 from installed nodes. The CRDs are in `config/crd/`. The controller's ClusterRole is in
-`config/rbac/`. `config/policy/` holds a ValidatingAdmissionPolicy that lets a user create an
-Operation only of a kind RBAC grants them as the subresource `operations/core.<kind>` or
+`config/rbac/`, next to the aggregated ClusterRole that grants what ProvisionClasses make.
+`config/policy/` holds a ValidatingAdmissionPolicy that lets a user create an Operation only of a
+kind RBAC grants them as the subresource `operations/core.<kind>` or
 `operations/<flavor>.<operation>`, which [Who may run what](operations.md#who-may-run-what)
 describes. A release's `install.yaml` installs them with the controller, and
 [Install the controller](install.md) describes it. The [API reference](reference/api.md)
@@ -40,9 +43,12 @@ lists every field of each kind.
 | Machine | one node: its cluster, pool, address, facts and own documents | phase, OS, config versions, place in a run, conditions |
 | MachineConfig | config documents as multi-document YAML | none |
 | Operation | one request on one cluster: a rotation, a change of the revocation lists, a removal, a renewal or a flavor operation | phase, what it did, conditions |
+| Endpoint | an address of a cluster, such as its load balancer's, which its nodes get as an Endpoint document | none |
+| ProvisionClass | the values a Provision may set and the resource graph that makes its objects; cluster-scoped | whether the graph compiles, whether the controller may make its objects, the kinds it makes |
+| Provision | a class, a pool or cluster, replicas and values | members, the objects it made, pending resources, conditions |
 
-`kubectl get chalkos` lists the objects of every kind. `cmach` is the short name of Machine, and
-`cop` of Operation.
+`kubectl get chalkos` lists the objects of every kind. `cmach` is the short name of Machine, `cop`
+of Operation and `cep` of Endpoint.
 
 Cluster API also has kinds named Cluster, Machine and MachinePool. On a management cluster that
 runs both, `kubectl get machines` may pick either group, so name the group in full, as in
@@ -246,3 +252,103 @@ prod-cas-2026-12   prod      rotate prod/cas              Paused              17
 
 [Operations](operations.md) describes each kind, its status and how Operations share a cluster with
 its runs.
+
+## Provisions
+
+A ProvisionClass describes how something is provisioned, and a Provision asks a class for it. A
+platform admin writes the class: the values a Provision may set, with defaults, and a resource graph
+in [KRO](https://kro.run)'s format of templates and externalRefs. The controller renders the graph
+for each Provision and applies the objects it makes in the Provision's namespace. Among them are
+Machines, which join the Provision's pool, and Endpoints, which carry a load balancer's address to
+its cluster.
+
+```yaml
+apiVersion: fleet.chalkos.dev/v1alpha1
+kind: Provision
+metadata: {name: prod-workers, namespace: fleet-prod}
+spec:
+  classRef: {name: kubevirt-node}
+  poolRef: {name: workers}
+  replicas: 2
+  values: {cpu: 4, memory: 8Gi}
+```
+
+A Provision names exactly one of `poolRef` and `clusterRef`. With `poolRef`, it keeps `replicas`
+members, and `kubectl scale` changes the count. With `clusterRef`, it makes objects of a cluster
+that are no machines, such as a load balancer and its Endpoint. `paused: true` stops the controller
+from changing the Provision's members and objects.
+
+### Class conditions
+
+The controller compiles each class against the API server's discovery, so a class's resources
+must be kinds the API server serves. It then checks, with access reviews, that it may make and read
+every object the class names. Two conditions report the result:
+
+- `Ready` is `True` with reason `Compiled` once the graph compiles and keeps the controller's rules.
+  The reason `KindNotServed` means that the API server does not serve a kind the class names yet,
+  as before its CRD is installed; the controller compiles the class again every
+  `--retry-interval`. Any other compile error has the reason `CompileFailed`.
+- `Permitted` is `True` once the controller holds every verb it needs: get, create, patch, update
+  and delete on a template's resource, get and list on an externalRef's. Otherwise its reason is
+  `NotPermitted`, and its message lists the missing verbs, as `missing: get core/pods, list core/pods
+  (grant them with a ClusterRole labelled fleet.chalkos.dev/aggregate-to-controller=true)`.
+
+The controller's ServiceAccount is bound to the ClusterRole `chalkos-controller-provision`, which
+aggregates the rules of every ClusterRole labelled `fleet.chalkos.dev/aggregate-to-controller: "true"`.
+Granting a class's kinds therefore takes one such ClusterRole, and the class turns `Permitted` on
+its next check.
+
+```text
+$ kubectl get provisionclasses
+NAME            READY   PERMITTED   OUTPUTS       AGE
+kubevirt-node   True    True        ["Machine"]   3d
+service-lb      True    True        ["Endpoint"]  3d
+```
+
+### Members
+
+A member is a machine name that a Provision of a pool renders, `<provision>-<5 random characters>`.
+The controller records a new member in `status.members` before it makes anything of it, and never
+reuses a name. A member's state follows its Machine: `Pending` until the Machine exists, `Joining`
+until it runs, then `Running`. A member that leaves the graph is `Removing`: its Machine is deleted
+first, so the cluster's remove phase runs while the machine's infrastructure is still there, then
+its other objects. Scaling in removes the newest members.
+
+Setting the annotation `fleet.chalkos.dev/replace: "true"` on a Provision's Machine replaces the
+machine: a new member joins, and the old one is removed once the new one runs. A Provision's Machine
+deleted by hand is replaced as well: its member goes `Removing`, and the replica count brings a new
+one.
+
+### Provision conditions
+
+`Ready` says where a Provision is. While it is not `True`, the controller evaluates the Provision
+every 10 seconds, because it watches none of the objects a class makes; once it is `True`, every
+`--provision-resync`. The reasons:
+
+| Reason | Meaning |
+|---|---|
+| `ClassNotReady` | the class is missing, or its `Ready` condition is not `True` |
+| `NoPool` | the MachinePool of `poolRef` does not exist |
+| `ValuesInvalid` | `values` do not keep the class's schema |
+| `GraphFailed` | the graph could not be rendered, or an object not be applied or removed |
+| `Conflict` | an object of a name the graph renders exists, and the Provision did not make it |
+| `Pending` | resources wait for data, such as a load balancer's address, or for their `readyWhen` |
+| `Removing` | objects that left the graph, or of a deleted Provision, are being removed |
+| `Joining` | members' Machines do not run yet |
+| `Provisioned` | every object of the graph is applied, and every member runs |
+
+`status.inventory` lists the objects the Provision made, and `status.pending` the resources that
+wait. A pending resource's objects stay as they are, so a value that is briefly missing removes
+nothing. A deleted Provision is held by its finalizer until the controller has removed every object
+of its inventory. An Endpoint stays while its Cluster exists and is not being deleted, since its
+nodes' config holds it, and the `Removing` message says so.
+
+```text
+$ kubectl get provisions,cep -n fleet-prod
+NAME                                         CLASS           POOL      REPLICAS   RUNNING   READY   AGE
+provision.fleet.chalkos.dev/prod-api         service-lb                                     True    3d
+provision.fleet.chalkos.dev/prod-workers     kubevirt-node   workers   2          1         False   3d
+
+NAME                                   CLUSTER   ENDPOINT   ADDRESSES           AGE
+endpoint.fleet.chalkos.dev/prod-api    prod      api        ["172.18.255.10"]   3d
+```

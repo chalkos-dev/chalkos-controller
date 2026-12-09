@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/chalkos-dev/chalkos/pkg/config"
+	"github.com/kubernetes-sigs/kro/pkg/graphengine/compiler"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -32,8 +33,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
+	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
 	"github.com/chalkos-dev/chalkos-controller/pkg/controllers"
 	"github.com/chalkos-dev/chalkos-controller/pkg/ops"
+	"github.com/chalkos-dev/chalkos-controller/pkg/provision"
 	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 )
@@ -54,7 +57,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	env := &envtest.Environment{
-		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "config", "crd")},
+		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "config", "crd"), filepath.Join("..", "..", "test", "crds")},
 		ErrorIfCRDPathMissing: true,
 	}
 	// As in test/crd: a Nix build's sandbox has no default route to advertise.
@@ -89,7 +92,7 @@ func TestMain(m *testing.M) {
 // done once ctx ends.
 func start(ctx context.Context, cfg *rest.Config, done chan<- error) error {
 	scheme := runtime.NewScheme()
-	if err := errors.Join(clientgoscheme.AddToScheme(scheme), v1.AddToScheme(scheme)); err != nil {
+	if err := errors.Join(clientgoscheme.AddToScheme(scheme), v1.AddToScheme(scheme), api.AddToScheme(scheme)); err != nil {
 		return err
 	}
 	var err error
@@ -132,6 +135,22 @@ func start(ctx context.Context, cfg *rest.Config, done chan<- error) error {
 	timing := controllers.Timing{Observe: time.Second, Retry: retry, Call: 2 * time.Second, Install: 30 * time.Second, Concurrency: 4}
 	if err := (&controllers.MachineReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Recorder: rec, Timing: timing,
 		Observations: observations}).SetupWithManager(mgr); err != nil {
+		return err
+	}
+	hc, err := rest.HTTPClientFor(cfg)
+	if err != nil {
+		return err
+	}
+	kc, err := compiler.NewCompiler(cfg, hc)
+	if err != nil {
+		return err
+	}
+	engine := provision.NewEngine(kc)
+	if err := (&controllers.ProvisionClassReconciler{Client: mgr.GetClient(), Engine: engine, Retry: retry}).SetupWithManager(mgr); err != nil {
+		return err
+	}
+	if err := (&controllers.ProvisionReconciler{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: rec,
+		Engine: engine, Poll: 200 * time.Millisecond, Resync: time.Second}).SetupWithManager(mgr); err != nil {
 		return err
 	}
 	if err := applyPolicies(ctx); err != nil {

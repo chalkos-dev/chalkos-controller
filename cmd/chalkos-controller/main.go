@@ -11,8 +11,10 @@ import (
 	"os"
 	"time"
 
+	"github.com/kubernetes-sigs/kro/pkg/graphengine/compiler"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
@@ -21,6 +23,7 @@ import (
 	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
 	"github.com/chalkos-dev/chalkos-controller/pkg/controllers"
 	"github.com/chalkos-dev/chalkos-controller/pkg/ops"
+	"github.com/chalkos-dev/chalkos-controller/pkg/provision"
 	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
 	fleetv1alpha1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 )
@@ -58,6 +61,7 @@ func run(args []string, out io.Writer) error {
 		probeAddr   string
 		leaderElect bool
 		retry       time.Duration
+		provResync  time.Duration
 		timing      controllers.Timing
 		runTiming   struct{ lease, retry, poll, opTimeout, history time.Duration }
 	)
@@ -75,6 +79,7 @@ func run(args []string, out io.Writer) error {
 	fs.DurationVar(&runTiming.poll, "run-poll", 3*time.Second, "How often a run looks at a node it waits for, such as one that reboots.")
 	fs.DurationVar(&runTiming.opTimeout, "operation-timeout", 10*time.Minute, "How long an Operation waits for one node to apply a rotation's phase, as chalkctl rotate's --timeout.")
 	fs.DurationVar(&runTiming.history, "operation-history", 7*24*time.Hour, "How long the controller keeps the Operations it created itself, such as a Machine's removal, once they finished.")
+	fs.DurationVar(&provResync, "provision-resync", time.Minute, "How often the controller evaluates a Provision whose objects are all applied and whose members all run.")
 	zapOpts := zap.Options{}
 	zapOpts.BindFlags(fs)
 	if err := fs.Parse(args); err != nil {
@@ -142,6 +147,22 @@ func run(args []string, out io.Writer) error {
 	if err := (&controllers.MachineReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Recorder: rec, Timing: timing,
 		Observations: observations}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the Machine reconciler: %w", err)
+	}
+	hc, err := rest.HTTPClientFor(cfg)
+	if err != nil {
+		return err
+	}
+	kc, err := compiler.NewCompiler(cfg, hc)
+	if err != nil {
+		return fmt.Errorf("KRO's compiler: %w", err)
+	}
+	engine := provision.NewEngine(kc)
+	if err := (&controllers.ProvisionClassReconciler{Client: mgr.GetClient(), Engine: engine, Retry: retry}).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("set up the ProvisionClass reconciler: %w", err)
+	}
+	if err := (&controllers.ProvisionReconciler{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: rec,
+		Engine: engine, Poll: 10 * time.Second, Resync: provResync}).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("set up the Provision reconciler: %w", err)
 	}
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
 		return err
