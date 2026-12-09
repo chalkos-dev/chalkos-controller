@@ -21,7 +21,7 @@
     ];
   };
   # .github/scripts/vendor-hash.sh sets it to the hash of the modules go.mod requires.
-  vendorHash = "sha256-rzUShVmZ7mW6MXYNZyliOwEphCEkKVkzWM+FQR5OS28=";
+  vendorHash = "sha256-Za48oSAAfB6V241xIrkkWbkNtEM4R4VLcPcl+f34CR4=";
   subPackages = [ "cmd/chalkos-controller" ];
   doCheck = false;
   env.CGO_ENABLED = 0;
