@@ -94,7 +94,7 @@ service-lb      True    True        ["Endpoint"]   12s
 reads the kustomization from GitHub at a release's tag; pin the tag of the controller you run:
 
 ```console
-$ kubectl apply -k 'https://github.com/chalkos-dev/chalkos-controller//examples/classes?ref=vX.Y.Z'
+$ kubectl apply -k 'https://github.com/chalkos-dev/chalkos-controller//examples/classes?ref=v0.3.2' # x-release-please-version
 ```
 
 To adapt a class, copy its file, change it, and apply the copy with `kubectl apply -f`. A class
