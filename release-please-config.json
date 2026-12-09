@@ -17,6 +17,14 @@
         {
           "type": "generic",
           "path": "charts/chalkos-controller/Chart.yaml"
+        },
+        {
+          "type": "generic",
+          "path": "docs/install.md"
+        },
+        {
+          "type": "generic",
+          "path": "docs/provisioning.md"
         }
       ],
       "changelog-sections": [

@@ -16,7 +16,7 @@ cluster runs the image the release built.
 Apply the release's `install.yaml`:
 
 ```console
-$ kubectl apply -f https://github.com/chalkos-dev/chalkos-controller/releases/download/v0.1.0/install.yaml
+$ kubectl apply -f https://github.com/chalkos-dev/chalkos-controller/releases/download/v0.3.2/install.yaml # x-release-please-version
 namespace/chalkos-system created
 customresourcedefinition.apiextensions.k8s.io/clusters.fleet.chalkos.dev created
 customresourcedefinition.apiextensions.k8s.io/endpoints.fleet.chalkos.dev created
@@ -38,7 +38,7 @@ $ kubectl -n chalkos-system rollout status deployment/chalkos-controller
 deployment "chalkos-controller" successfully rolled out
 ```
 
-Replace `v0.1.0` with the release you want. Applying a newer release's `install.yaml` upgrades the
+Replace `v0.3.2` with the release you want. Applying a newer release's `install.yaml` upgrades the <!-- x-release-please-version -->
 controller and its CRDs in place.
 
 `install.yaml` creates:
@@ -59,10 +59,11 @@ The image holds the static controller binary and the CA certificates, nothing el
 The chart's version is the release's version without the `v`. Install it into the namespace
 `chalkos-system`:
 
+<!-- x-release-please-start-version -->
 ```console
 $ helm install chalkos-controller oci://ghcr.io/chalkos-dev/charts/chalkos-controller \
-    --version 0.2.0 --namespace chalkos-system --create-namespace
-Pulled: ghcr.io/chalkos-dev/charts/chalkos-controller:0.2.0
+    --version 0.3.2 --namespace chalkos-system --create-namespace
+Pulled: ghcr.io/chalkos-dev/charts/chalkos-controller:0.3.2
 Digest: sha256:<digest>
 NAME: chalkos-controller
 NAMESPACE: chalkos-system
@@ -71,6 +72,7 @@ REVISION: 1
 $ kubectl -n chalkos-system rollout status deployment/chalkos-controller
 deployment "chalkos-controller" successfully rolled out
 ```
+<!-- x-release-please-end -->
 
 The chart creates the objects in the table above, in the release's namespace. `--create-namespace`
 creates a namespace without the restricted Pod Security Standard label that `install.yaml` sets.
@@ -85,7 +87,7 @@ the namespace must not exist yet:
 
 ```sh
 helm install chalkos-controller oci://ghcr.io/chalkos-dev/charts/chalkos-controller \
-  --version 0.2.0 --namespace chalkos-system --set namespace.create=true
+  --version 0.3.2 --namespace chalkos-system --set namespace.create=true # x-release-please-version
 ```
 
 These values change the Deployment; `helm show values` lists them all with their defaults:
@@ -105,12 +107,14 @@ These values change the Deployment; `helm show values` lists them all with their
 chart's `crds/` directory on the first install but never upgrades them, so apply a newer release's
 CRDs before the upgrade:
 
+<!-- x-release-please-start-version -->
 ```sh
-helm show crds oci://ghcr.io/chalkos-dev/charts/chalkos-controller --version 0.3.0 |
+helm show crds oci://ghcr.io/chalkos-dev/charts/chalkos-controller --version 0.3.2 |
   kubectl apply --server-side -f -
 helm upgrade chalkos-controller oci://ghcr.io/chalkos-dev/charts/chalkos-controller \
-  --version 0.3.0 --namespace chalkos-system
+  --version 0.3.2 --namespace chalkos-system
 ```
+<!-- x-release-please-end -->
 
 ## Verify the release
 
@@ -131,13 +135,15 @@ gh attestation verify install.yaml --repo chalkos-dev/chalkos-controller
 The chart is signed by its digest, which `helm install` and `helm pull` print. `cosign verify`
 also takes the chart's tag, its version, and checks the digest the tag names now:
 
+<!-- x-release-please-start-version -->
 ```sh
-cosign verify ghcr.io/chalkos-dev/charts/chalkos-controller:0.2.0 \
+cosign verify ghcr.io/chalkos-dev/charts/chalkos-controller:0.3.2 \
   --certificate-identity https://github.com/chalkos-dev/chalkos-controller/.github/workflows/release.yml@refs/heads/main \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
-gh attestation verify oci://ghcr.io/chalkos-dev/charts/chalkos-controller:0.2.0 \
+gh attestation verify oci://ghcr.io/chalkos-dev/charts/chalkos-controller:0.3.2 \
   --repo chalkos-dev/chalkos-controller
 ```
+<!-- x-release-please-end -->
 
 To install exactly the chart you verified, install it by its digest:
 
@@ -162,7 +168,7 @@ kubectl apply -k config/default
 ```
 
 `config/default` names the image by the same tag, such as
-`ghcr.io/chalkos-dev/chalkos-controller:v0.1.0`, so `kubectl apply -k config/default` runs the
+`ghcr.io/chalkos-dev/chalkos-controller:v0.3.2`, so `kubectl apply -k config/default` runs the <!-- x-release-please-version -->
 loaded image. The Deployment pulls an image only when the node lacks it, so the kind node uses the
 loaded one rather than the release's.
 
@@ -184,7 +190,7 @@ images:
 
 ```sh
 docker load -i result
-docker tag ghcr.io/chalkos-dev/chalkos-controller:v0.1.0 localhost/chalkos-controller:dev
+docker tag ghcr.io/chalkos-dev/chalkos-controller:v0.3.2 localhost/chalkos-controller:dev # x-release-please-version
 kind load docker-image localhost/chalkos-controller:dev
 kubectl apply -k dev
 ```
