@@ -24,6 +24,10 @@
         },
         {
           "type": "generic",
+          "path": "docs/get-started/quick-start.md"
+        },
+        {
+          "type": "generic",
           "path": "docs/reference/helm-values.md"
         },
         {
