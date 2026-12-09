@@ -1,6 +1,7 @@
 # The repository's checks: the Go tests and vet, with the envtest suites against the CRDs; that
-# the deepcopy code, the CRDs, the RBAC and the API reference match the API types and the RBAC
-# markers; the format of the Go and Nix code; and that go.mod and flake.lock pin the same chalkos.
+# the example classes build with kustomize; that the deepcopy code, the CRDs, the RBAC and the API
+# reference match the API types and the RBAC markers; the format of the Go and Nix code; and that
+# go.mod and flake.lock pin the same chalkos.
 {
   pkgs,
   chalkos-controller,
@@ -41,6 +42,15 @@
     installPhase = "touch $out";
     doCheck = false;
   };
+
+  # kubectl apply -k examples/classes needs a kustomization that builds. pkg/provision's tests
+  # compile and render the classes themselves.
+  example-classes =
+    pkgs.runCommand "chalkos-controller-example-classes" { nativeBuildInputs = [ pkgs.kustomize ]; }
+      ''
+        kustomize build ${../../examples/classes} >/dev/null
+        touch $out
+      '';
 
   lint =
     pkgs.runCommand "chalkos-controller-lint"

@@ -260,7 +260,8 @@ platform admin writes the class: the values a Provision may set, with defaults, 
 in [KRO](https://kro.run)'s format of templates and externalRefs. The controller renders the graph
 for each Provision and applies the objects it makes in the Provision's namespace. Among them are
 Machines, which join the Provision's pool, and Endpoints, which carry a load balancer's address to
-its cluster.
+its cluster. The controller comes with no classes; `kubevirt-node` and `service-lb` below are the
+example classes that [Provisioning](provisioning.md#how-to-apply-the-example-classes) describes.
 
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1

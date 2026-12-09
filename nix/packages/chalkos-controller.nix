@@ -16,6 +16,8 @@
       ../../cmd
       # The CRDs, which the envtest suites of the check go-test serve.
       ../../config
+      # The example classes, which the golden tests of pkg/provision render.
+      ../../examples
       ../../pkg
       ../../test
     ];
