@@ -25,8 +25,11 @@ and each machine's desired config version; [How the controller builds a cluster]
 describes how. It keeps each cluster's secrets in a Kubernetes Secret, which
 [How the controller keeps secrets and reaches nodes](nodes.md) describes along with what it reads
 from installed nodes. The CRDs are in `config/crd/`, and `kubectl apply -f config/crd/`
-installs them. The controller's ClusterRole is in `config/rbac/`. The [API reference](reference/api.md)
-lists every field of the four kinds.
+installs them. The controller's ClusterRole is in `config/rbac/`. `config/policy/` holds a
+ValidatingAdmissionPolicy that lets a user create an Operation only of a kind RBAC grants them as
+the subresource `operations/core.<kind>` or `operations/<flavor>.<operation>`;
+`kubectl apply -f config/policy/` installs it. The [API reference](reference/api.md)
+lists every field of each kind.
 
 | Kind | Holds | Status |
 |---|---|---|

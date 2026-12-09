@@ -239,6 +239,12 @@ spec:
                       expires.
                     format: date-time
                     type: string
+                  certificateRenewAt:
+                    description: |-
+                      CertificateRenewAt is from when the node's chalkd certificate is due for renewal, two
+                      thirds into its lifetime.
+                    format: date-time
+                    type: string
                   desiredRootHash:
                     description: |-
                       DesiredRootHash is the root hash of the image the machine's pool names, which the controller

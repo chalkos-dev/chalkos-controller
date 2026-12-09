@@ -27,7 +27,7 @@ func decided(t *testing.T, members []runs.Member) (time.Duration, *metav1.Condit
 	}
 	c := &v1.Cluster{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "c"}}
 	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(c).WithStatusSubresource(&v1.Cluster{}).Build()
-	r := &ClusterReconciler{Client: cl, SecretReader: cl, Runs: &runs.Manager{}, RetryAfter: time.Minute, Resync: time.Hour}
+	r := &ClusterReconciler{Client: cl, SecretReader: cl, Runs: &runs.Manager[runs.Job]{}, RetryAfter: time.Minute, Resync: time.Hour}
 	after, err := r.decide(t.Context(), c, nil, members)
 	if err != nil {
 		t.Fatal(err)

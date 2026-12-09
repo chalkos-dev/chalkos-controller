@@ -105,7 +105,7 @@ type ClusterReconciler struct {
 	// answer holds up one worker, not every cluster.
 	Concurrency int
 	// Runs runs the clusters' jobs; nil starts none. Its Ended is JobEnded.
-	Runs *runs.Manager
+	Runs *runs.Manager[runs.Job]
 	// Observations are when the Machine reconciler last read each node.
 	Observations *Observations
 	// Retry is how soon it tries again a secrets store or an image it could not read, or a store
@@ -140,7 +140,7 @@ func (r *ClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 
 // JobEnded reconciles the cluster of a job that ended at once: the run manager's Ended. A full
 // queue drops it, and the cluster's resync reconciles it later.
-func (r *ClusterReconciler) JobEnded(key client.ObjectKey, _ error) {
+func (r *ClusterReconciler) JobEnded(key client.ObjectKey, _ runs.Job, _ error) {
 	select {
 	case r.ended <- event.GenericEvent{Object: &v1.Cluster{ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name}}}:
 	default:

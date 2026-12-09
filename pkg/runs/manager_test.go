@@ -21,7 +21,7 @@ var (
 )
 
 // started starts m until the test ends and waits until it runs.
-func started(t *testing.T, m *runs.Manager) (stop func()) {
+func started(t *testing.T, m *runs.Manager[runs.Job]) (stop func()) {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- m.Start(ctx) }()
@@ -41,7 +41,7 @@ func TestManagerRunsOneJobPerCluster(t *testing.T) {
 		release := make(chan struct{})
 		var mu sync.Mutex
 		var ended []client.ObjectKey
-		m := &runs.Manager{
+		m := &runs.Manager[runs.Job]{
 			Execute: func(ctx context.Context, _ client.ObjectKey, _ runs.Job) error {
 				select {
 				case <-release:
@@ -49,7 +49,7 @@ func TestManagerRunsOneJobPerCluster(t *testing.T) {
 				}
 				return nil
 			},
-			Ended: func(key client.ObjectKey, _ error) { mu.Lock(); ended = append(ended, key); mu.Unlock() },
+			Ended: func(key client.ObjectKey, _ runs.Job, _ error) { mu.Lock(); ended = append(ended, key); mu.Unlock() },
 		}
 		if m.Run(clusterA, runs.Job{}) {
 			t.Fatal("a job started before the manager")
@@ -78,7 +78,7 @@ func TestManagerRunsOneJobPerCluster(t *testing.T) {
 func TestManagerStopsJobs(t *testing.T) {
 	testwait.Bubble(t, func(t *testing.T) {
 		var cancelled bool
-		m := &runs.Manager{Execute: func(ctx context.Context, _ client.ObjectKey, _ runs.Job) error {
+		m := &runs.Manager[runs.Job]{Execute: func(ctx context.Context, _ client.ObjectKey, _ runs.Job) error {
 			engine.StopperOf(ctx).Listen(t)
 			<-ctx.Done()
 			cancelled = true
@@ -109,7 +109,7 @@ func TestManagerKeepsTheLastError(t *testing.T) {
 		failed := errors.New("the Lease is held")
 		block := make(chan struct{})
 		calls := 0
-		m := &runs.Manager{Execute: func(ctx context.Context, _ client.ObjectKey, _ runs.Job) error {
+		m := &runs.Manager[runs.Job]{Execute: func(ctx context.Context, _ client.ObjectKey, _ runs.Job) error {
 			if calls++; calls == 1 {
 				return failed
 			}
@@ -129,5 +129,24 @@ func TestManagerKeepsTheLastError(t *testing.T) {
 			t.Errorf("Last while a job runs = %v, %v", at, err)
 		}
 		close(block)
+	})
+}
+
+// Ended hears the job that ended with its error.
+func TestEndedHearsTheJob(t *testing.T) {
+	testwait.Bubble(t, func(t *testing.T) {
+		ended := make(chan runs.Job, 1)
+		m := &runs.Manager[runs.Job]{
+			Execute: func(context.Context, client.ObjectKey, runs.Job) error { return nil },
+			Ended:   func(_ client.ObjectKey, job runs.Job, _ error) { ended <- job },
+		}
+		stop := started(t, m)
+		defer stop()
+		if !m.Run(clusterA, runs.Job{Target: "t"}) {
+			t.Fatal("Run refused")
+		}
+		if job := <-ended; job.Target != "t" {
+			t.Fatalf("ended %+v", job)
+		}
 	})
 }

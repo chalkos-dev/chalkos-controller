@@ -4,7 +4,7 @@
   # chalkos pinned to a commit of its main branch, and its nixpkgs: the controller builds with
   # chalkos's Go toolchain, and its docs with chalkos's theme. go.mod requires the same commit, and
   # the two move together.
-  inputs.chalkos.url = "github:chalkos-dev/chalkos/c5aeac15b0c34816aadff7f771981715e935993f";
+  inputs.chalkos.url = "github:chalkos-dev/chalkos/v0.26.1";
   inputs.nixpkgs.follows = "chalkos/nixpkgs";
 
   outputs =

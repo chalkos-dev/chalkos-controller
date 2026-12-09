@@ -112,7 +112,7 @@ func run(args []string, out io.Writer) error {
 	rec := mgr.GetEventRecorder("chalkos-controller")
 	runner := &controllers.Runner{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: rec,
 		Executor: runs.ExecutorPrefix + host, LeaseDuration: runTiming.lease, Poll: runTiming.poll}
-	jobs := &runs.Manager{Execute: runner.Execute}
+	jobs := &runs.Manager[runs.Job]{Execute: runner.Execute}
 	if err := mgr.Add(jobs); err != nil {
 		return fmt.Errorf("add the run manager: %w", err)
 	}

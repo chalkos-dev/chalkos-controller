@@ -1,9 +1,11 @@
 package controllers_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,12 +15,15 @@ import (
 
 	"github.com/chalkos-dev/chalkos/pkg/config"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/wait"
+	"k8s.io/apimachinery/pkg/util/yaml"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -30,6 +35,9 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 )
+
+// testEnv is the envtest environment, for clients of other users.
+var testEnv *envtest.Environment
 
 // k8sClient reads and writes the envtest API server directly, past the manager's cache.
 var k8sClient client.Client
@@ -56,6 +64,7 @@ func TestMain(m *testing.M) {
 		os.Stderr.WriteString("start envtest: " + err.Error() + "\n")
 		os.Exit(1)
 	}
+	testEnv = env
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	if err = start(ctx, cfg, done); err != nil {
@@ -95,7 +104,7 @@ func start(ctx context.Context, cfg *rest.Config, done chan<- error) error {
 	rec := mgr.GetEventRecorder("chalkos-controller")
 	runner := &controllers.Runner{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: rec,
 		Executor: runs.ExecutorPrefix + "test", LeaseDuration: 10 * time.Second, Poll: 100 * time.Millisecond}
-	jobs := &runs.Manager{Execute: runner.Execute}
+	jobs := &runs.Manager[runs.Job]{Execute: runner.Execute}
 	if err := mgr.Add(jobs); err != nil {
 		return err
 	}
@@ -111,8 +120,64 @@ func start(ctx context.Context, cfg *rest.Config, done chan<- error) error {
 		Observations: observations}).SetupWithManager(mgr); err != nil {
 		return err
 	}
+	if err := applyPolicies(ctx); err != nil {
+		return err
+	}
 	go func() { done <- mgr.Start(ctx) }()
 	return nil
+}
+
+// applyPolicies creates every document of config/policy.
+func applyPolicies(ctx context.Context) error {
+	files, err := filepath.Glob(filepath.Join("..", "..", "config", "policy", "*.yaml"))
+	if err != nil {
+		return err
+	}
+	for _, name := range files {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			return err
+		}
+		dec := yaml.NewYAMLOrJSONDecoder(bytes.NewReader(data), 4096)
+		for {
+			var u unstructured.Unstructured
+			if err := dec.Decode(&u.Object); errors.Is(err, io.EOF) {
+				break
+			} else if err != nil {
+				return fmt.Errorf("%s: %w", name, err)
+			}
+			if err := k8sClient.Create(ctx, &u); err != nil {
+				return fmt.Errorf("%s: create %s: %w", name, u.GetName(), err)
+			}
+		}
+	}
+	return nil
+}
+
+// userClient is a client of the user name, who has no rights until a test grants them.
+func userClient(t *testing.T, name string) client.Client {
+	t.Helper()
+	u, err := testEnv.AddUser(envtest.User{Name: name}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := client.New(u.Config(), client.Options{Scheme: k8sClient.Scheme()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// grant lets the user create, get, list and change the resources of fleet.chalkos.dev in ns.
+func grant(t *testing.T, ns, user string, resources ...string) {
+	t.Helper()
+	role := &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: user}, Rules: []rbacv1.PolicyRule{{
+		APIGroups: []string{v1.GroupVersion.Group}, Resources: resources, Verbs: []string{"create", "get", "list", "patch", "update"},
+	}}}
+	binding := &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: user},
+		RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: user},
+		Subjects: []rbacv1.Subject{{APIGroup: rbacv1.GroupName, Kind: "User", Name: user}}}
+	create(t, ns, role, binding)
 }
 
 // eventually polls check until it returns nil, and fails the test with its last error when that

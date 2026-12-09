@@ -1,0 +1,549 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: operations.fleet.chalkos.dev
+spec:
+  group: fleet.chalkos.dev
+  names:
+    categories:
+    - chalkos
+    kind: Operation
+    listKind: OperationList
+    plural: operations
+    shortNames:
+    - cop
+    singular: operation
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.clusterRef.name
+      name: Cluster
+      type: string
+    - jsonPath: .status.operation
+      name: Operation
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Stale")].status
+      name: Stale
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          Operation is a one-off request on a cluster: rotate its CA, its node issuer or a material,
+          revoke, retire or unrevoke a name, prune its revocation list, remove a node, renew node
+          certificates, or run an operation of the cluster's flavor. The controller runs each Operation
+          once, under the cluster's Lease, except a flavor operation whose outputs derive from the
+          cluster's materials, which it runs again when they go stale; running one again otherwise means
+          creating another. Who may create which kind is checked against the virtual subresource
+          operations/core.<kind> or operations/<flavor>.<operation>.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: 'OperationSpec is what an Operation does on its cluster:
+              exactly one of its kinds.'
+            properties:
+              clusterRef:
+                description: ClusterRef names the cluster the Operation acts on, whose
+                  Lease it takes.
+                properties:
+                  name:
+                    description: Name of the object.
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+              pruneRevoked:
+                description: PruneRevokedOperation drops the cutoffs whose certificates
+                  have all expired.
+                type: object
+              remove:
+                description: |-
+                  Remove runs the remove phase of the cluster's descriptor about the node and retires its
+                  name. The controller creates it when an installed Machine is deleted.
+                properties:
+                  name:
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+              renew:
+                description: |-
+                  RenewOperation issues nodes of the cluster new node certificates from its node issuer, whether
+                  or not they are due.
+                properties:
+                  all:
+                    description: |-
+                      All renews every node of the cluster, as after a rotation of the node issuer on a cluster
+                      whose nodes do not renew their certificates themselves.
+                    type: boolean
+                  nodes:
+                    description: Nodes are the nodes to renew.
+                    items:
+                      type: string
+                    type: array
+                type: object
+                x-kubernetes-validations:
+                - message: name nodes or set all, not both
+                  rule: self.?all.orValue(false) != (self.?nodes.orValue([]).size()
+                    > 0)
+              revoke:
+                description: |-
+                  RevokeOperation revokes a name's certificates issued until the Operation runs, on the cluster,
+                  or retires the name for good, as chalkctl node revoke does.
+                properties:
+                  name:
+                    description: Name is the node's or client's name, which its certificates
+                      carry.
+                    minLength: 1
+                    type: string
+                  reason:
+                    description: Reason is kept with the cutoff, as why the name was
+                      revoked.
+                    type: string
+                  retire:
+                    description: |-
+                      Retire retires the name: no certificate is ever issued for it again, and the cluster's own
+                      software refuses it too. A retired name cannot be restored.
+                    type: boolean
+                required:
+                - name
+                type: object
+              rotate:
+                description: |-
+                  RotateOperation rotates the cluster's CA, its node issuer, or a material or group of materials
+                  that the cluster's images declare, as chalkctl rotate <cluster>/<target> does.
+                properties:
+                  finishNow:
+                    description: |-
+                      FinishNow finishes without waiting for an overridable guard, as the cluster CA's old client
+                      certificates or outputs not yet refreshed. It can be set at any time, also when the
+                      Operation is created, and once set it stays set. It never removes an old value data still
+                      needs: a guard that protects data is not overridable.
+                    type: boolean
+                  target:
+                    description: |-
+                      Target is what rotates: ca for the cluster CA, node-issuer for its node issuer, or a
+                      material or group of materials the cluster's images declare, as chalkctl rotate names it
+                      after "<cluster>/".
+                    minLength: 1
+                    type: string
+                required:
+                - target
+                type: object
+                x-kubernetes-validations:
+                - message: a rotation's target cannot change; create another Operation
+                  rule: self.target == oldSelf.target
+                - message: finishNow cannot be unset once set
+                  rule: '!oldSelf.?finishNow.orValue(false) || self.?finishNow.orValue(false)'
+              run:
+                description: |-
+                  RunOperation runs an operation that the descriptor of the cluster's images declares, as chalkctl
+                  run does.
+                properties:
+                  args:
+                    description: Args are the operation's arguments by name; those
+                      left out take their defaults.
+                    type: object
+                    x-kubernetes-preserve-unknown-fields: true
+                  operation:
+                    description: Operation is "<flavor>/<operation>", as kubernetes/kubeconfig.
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                    type: string
+                  outputs:
+                    additionalProperties:
+                      description: |-
+                        OperationOutput is where an output of a flavor's operation goes: a Secret the Operation owns, or
+                        the Operation's status. A credential goes to a Secret alone.
+                      properties:
+                        secret:
+                          description: |-
+                            Secret names the Secret the output is written to, under the output's name. The Operation
+                            owns it, so deleting the Operation deletes the Secret.
+                          properties:
+                            name:
+                              description: Name of the object.
+                              minLength: 1
+                              type: string
+                          required:
+                          - name
+                          type: object
+                        status:
+                          description: Status writes the output into status.outputs.
+                          type: object
+                      type: object
+                      x-kubernetes-validations:
+                      - message: an output goes to a secret or to the status
+                        rule: has(self.secret) != has(self.status)
+                    description: Outputs say where each output the operation declares
+                      goes; every one must be named.
+                    type: object
+                required:
+                - operation
+                type: object
+              unrevoke:
+                description: Unrevoke drops a name's cutoff. A retired name cannot
+                  be unrevoked.
+                properties:
+                  name:
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+            required:
+            - clusterRef
+            type: object
+            x-kubernetes-validations:
+            - message: an Operation does exactly one of rotate, revoke, unrevoke,
+                pruneRevoked, remove, renew and run
+              rule: '[has(self.rotate), has(self.revoke), has(self.unrevoke), has(self.pruneRevoked),
+                has(self.remove), has(self.renew), has(self.run)].filter(x, x).size()
+                == 1'
+            - message: clusterRef cannot change
+              rule: self.clusterRef == oldSelf.clusterRef
+            - message: an Operation's request cannot change, apart from a rotation's
+                finishNow; create another Operation
+              rule: 'has(self.rotate) ? has(oldSelf.rotate) : self == oldSelf'
+          status:
+            description: OperationStatus is where an Operation stands.
+            properties:
+              conditions:
+                description: |-
+                  Conditions are the Operation's conditions: Progressing says why it stands where it does;
+                  Stale, on a flavor operation whose outputs derive from the cluster's materials, whether a
+                  rotation made them stale.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              executor:
+                description: Executor names who runs it, as controller/<pod>/<operation>.
+                type: string
+              expires:
+                description: Expires is when the first certificate the last successful
+                  run issued expires.
+                format: date-time
+                type: string
+              fence:
+                description: Fence is the token it took last on the cluster's nodes,
+                  as prod/43.
+                type: string
+              finished:
+                format: date-time
+                type: string
+              last:
+                description: Last is the last line of its trail. The full trail is
+                  in the controller's log.
+                type: string
+              materials:
+                description: |-
+                  Materials are the versions of the materials a flavor operation's outputs derive from, as its
+                  last successful run read them. The condition Stale compares them with the cluster's.
+                items:
+                  description: |-
+                    MaterialVersion is what a flavor operation's run read of one managed material: the SHA-256
+                    fingerprint of the value it issued from or signed with, and those of the values trusted for it,
+                    as "sha256:" and 12 hex digits.
+                  properties:
+                    issuer:
+                      type: string
+                    name:
+                      type: string
+                    trust:
+                      items:
+                        type: string
+                      type: array
+                  required:
+                  - issuer
+                  - name
+                  - trust
+                  type: object
+                type: array
+              observedGeneration:
+                description: ObservedGeneration is the generation of the spec the
+                  status describes.
+                format: int64
+                type: integer
+              operation:
+                description: Operation says what the Operation does, as "rotate prod/ca"
+                  or "revoke cp2 on prod".
+                type: string
+              outputs:
+                additionalProperties:
+                  description: 'OperationOutputStatus is where an output went: the
+                    Secret, or its value.'
+                  properties:
+                    secretRef:
+                      description: LocalRef names an object of the same namespace.
+                      properties:
+                        name:
+                          description: Name of the object.
+                          minLength: 1
+                          type: string
+                      required:
+                      - name
+                      type: object
+                    value:
+                      description: Value is a non-credential output written into the
+                        status.
+                      type: string
+                  type: object
+                description: Outputs are where a flavor operation's outputs went,
+                  by name.
+                type: object
+              phase:
+                description: OperationPhase is where an Operation stands.
+                enum:
+                - Pending
+                - Running
+                - Paused
+                - Succeeded
+                - Failed
+                type: string
+              refreshed:
+                description: Refreshed is when the controller last ran the operation
+                  again for stale outputs.
+                format: date-time
+                type: string
+              renewed:
+                description: Renewed are the nodes whose certificates it renewed.
+                items:
+                  type: string
+                type: array
+              retry:
+                description: Retry is the attempt that failed last, while the controller
+                  waits to try again.
+                properties:
+                  at:
+                    description: At is when it failed.
+                    format: date-time
+                    type: string
+                  error:
+                    description: Error is why, redacted.
+                    type: string
+                required:
+                - at
+                - error
+                type: object
+              revocation:
+                description: |-
+                  OperationRevocation is what a change of the cluster's lists did. The controller writes it before
+                  it writes the lists, so a resumed Operation writes the same cutoff and no other.
+                properties:
+                  issuedBefore:
+                    description: IssuedBefore is a revoke's cutoff.
+                    format: date-time
+                    type: string
+                  pending:
+                    description: |-
+                      Pending is set when the cluster's flavor did not take the revocation, which its next run
+                      tries again.
+                    type: boolean
+                  pruned:
+                    description: Pruned are the names a prune dropped.
+                    items:
+                      type: string
+                    type: array
+                  pushed:
+                    description: |-
+                      Pushed counts the nodes that took the new trust; Unreachable are those that did not answer,
+                      which get it with their next delivery.
+                    format: int32
+                    type: integer
+                  trustFrom:
+                    description: TrustFrom and TrustTo are the cluster's trust generation
+                      before and after the change.
+                    format: int64
+                    type: integer
+                  trustTo:
+                    format: int64
+                    type: integer
+                  unreachable:
+                    items:
+                      type: string
+                    type: array
+                required:
+                - trustFrom
+                type: object
+              rotation:
+                description: OperationRotation is the rotation an Operation runs,
+                  as the cluster's store records it.
+                properties:
+                  applied:
+                    description: Applied is set once every node confirmed the phase.
+                    type: boolean
+                  asked:
+                    description: Asked is when the guards were last asked.
+                    format: date-time
+                    type: string
+                  begun:
+                    description: Begun is when the rotation began; unset until it
+                      did.
+                    format: date-time
+                    type: string
+                  finished:
+                    description: Finished says what the end of the rotation left and
+                      what the operator still does.
+                    type: string
+                  guards:
+                    description: Guards are the waits the rotation's finish waits
+                      for.
+                    items:
+                      description: RotationGuard is a wait a rotation's finish asks
+                        for.
+                      properties:
+                        answer:
+                          description: 'Answer is a Hook guard''s last answer: RETRY,
+                            DENIED <reason> or UNANSWERED.'
+                          type: string
+                        kind:
+                          description: RotationGuardKind is what a guard waits for.
+                          enum:
+                          - Time
+                          - Hook
+                          - Outputs
+                          type: string
+                        name:
+                          description: |-
+                            Name tells the guards of one rotation apart: clientCertificates, finishAfter, outputs, or
+                            the flavor's name of a Hook guard.
+                          type: string
+                        outputs:
+                          description: |-
+                            Outputs are the stale outputs an Outputs guard waits for, as "Operation <namespace>/<name>"
+                            or a file's path.
+                          items:
+                            type: string
+                          type: array
+                        overdue:
+                          description: Overdue is set once the guard has held longer
+                            than the flavor expects.
+                          type: boolean
+                        overridable:
+                          description: Overridable is set when spec.rotate.finishNow
+                            goes past it.
+                          type: boolean
+                        reason:
+                          description: Reason says what is waited for.
+                          type: string
+                        until:
+                          description: Until is when a Time guard passes by itself.
+                          format: date-time
+                          type: string
+                      required:
+                      - kind
+                      - name
+                      - reason
+                      type: object
+                    type: array
+                  phase:
+                    description: 'Phase is the phase the rotation is in: accept, switch,
+                      refresh or finish.'
+                    type: string
+                  target:
+                    description: 'Target is the rotation''s target as chalkctl rotate
+                      names it: <cluster>/<name>.'
+                    type: string
+                  waiting:
+                    description: 'Waiting are the nodes that have not confirmed the
+                      phase, as "<node>: waiting for <what>".'
+                    items:
+                      type: string
+                    type: array
+                required:
+                - target
+                type: object
+              started:
+                description: Started and Finished are when it first started and when
+                  it ended.
+                format: date-time
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
