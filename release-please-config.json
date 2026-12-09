@@ -13,7 +13,8 @@
       "changelog-path": "CHANGELOG.md",
       "extra-files": [
         "version.nix",
-        "config/manager/manager.yaml"
+        "config/manager/manager.yaml",
+        "charts/chalkos-controller/Chart.yaml"
       ],
       "changelog-sections": [
         {

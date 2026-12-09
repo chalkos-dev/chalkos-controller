@@ -4,9 +4,10 @@
 # and merged it, release-please tags the release and creates its GitHub release. The same run then
 # publishes the release from the tagged commit: it pushes the image
 # ghcr.io/chalkos-dev/chalkos-controller:<tag>, signs it with cosign and attests its provenance and
-# its SBOM, uploads install.yaml, which names the image by its digest, and the SBOM with their
-# checksums, signatures and attestations, and adds the image's digest and the install command to
-# the release notes.
+# its SBOM, pushes the Helm chart, which names the image by its digest, to
+# oci://ghcr.io/chalkos-dev/charts and signs and attests it too, uploads install.yaml, which names
+# the image by its digest as well, and the SBOM with their checksums, signatures and attestations,
+# and adds the image's digest and the install commands to the release notes.
 #
 # release-please acts with a GitHub App's token, from the secrets RELEASE_APP_ID and
 # RELEASE_APP_PRIVATE_KEY, because a pull request, a label, a tag or a return to draft that the
@@ -14,9 +15,9 @@
 # publishing job runs in this workflow for the same reason rather than on the tag. Every job runs
 # in chalkos-dev/chalkos-controller alone, so a fork neither releases nor publishes.
 #
-# Started by hand with dry-run, the default, the workflow builds the image and the assets of the
-# ref it runs on and lists them with the image's digest, but pushes, signs and uploads nothing; the
-# assets are the run's artifact. Started by hand on main without dry-run, it does what a push does.
+# Started by hand with dry-run, the default, the workflow builds the image, the chart and the assets
+# of the ref it runs on and lists them with the image's digest, but pushes, signs and uploads
+# nothing; the assets and the chart are the run's artifact. Started by hand on main without dry-run, it does what a push does.
 #
 # Once release-please has tagged a release, no later run reports it as created, so a release whose
 # run was cancelled or failed before plan publishes nothing on its own. Started by hand with tag,
@@ -180,9 +181,10 @@ jobs:
             echo "publish=$publish"
           } >>"$GITHUB_OUTPUT"
 
-  # Builds the image, install.yaml and the SBOM and, when the run publishes, pushes the image,
-  # signs its digest and attests its provenance and its SBOM in the registry, signs the assets,
-  # attests their provenance, uploads them to the release and adds the image to the release notes.
+  # Builds the image, the chart, install.yaml and the SBOM and, when the run publishes, pushes the
+  # image, signs its digest and attests its provenance and its SBOM in the registry, pushes, signs
+  # and attests the chart, signs the assets, attests their provenance, uploads them to the release
+  # and adds the image and the chart to the release notes.
   publish:
     needs: plan
     if: ${{ !cancelled() && github.repository == 'chalkos-dev/chalkos-controller' && needs.plan.result == 'success' }}
@@ -198,6 +200,8 @@ jobs:
       attestations: write
     env:
       REPOSITORY: ghcr.io/chalkos-dev/chalkos-controller
+      CHARTS: oci://ghcr.io/chalkos-dev/charts
+      CHART: ghcr.io/chalkos-dev/charts/chalkos-controller
       TAG: ${{ needs.plan.outputs.tag }}
       PUBLISH: ${{ needs.plan.outputs.publish }}
     steps:
@@ -209,23 +213,32 @@ jobs:
       - uses: ./.github/actions/nix
         with:
           read-only: true
-      # The image archive, install.yaml, whose image is the archive's digest, which crane digest
-      # --tarball computes, and the CycloneDX SBOM of the controller's binary.
-      - name: Build the image and the assets
+      # The image archive, install.yaml and the chart, whose image is the archive's digest, which
+      # crane digest --tarball computes, and the CycloneDX SBOM of the controller's binary. The
+      # chart's version is the tag's without the v.
+      - name: Build the image, the chart and the assets
         id: build
         run: |
           nix build --print-build-logs -o image.tar .#image
           nix build --print-build-logs -o install .#install
+          nix build --print-build-logs -o chart .#chart
           nix build --print-build-logs -o sbom.cdx.json .#chalkos-controller.sbom
           digest=$(cat install/digest)
+          if [ "$(cat chart/digest)" != "$digest" ]; then
+            echo "::error title=Wrong digest::the chart pins $(cat chart/digest), but install.yaml names $digest"
+            exit 1
+          fi
           mkdir assets
           cp install/install.yaml assets/install.yaml
           cp sbom.cdx.json assets/chalkos-controller.cdx.json
           chmod 0644 assets/*
           (cd assets && sha256sum -- * >SHA256SUMS)
+          mkdir charts
+          cp "chart/chalkos-controller-${TAG#v}.tgz" charts/
           echo "digest=$digest" >>"$GITHUB_OUTPUT"
           {
             echo "- \`$REPOSITORY:$TAG@$digest\`, $(du -h --apparent-size -L image.tar | cut -f1) uncompressed"
+            echo "- \`$CHARTS/chalkos-controller --version ${TAG#v}\`"
             echo "  SBOM: $(jq '.components | length' sbom.cdx.json) modules"
             echo
             echo '```text'
@@ -275,6 +288,41 @@ jobs:
           sbom-path: sbom.cdx.json
           push-to-registry: true
           create-storage-record: false
+      # helm push names the digest of the chart's manifest, which must be the digest its tag
+      # resolves to in the registry.
+      - name: Push the chart
+        id: chart
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          helm() { nix run --inputs-from . nixpkgs#kubernetes-helm -- "$@"; }
+          helm registry login ghcr.io --username "$ACTOR" --password-stdin <<<"$GH_TOKEN"
+          out=$(helm push "charts/chalkos-controller-${TAG#v}.tgz" "$CHARTS" 2>&1) || {
+            echo "$out"
+            exit 1
+          }
+          echo "$out"
+          digest=$(sed -n 's/^Digest: //p' <<<"$out")
+          tagged=$(nix run --inputs-from . nixpkgs#crane -- digest "$CHART:${TAG#v}")
+          if [ -z "$digest" ] || [ "$digest" != "$tagged" ]; then
+            echo "::error title=Wrong digest::helm pushed ${digest:-no digest}, but $CHART:${TAG#v} is $tagged"
+            exit 1
+          fi
+          echo "digest=$digest" >>"$GITHUB_OUTPUT"
+      - name: Sign the chart
+        if: env.PUBLISH == 'true'
+        env:
+          DIGEST: ${{ steps.chart.outputs.digest }}
+        run: cosign sign --yes "$CHART@$DIGEST"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: env.PUBLISH == 'true'
+        with:
+          subject-name: ${{ env.CHART }}
+          subject-digest: ${{ steps.chart.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
       - name: Sign the assets
         if: env.PUBLISH == 'true'
         run: |
@@ -295,16 +343,20 @@ jobs:
         if: env.PUBLISH != 'true'
         with:
           name: release-assets
-          path: assets/
+          path: |
+            assets/
+            charts/
           compression-level: 0
           retention-days: 7
       - name: Write the section on the image
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
+          CHART_DIGEST: ${{ steps.chart.outputs.digest }}
           GH_REPOSITORY: ${{ github.repository }}
           SERVER: ${{ github.server_url }}
         run: |
           identity="$SERVER/$GH_REPOSITORY/.github/workflows/release.yml@refs/heads/main"
+          chart="$CHART@${CHART_DIGEST:-<digest>}"
           {
             echo '<!-- chalkos-controller release image -->'
             echo '## Install'
@@ -313,18 +365,29 @@ jobs:
             echo "kubectl apply -f $SERVER/$GH_REPOSITORY/releases/download/$TAG/install.yaml"
             echo '```'
             echo
-            echo '## Image'
+            echo 'Or with Helm:'
+            echo
+            echo '```sh'
+            echo "helm install chalkos-controller $CHARTS/chalkos-controller --version ${TAG#v} \\"
+            echo '  --namespace chalkos-system --create-namespace'
+            echo '```'
+            echo
+            echo '## Image and chart'
             echo
             echo '```text'
             echo "$REPOSITORY:$TAG@$DIGEST"
+            echo "$CHART:${TAG#v}@${chart#*@}"
             echo '```'
             echo
             echo '## Verify'
             echo
-            echo 'The image and each asset are signed with cosign by this workflow and have a provenance attestation:'
+            echo 'The image, the chart and each asset are signed with cosign by this workflow and have a provenance attestation:'
             echo
             echo '```sh'
             echo "cosign verify $REPOSITORY@$DIGEST \\"
+            echo "  --certificate-identity $identity \\"
+            echo '  --certificate-oidc-issuer https://token.actions.githubusercontent.com'
+            echo "cosign verify $chart \\"
             echo "  --certificate-identity $identity \\"
             echo '  --certificate-oidc-issuer https://token.actions.githubusercontent.com'
             echo "cosign verify-blob install.yaml --bundle install.yaml.sigstore.json \\"

@@ -1,7 +1,8 @@
 # The repository's checks: the Go tests and vet, with the envtest suites against the CRDs; that
 # the example classes build with kustomize; that the deepcopy code, the CRDs, the RBAC and the API
-# reference match the API types and the RBAC markers; the format of the Go and Nix code; and that
-# go.mod and flake.lock pin the same chalkos.
+# reference match the API types and the RBAC markers; that the Helm chart passes helm lint and
+# renders what config/default does; the format of the Go and Nix code; and that go.mod and
+# flake.lock pin the same chalkos.
 {
   pkgs,
   chalkos-controller,
@@ -32,6 +33,8 @@
       runHook preBuild
       chalkos-controller-generate
       if ! diff -ru "$src/config/crd" config/crd || ! diff -ru "$src/config/rbac" config/rbac ||
+        ! diff -ru ${../../charts/chalkos-controller/crds} charts/chalkos-controller/crds ||
+        ! diff -u ${../../charts/chalkos-controller/files/role.yaml} charts/chalkos-controller/files/role.yaml ||
         ! diff -u "$src/pkg/api/v1alpha1/zz_generated.deepcopy.go" pkg/api/v1alpha1/zz_generated.deepcopy.go ||
         ! diff -u ${../../docs/reference/api.md} docs/reference/api.md; then
         echo "error: the generated files are stale; run nix run .#generate and commit the result" >&2
@@ -49,6 +52,56 @@
     pkgs.runCommand "chalkos-controller-example-classes" { nativeBuildInputs = [ pkgs.kustomize ]; }
       ''
         kustomize build ${../../examples/classes} >/dev/null
+        touch $out
+      '';
+
+  # helm template with the default values renders the objects of kustomize build config/default,
+  # the namespace aside, which the chart creates only with namespace.create=true: the same kinds
+  # and names, and the same objects once the labels Helm adds are dropped. With
+  # namespace.create=true it renders the namespace too.
+  chart-config =
+    pkgs.runCommand "chalkos-controller-chart-config"
+      {
+        nativeBuildInputs = [
+          pkgs.kubernetes-helm
+          pkgs.kustomize
+          pkgs.yq-go
+          pkgs.jq
+        ];
+        chart = ../../charts/chalkos-controller;
+        config = ../../config;
+      }
+      ''
+        export HOME=$TMPDIR
+        helm lint --strict $chart
+        # Each object as JSON with sorted keys, sorted by kind and name, without the labels Helm
+        # adds. The chart puts app.kubernetes.io/name on every object, install.yaml on the
+        # Deployment and its pods alone, so the objects' own labels are compared without it, and
+        # the pods' with it.
+        normalise() {
+          yq eval-all -o=json -I=0 'select(. != null)' | jq -S -s '
+            def strip($keys): with_entries(select(.key | IN($keys[]) | not)) | select(. != {});
+            ["app.kubernetes.io/instance", "app.kubernetes.io/version",
+              "app.kubernetes.io/managed-by", "helm.sh/chart"] as $helm
+            | map(
+              (.metadata.labels |= (. // {} | strip($helm + ["app.kubernetes.io/name"])))
+              | (if .spec.template.metadata.labels then .spec.template.metadata.labels |= strip($helm) else . end))
+            | sort_by(.kind, .metadata.name)'
+        }
+        compare() {
+          if ! diff -u <(jq -r '.[] | "\(.kind)/\(.metadata.name)"' $1) <(jq -r '.[] | "\(.kind)/\(.metadata.name)"' $2) ||
+            ! diff -u $1 $2; then
+            echo "error: $3; change charts/chalkos-controller with config/" >&2
+            exit 1
+          fi
+        }
+        kustomize build $config/default | normalise >kustomize.json
+        jq 'map(select(.kind != "Namespace"))' kustomize.json >kustomize-no-namespace.json
+        helm template chalkos-controller $chart --namespace chalkos-system --include-crds | normalise >helm.json
+        compare kustomize-no-namespace.json helm.json "helm template renders other objects than kustomize build config/default"
+        helm template chalkos-controller $chart --namespace chalkos-system --include-crds --set namespace.create=true |
+          normalise >helm-namespace.json
+        compare kustomize.json helm-namespace.json "helm template --set namespace.create=true renders other objects than kustomize build config/default"
         touch $out
       '';
 

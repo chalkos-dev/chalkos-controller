@@ -1,0 +1,54 @@
+# The controller's image. tag defaults to v<appVersion>, the release's tag. The published chart
+# sets digest to the digest the release pushed, so the cluster runs the image the release built.
+# pullPolicy defaults to Kubernetes' default, IfNotPresent for an image named by a tag.
+image:
+  repository: ghcr.io/chalkos-dev/chalkos-controller
+  tag: ""
+  digest: ""
+  pullPolicy: ""
+
+imagePullSecrets: []
+
+# Creates the release's namespace, held to the restricted Pod Security Standard, as install.yaml
+# does. Leave it off with helm install --create-namespace or an existing namespace.
+namespace:
+  create: false
+
+# Elect a leader through the Lease chalkos-controller.fleet.chalkos.dev, so that a second replica
+# during a rollout waits. Turn it off only for local development.
+leaderElect: true
+
+# Serve the controller-runtime metrics on this port, over plain HTTP. Off by default.
+metrics:
+  enabled: false
+  port: 8080
+
+# More flags of the controller, such as --machine-concurrency=8 or --zap-log-level=debug;
+# chalkos-controller --help lists them.
+extraArgs: []
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

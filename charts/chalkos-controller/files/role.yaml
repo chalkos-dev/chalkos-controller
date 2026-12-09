@@ -1,0 +1,118 @@
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: chalkos-controller
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - create
+  - get
+  - update
+- apiGroups:
+  - ""
+  - events.k8s.io
+  resources:
+  - events
+  verbs:
+  - create
+  - patch
+- apiGroups:
+  - authorization.k8s.io
+  resources:
+  - selfsubjectaccessreviews
+  verbs:
+  - create
+- apiGroups:
+  - coordination.k8s.io
+  resources:
+  - leases
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - fleet.chalkos.dev
+  resources:
+  - clusters
+  verbs:
+  - get
+  - list
+  - patch
+  - watch
+- apiGroups:
+  - fleet.chalkos.dev
+  resources:
+  - clusters/status
+  - machinepools/status
+  - machines/status
+  - operations/status
+  - provisionclasses/status
+  - provisions/status
+  verbs:
+  - get
+  - patch
+  - update
+- apiGroups:
+  - fleet.chalkos.dev
+  resources:
+  - endpoints
+  - machines
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - fleet.chalkos.dev
+  resources:
+  - machineconfigs
+  - machinepools
+  - provisionclasses
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - fleet.chalkos.dev
+  resources:
+  - machinepools/finalizers
+  - provisions/finalizers
+  verbs:
+  - update
+- apiGroups:
+  - fleet.chalkos.dev
+  resources:
+  - operations
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - watch
+- apiGroups:
+  - fleet.chalkos.dev
+  resources:
+  - operations/core.remove
+  verbs:
+  - create
+- apiGroups:
+  - fleet.chalkos.dev
+  resources:
+  - provisions
+  verbs:
+  - get
+  - list
+  - patch
+  - update
+  - watch

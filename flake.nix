@@ -33,6 +33,8 @@
       # The container image and install.yaml, the release's manifests with the image pinned.
       image = pkgs.callPackage ./nix/packages/image.nix { inherit chalkos-controller; };
       install = pkgs.callPackage ./nix/packages/install.nix { inherit image; };
+      # The Helm chart, packaged with the image pinned by the same digest.
+      chart = pkgs.callPackage ./nix/packages/chart.nix { inherit image install; };
       # kube-apiserver and etcd for the envtest suite.
       envtest-assets = import ./nix/packages/envtest-assets.nix { inherit pkgs; };
       # Writes the API reference of the docs from the API types.
@@ -49,6 +51,7 @@
       packages.${system} = {
         inherit
           chalkos-controller
+          chart
           crd-ref-docs
           docs
           e2e
@@ -77,9 +80,11 @@
       };
 
       # nix flake check: the Go tests, the lint, the strict docs build, the image, install.yaml,
-      # the example classes, the SBOM, and the e2e script with the hashes of the manifests it applies.
+      # the Helm chart, the example classes, the SBOM, and the e2e script with the hashes of the
+      # manifests it applies.
       checks.${system} = {
         inherit
+          chart
           docs
           e2e
           image
@@ -113,6 +118,7 @@
           pkgs.chalkos.go.tools.gopls.latest
           pkgs.kubernetes-controller-tools
           pkgs.kustomize
+          pkgs.kubernetes-helm
           pkgs.crane
           # The e2e's tools, and virtctl for a VM's console.
           pkgs.kind
