@@ -260,3 +260,21 @@ func TestTargetOf(t *testing.T) {
 		t.Errorf("target %q", runs.TargetOf(a))
 	}
 }
+
+// A queued Operation goes first: a run that goes on stops at its next safe point, and none
+// starts, on a paused cluster too.
+func TestAQueuedOperationGoesFirst(t *testing.T) {
+	m := runs.Member{Name: "n1", Reached: true, Config: "a", DesiredConfig: "b", Image: img1, DesiredImage: img1, Observed: now}
+	s := runs.State{Members: []runs.Member{m}, Now: now, Queued: "cp2-disk-replaced"}
+	s.Target = runs.TargetOf(s.Members)
+	for _, paused := range []bool{false, true} {
+		s.Paused, s.Active = paused, nil
+		if d := runs.Decide(s); d.Action != runs.Nothing || d.Reason != runs.ReasonOperationQueued || !strings.Contains(d.Message, "cp2-disk-replaced") {
+			t.Fatalf("idle, paused %t: %+v", paused, d)
+		}
+		s.Active = &runs.Job{Kind: engine.KindDeliver, Target: s.Target}
+		if d := runs.Decide(s); d.Action != runs.Stop || d.Reason != runs.ReasonOperationQueued {
+			t.Fatalf("running, paused %t: %+v", paused, d)
+		}
+	}
+}
