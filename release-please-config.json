@@ -14,7 +14,10 @@
       "extra-files": [
         "version.nix",
         "config/manager/manager.yaml",
-        "charts/chalkos-controller/Chart.yaml"
+        {
+          "type": "generic",
+          "path": "charts/chalkos-controller/Chart.yaml"
+        }
       ],
       "changelog-sections": [
         {
