@@ -16,3 +16,7 @@
 - name: "autorelease: tagged"
   color: "ededed"
   description: A merged release pull request whose release release-please has tagged
+# Runs the kind + KubeVirt end-to-end test on a ready pull request.
+- name: e2e
+  color: "5319e7"
+  description: Runs the kind + KubeVirt end-to-end test

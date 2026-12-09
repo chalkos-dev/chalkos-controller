@@ -42,6 +42,8 @@
       generate = import ./nix/packages/generate.nix { inherit pkgs crd-ref-docs; };
       # The documentation site, published at controller.chalkos.dev.
       docs = import ./nix/docs { inherit pkgs chalkos; };
+      # nix run .#e2e: the kind + KubeVirt end-to-end test.
+      e2e = import ./nix/e2e { inherit pkgs image; };
     in
     {
       packages.${system} = {
@@ -49,6 +51,7 @@
           chalkos-controller
           crd-ref-docs
           docs
+          e2e
           envtest-assets
           generate
           image
@@ -57,18 +60,31 @@
         default = chalkos-controller;
       };
 
-      # nix run .#generate: write the CRDs, the RBAC and the API reference after a chalkos bump or
-      # a change to an RBAC marker.
-      apps.${system}.generate = {
-        type = "app";
-        program = pkgs.lib.getExe generate;
-        meta.description = "Regenerate the CRDs, the RBAC and the API reference";
+      apps.${system} = {
+        # nix run .#generate: write the CRDs, the RBAC and the API reference after a chalkos bump
+        # or a change to an RBAC marker.
+        generate = {
+          type = "app";
+          program = pkgs.lib.getExe generate;
+          meta.description = "Regenerate the CRDs, the RBAC and the API reference";
+        };
+        # nix run .#e2e [-- <go test flags>]: the kind + KubeVirt end-to-end test.
+        e2e = {
+          type = "app";
+          program = pkgs.lib.getExe e2e;
+          meta.description = "Run the kind + KubeVirt end-to-end test";
+        };
       };
 
-      # nix flake check: the Go tests, the lint, the strict docs build, the image, install.yaml and
-      # the SBOM.
+      # nix flake check: the Go tests, the lint, the strict docs build, the image, install.yaml, the
+      # SBOM, and the e2e script with the hashes of the manifests it applies.
       checks.${system} = {
-        inherit docs image install;
+        inherit
+          docs
+          e2e
+          image
+          install
+          ;
         sbom =
           pkgs.runCommand "chalkos-controller-sbom"
             {
@@ -98,6 +114,11 @@
           pkgs.kubernetes-controller-tools
           pkgs.kustomize
           pkgs.crane
+          # The e2e's tools, and virtctl for a VM's console.
+          pkgs.kind
+          pkgs.kubectl
+          pkgs.cloud-provider-kind
+          pkgs.kubevirt
           pkgs.nixfmt
           pkgs.deadnix
           generate
