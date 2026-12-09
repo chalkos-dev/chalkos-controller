@@ -118,8 +118,9 @@ unreachable. Delete the Secret yourself once the cluster's nodes are gone.
 
 ### Pausing a cluster
 
-A paused cluster's store is read and never changed. A paused cluster without a store gets none
-until it is unpaused.
+The controller does not sync a paused cluster's store. A paused cluster without a store gets none
+until it is unpaused. The cluster's [Operations](operations.md) still run, and a rotation or a
+change of the revocation lists writes the store.
 
 ### The SecretsReady condition
 
@@ -149,7 +150,7 @@ the image k8s-metal cannot be read: GET https://registry.site.local/v2/chalkos/k
 
 The Cluster's `status.trust` shows the trust the store records, with nothing secret in it. The
 controller writes it each time it reads the store, so it follows a sync, a rotation or a
-revocation that chalkctl or a run writes into the store:
+revocation that chalkctl, a run or an Operation writes into the store:
 
 ```yaml
 status:
@@ -171,8 +172,8 @@ status:
 | `caFingerprints` | The fingerprints of the cluster CAs nodes trust, the one that issues first. A rotation of the cluster CA lists two. |
 | `revocationsVersion`, `revoked` | The version of the revocation list, and each revoked name with its cutoff. |
 | `retired` | The names retired for good, which are never issued again. |
-| `pending` | Revocations the cluster's flavor has not taken yet. The next run takes them. |
-| `rotation` | The rotation the store records, if one runs: its target, phase and start. |
+| `pending` | Revocations the cluster's flavor has not taken yet. The next run or Operation takes them, or the [maintenance job](runs.md#maintenance-jobs) `revocations`. |
+| `rotation` | The rotation the store records, if one runs: its target, phase and start. [Rotations](operations.md#rotations) describes how an Operation runs one. |
 | `expiries` | When the cluster CA, the node issuer and each CA material the cluster's images declare expire, and from when their rotation is due. |
 
 `kubectl get cluster -o wide` shows the generation in the `TRUST` column. A store the controller
@@ -193,6 +194,7 @@ status:
     stagedRootHash: 8e41a0c7…    # the image it boots next, while an upgrade is staged
     desiredRootHash: 8e41a0c7…   # the image of the machine's pool
     certificateNotAfter: "2027-12-07T10:00:00Z"
+    certificateRenewAt: "2027-08-07T18:00:00Z"   # two thirds into its lifetime
     trustGeneration: 7
   config: {running: d2935c0e…, staged: d2935c0e…, desired: d2935c0e…}
   conditions:

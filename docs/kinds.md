@@ -1,14 +1,15 @@
 ---
 title: "Kinds"
-description: "The fleet.chalkos.dev/v1alpha1 kinds the chalkos controller serves: Cluster, MachinePool, Machine and MachineConfig, with one example each"
+description: "The fleet.chalkos.dev/v1alpha1 kinds the chalkos controller serves: Cluster, MachinePool, Machine, MachineConfig and Operation, with one example each"
 ---
 
 # Kinds
 
-The controller serves four kinds in the API group `fleet.chalkos.dev`, version `v1alpha1`. All four
+The controller serves five kinds in the API group `fleet.chalkos.dev`, version `v1alpha1`. All five
 are namespaced. Cluster, MachinePool and Machine have the same fields as the cluster documents that
 chalkctl reads, so a cluster means the same in both tools. The controller adds a few fields of its
-own, such as `paused`.
+own, such as `paused`. Operation is the controller's own: a one-off request on a cluster, such as a
+rotation, that chalkctl makes with a command.
 
 Three things differ, because the controller reads nothing from local files:
 
@@ -28,7 +29,8 @@ from installed nodes. The CRDs are in `config/crd/`, and `kubectl apply -f confi
 installs them. The controller's ClusterRole is in `config/rbac/`. `config/policy/` holds a
 ValidatingAdmissionPolicy that lets a user create an Operation only of a kind RBAC grants them as
 the subresource `operations/core.<kind>` or `operations/<flavor>.<operation>`;
-`kubectl apply -f config/policy/` installs it. The [API reference](reference/api.md)
+`kubectl apply -f config/policy/` installs it, and
+[Who may run what](operations.md#who-may-run-what) describes it. The [API reference](reference/api.md)
 lists every field of each kind.
 
 | Kind | Holds | Status |
@@ -37,8 +39,10 @@ lists every field of each kind.
 | MachinePool | the image and documents of part of a cluster, a per-node template, inline machines | conditions |
 | Machine | one node: its cluster, pool, address, facts and own documents | phase, OS, config versions, place in a run, conditions |
 | MachineConfig | config documents as multi-document YAML | none |
+| Operation | one request on one cluster: a rotation, a change of the revocation lists, a removal, a renewal or a flavor operation | phase, what it did, conditions |
 
-`kubectl get chalkos` lists the objects of every kind. `cmach` is the short name of Machine.
+`kubectl get chalkos` lists the objects of every kind. `cmach` is the short name of Machine, and
+`cop` of Operation.
 
 Cluster API also has kinds named Cluster, Machine and MachinePool. On a management cluster that
 runs both, `kubectl get machines` may pick either group, so name the group in full, as in
@@ -139,6 +143,7 @@ status:
     rootHash: "3b…"
     stagedRootHash: "3b…"
     certificateNotAfter: "2027-12-07T10:00:00Z"
+    certificateRenewAt: "2027-08-07T18:00:00Z"
     trustGeneration: 7
   config: {running: "sha256:c2…", desired: "sha256:c2…"}
   conditions:
@@ -152,7 +157,14 @@ where the node stands in its cluster's last run, and the phase is `Updating` whi
 it; [Where is a run recorded?](runs.md#where-is-a-run-recorded) describes both. `locked: true`
 keeps the controller's runs from changing the node.
 [What the controller reads from installed nodes](nodes.md#what-the-controller-reads-from-installed-nodes)
-lists every status field and condition the controller writes.
+lists every status field and condition the controller writes. `status.os.certificateRenewAt` is
+from when the node's certificate is due for renewal, two thirds into its lifetime;
+[Node certificates](operations.md#node-certificates) describes how the controller renews it.
+
+Once its node is installed, a Machine carries the finalizer `fleet.chalkos.dev/remove`. Deleting
+it runs the remove phase of the cluster's flavor about the node and retires its name before the
+Machine goes, with the phase `Removing` meanwhile;
+[Removing a node](operations.md#removing-a-node) describes it.
 
 ```text
 $ kubectl get cmach -n fleet-prod
@@ -179,3 +191,58 @@ spec:
     metadata: {name: issuers}
     spec: {addresses: [10.0.0.11, 10.0.0.12, 10.0.0.13]}
 ```
+
+## Operation
+
+An Operation asks for one change on one cluster that no drift starts: a rotation, a change of the
+revocation lists, a node's removal, a renewal of node certificates, or an operation of the
+cluster's flavor. `clusterRef` names the cluster, and exactly one of `rotate`, `revoke`,
+`unrevoke`, `pruneRevoked`, `remove`, `renew` and `run` says what to do. Neither changes once the
+Operation is created, apart from a rotation's `finishNow`, which can be set and then stays set.
+The controller writes `status`.
+
+```yaml
+apiVersion: fleet.chalkos.dev/v1alpha1
+kind: Operation
+metadata: {name: prod-cas-2026-12, namespace: fleet-prod}
+spec:
+  clusterRef: {name: prod}
+  rotate: {target: cas}
+status:
+  operation: rotate prod/cas
+  phase: Paused
+  executor: controller/chalkos-controller-6d9f7-x2kq8/prod-cas-2026-12
+  fence: prod/61
+  rotation:
+    target: prod/cas
+    begun: "2026-12-09T10:14:02Z"
+    phase: refresh
+    applied: true
+    asked: "2026-12-09T10:31:40Z"
+    guards:
+      - kind: Outputs
+        name: outputs
+        overridable: true
+        outputs: [Operation fleet-prod/alice-kubeconfig]
+        reason: 1 output derived from ca was issued by the old value, which the finish stops trusting
+  conditions:
+    - {type: Progressing, status: "False", reason: Guard, message: "the finish waits for 1 guard: outputs; set spec.rotate.finishNow to finish now"}
+```
+
+`phase` is one of `Pending`, `Running`, `Paused`, `Succeeded` and `Failed`, and the `Progressing`
+condition says why. Per kind, the status records what the Operation did: `rotation` with the
+guards its finish waits at, `revocation` with a revoke's cutoff and the trust generations,
+`renewed`, or a flavor operation's `outputs`. A flavor operation whose outputs derive from the
+cluster's materials also records `materials`, the versions of those materials its outputs were
+made from, and has a `Stale` condition that turns `True` once a rotation changes them; the
+controller then runs it again.
+
+```text
+$ kubectl get cop -n fleet-prod
+NAME               CLUSTER   OPERATION                    PHASE       STALE   AGE
+alice-kubeconfig   prod      run k8s/kubeconfig on prod   Succeeded   True    19d
+prod-cas-2026-12   prod      rotate prod/cas              Paused              17m
+```
+
+[Operations](operations.md) describes each kind, its status and how Operations share a cluster with
+its runs.
