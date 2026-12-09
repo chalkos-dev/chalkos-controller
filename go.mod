@@ -3,6 +3,7 @@ module github.com/chalkos-dev/chalkos-controller
 go 1.27.4
 
 require (
+	cel.dev/cel-go v0.33.4
 	connectrpc.com/connect/v2 v2.0.2
 	github.com/chalkos-dev/chalkos v0.28.0
 	github.com/go-logr/logr v1.4.3
@@ -17,7 +18,6 @@ require (
 )
 
 require (
-	cel.dev/cel-go v0.33.4 // indirect
 	cel.dev/expr v0.25.3 // indirect
 	filippo.io/age v1.3.2 // indirect
 	filippo.io/edwards25519 v1.2.0 // indirect
