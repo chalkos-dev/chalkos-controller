@@ -21,9 +21,23 @@ nav = [
     { "Runs" = "concepts/runs.md" },
     { "Operations" = "concepts/operations.md" },
     { "Provisioning" = "concepts/provisioning.md" },
+    { "In depth" = [
+      { "Pause" = "concepts/pause.md" },
+      { "Lease" = "concepts/lease.md" },
+      { "Pinned images" = "concepts/pinned-images.md" },
+      { "Maintenance jobs" = "concepts/maintenance-jobs.md" },
+      { "Finish guards" = "concepts/finish-guards.md" },
+      { "Stale outputs" = "concepts/stale-outputs.md" },
+      { "Bootstrap clients" = "concepts/bootstrap-clients.md" },
+      { "Access" = "concepts/access.md" },
+    ] },
   ] },
   { "Reference" = [
     { "API" = "reference/api.md" },
+    { "Flags" = "reference/flags.md" },
+    { "Conditions" = "reference/conditions.md" },
+    { "Events" = "reference/events.md" },
+    { "Helm values" = "reference/helm-values.md" },
   ] },
 ]
 

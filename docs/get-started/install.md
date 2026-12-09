@@ -48,8 +48,8 @@ controller and its CRDs in place.
 | Namespace `chalkos-system` | Holds the controller. It enforces the restricted Pod Security Standard. |
 | The CRDs of `fleet.chalkos.dev` | The kinds that [Kinds](../concepts/kinds.md) describes. |
 | ServiceAccount, ClusterRole and ClusterRoleBinding `chalkos-controller` | The controller's rights. The ClusterRole covers the Leases of leader election and of the clusters' runs. |
-| ClusterRole and ClusterRoleBinding `chalkos-controller-provision` | What ProvisionClasses make. The ClusterRole has no rules of its own: it aggregates every ClusterRole labelled `fleet.chalkos.dev/aggregate-to-controller: "true"`, such as those of the [example classes](../concepts/provisioning.md#how-to-apply-the-example-classes). |
-| ValidatingAdmissionPolicy and its binding `operations.fleet.chalkos.dev` | Lets a user create an Operation only of a kind RBAC grants them; [Who may run what](../concepts/operations.md#who-may-run-what) describes it. |
+| ClusterRole and ClusterRoleBinding `chalkos-controller-provision` | What ProvisionClasses make. The ClusterRole has no rules of its own: it aggregates every ClusterRole labelled `fleet.chalkos.dev/aggregate-to-controller: "true"`, such as those of the [example classes](../concepts/provisioning.md#classes-and-the-kinds-they-make). |
+| ValidatingAdmissionPolicy and its binding `operations.fleet.chalkos.dev` | Lets a user create an Operation only of a kind RBAC grants them; [Access](../concepts/access.md#who-may-run-what) describes it. |
 | Deployment `chalkos-controller` | One replica with `--leader-elect`. It runs as the user 65532 on a read-only root filesystem, and serves its health and readiness probes on port 8081. |
 
 The image holds the static controller binary and the CA certificates, nothing else.
@@ -90,18 +90,8 @@ helm install chalkos-controller oci://ghcr.io/chalkos-dev/charts/chalkos-control
   --version 0.3.2 --namespace chalkos-system --set namespace.create=true # x-release-please-version
 ```
 
-These values change the Deployment; `helm show values` lists them all with their defaults:
-
-| Value | Default | What it does |
-|---|---|---|
-| `image.repository`, `image.tag`, `image.digest` | the release's image, by its tag and digest | The controller's image. Set `image.digest` to `""` to run an image by its tag alone. |
-| `image.pullPolicy` | Kubernetes' default | The container's `imagePullPolicy`. |
-| `leaderElect` | `true` | `--leader-elect`. Turn it off only for local development. |
-| `metrics.enabled`, `metrics.port` | `false`, `8080` | Serves the controller-runtime metrics on the port, over plain HTTP. |
-| `extraArgs` | `[]` | More flags of the controller, such as `--machine-concurrency=8`. |
-| `resources` | 100m CPU and 128Mi requested, 512Mi limit | The container's resources. |
-| `podSecurityContext`, `securityContext` | those of `install.yaml` | The pod's and the container's security contexts. |
-| `nodeSelector`, `tolerations`, `affinity` | none | Where the pod runs. |
+[Helm values](../reference/helm-values.md) lists the chart's values, such as `extraArgs` for more
+[flags](../reference/flags.md) of the controller.
 
 `helm upgrade` with a newer chart version upgrades the controller. Helm installs the CRDs from the
 chart's `crds/` directory on the first install but never upgrades them, so apply a newer release's

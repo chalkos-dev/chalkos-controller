@@ -1,6 +1,6 @@
 ---
 title: "Provisioning"
-description: "How the chalkos controller makes the infrastructure of a cluster from ProvisionClasses and Provisions, and the example classes kubevirt-node and service-lb"
+description: "How the chalkos controller makes the infrastructure of a cluster from ProvisionClasses and Provisions, and how to write a class"
 ---
 
 # Provisioning
@@ -22,7 +22,9 @@ of the repository:
 - `service-lb` makes a Service of type LoadBalancer in front of a pool, and the Endpoint of the
   cluster's config with the address the load balancer got.
 
-[Kinds](kinds.md) lists the fields and conditions of ProvisionClass, Provision and Endpoint.
+The KubeVirt guide applies both, lists their values, and runs a cluster
+with them. The [API reference](../reference/api.md) lists the fields of ProvisionClass, Provision
+and Endpoint.
 
 ## What a class is
 
@@ -73,38 +75,13 @@ The controller applies each object with server-side apply, as field manager
 Machines and Endpoints also get the label `fleet.chalkos.dev/cluster=<cluster>`. An object whose
 resource is pending, because a value it reads is not there yet, stays as it is.
 
-## How to apply the example classes
+## Classes and the kinds they make
 
-The example classes are a kustomization in `examples/classes` of the repository. A checkout
-applies them as they are:
-
-```console
-$ kubectl apply -k examples/classes
-clusterrole.rbac.authorization.k8s.io/chalkos-controller-class-kubevirt-node created
-clusterrole.rbac.authorization.k8s.io/chalkos-controller-class-service-lb created
-provisionclass.fleet.chalkos.dev/kubevirt-node created
-provisionclass.fleet.chalkos.dev/service-lb created
-$ kubectl get provisionclasses
-NAME            READY   PERMITTED   OUTPUTS        AGE
-kubevirt-node   True    True        ["Machine"]    12s
-service-lb      True    True        ["Endpoint"]   12s
-```
-
-`OUTPUTS` lists the kinds of `fleet.chalkos.dev` the class makes. Without a checkout, kubectl
-reads the kustomization from GitHub at a release's tag; pin the tag of the controller you run:
-
-```console
-$ kubectl apply -k 'https://github.com/chalkos-dev/chalkos-controller//examples/classes?ref=v0.3.2' # x-release-please-version
-```
-
-To adapt a class, copy its file, change it, and apply the copy with `kubectl apply -f`. A class
-under a new name needs a new ClusterRole name too, so that the copy does not replace the
-example's role.
-
-Each example class comes with a ClusterRole labelled
-`fleet.chalkos.dev/aggregate-to-controller: "true"` that grants the controller the class's kinds
-other than its own, such as KubeVirt's VMs and Services. A class you write needs such a role as
-well; [How to write a class](#how-to-write-a-class) describes these roles.
+The controller needs permission to make and read every kind a class names. Each example class comes
+with a ClusterRole labelled `fleet.chalkos.dev/aggregate-to-controller: "true"` that grants the
+controller the class's kinds other than its own, such as KubeVirt's VMs and Services. A class you
+write needs such a role as well; [How to write a class](#how-to-write-a-class) describes these
+roles.
 
 A class applied before the API server serves its kinds, such as `kubevirt-node` before KubeVirt
 is installed, is `Ready=False` with reason `KindNotServed`. The controller compiles it again every
@@ -113,165 +90,13 @@ is installed, is `Ready=False` with reason `KindNotServed`. The controller compi
 ```console
 $ kubectl get provisionclass kubevirt-node -o jsonpath='{.status.conditions[?(@.type=="Ready")].reason}'
 KindNotServed
+$ kubectl get provisionclasses
+NAME            READY   PERMITTED   OUTPUTS        AGE
+kubevirt-node   True    True        ["Machine"]    12s
+service-lb      True    True        ["Endpoint"]   12s
 ```
 
-## kubevirt-node
-
-`kubevirt-node` makes, for each member, a KubeVirt VirtualMachine and a Machine of the same name.
-It reads the VM's virt-launcher pod to find the Machine's address.
-
-| Value | Default | Meaning |
-|---|---|---|
-| `bootDisk` | required | the image's containerDisk, `docker://<registry>/<repository>@sha256:<digest>` |
-| `cpu` | `2` | virtual CPU cores |
-| `memory` | `4Gi` | guest memory |
-| `diskSize` | `20Gi` | the root disk's gross size |
-| `storageClass` | `""` | the root disk's StorageClass; empty takes the cluster's default |
-| `secureBoot` | `false` | UEFI Secure Boot, with SMM |
-
-```yaml
-apiVersion: fleet.chalkos.dev/v1alpha1
-kind: Provision
-metadata: {name: prod-workers, namespace: fleet-site}
-spec:
-  classRef: {name: kubevirt-node}
-  poolRef: {name: workers}
-  replicas: 2
-  values:
-    memory: 8Gi
-    bootDisk: "docker://ghcr.io/chalkos-dev/chalkos-k8s/k8s-1-37-kvm-disk@sha256:b64e274012af43e1a6b646531537c9237243a9a5328f4a95383d6e178c77a34e"
-```
-
-### How the VM boots
-
-A chalkos release publishes each KVM image twice: as the image a Cluster's `images` names, such
-as `k8s-1-37-kvm`, and as a containerDisk with `-disk` appended, such as `k8s-1-37-kvm-disk`. CDI
-imports the containerDisk into the VM's root disk, a DataVolume named `<member>-root`. `bootDisk`
-names it by its digest alone, because CDI's registry source takes no tag next to a digest.
-
-`diskSize` is the disk's gross size. It holds the image's system region, about 7.4 GiB at
-chalkos's defaults, and the VAR partition the pool's SystemDisk document asks for. The default
-20Gi gives the guest 19.6 GiB, so a pool's SystemDisk with `var: {size: 8G}` fits.
-
-The image boots in maintenance mode, and its chalkd answers on the VM's address. The controller
-installs the node in place on the same disk, so the VM has a single disk. The pool's
-`nodeTemplate` names that disk through the fact the class sets on each Machine,
-`rootDisk: /dev/vda`:
-
-```yaml
-apiVersion: fleet.chalkos.dev/v1alpha1
-kind: MachinePool
-metadata: {name: workers, namespace: fleet-site}
-spec:
-  clusterRef: {name: prod}
-  imageName: k8s
-  nodeTemplate:
-    - apiVersion: storage.chalkos.dev/v1alpha1
-      kind: SystemDisk
-      metadata: {name: system}
-      spec:
-        disk: {path: "${machine.spec.facts.rootDisk}"}
-        var: {size: 8G}
-```
-
-Published chalkos images carry no Bootstrap CA, so the controller trusts the first certificate a
-node presents and records its fingerprint (trust on first use).
-
-### Firmware, Secure Boot and the TPM
-
-The VM boots with UEFI, and keeps its EFI variables and its TPM in PVCs. A node seals its STATE
-partition to the TPM, so a TPM whose state does not outlive the virt-launcher pod loses the key
-when the pod restarts. KubeVirt keeps that state in PVCs of the StorageClass that the KubeVirt CR
-names in `vmStateStorageClass`; without it, KubeVirt refuses persistent TPMs.
-
-Secure Boot is off by default. KubeVirt's Secure Boot firmware has Microsoft's keys enrolled, and
-published chalkos images are signed with no key that firmware trusts, so they would not boot with
-it. `secureBoot: true` turns on Secure Boot and the SMM it needs, for images signed with keys the
-firmware trusts.
-
-### Addresses and the bridge binding
-
-The VM joins the pod network with KubeVirt's bridge binding, so the VM's interface carries the
-virt-launcher pod's IP. That one address is the Kubernetes node IP inside the VM, the Machine's
-address and the backend address of a Service in front of the pool. The masquerade binding would
-give every VM the same address, 10.0.2.2, behind NAT, so kubelet would register a wrong node IP.
-
-The class labels the VM's pod with `fleet.chalkos.dev/cluster`, `fleet.chalkos.dev/pool` and
-`fleet.chalkos.dev/machine`, and reads the running pod of each member through an `externalRef`.
-A Machine's address is its pod's `status.podIP`; until the pod runs, the Machine's resource is
-pending and the Machine waits.
-
-```console
-$ kubectl -n fleet-site get pods -l kubevirt.io=virt-launcher -L fleet.chalkos.dev/machine
-NAME                                   READY   STATUS    RESTARTS   AGE   MACHINE
-virt-launcher-prod-workers-7xk2p-q8d   3/3     Running   0          4m    prod-workers-7xk2p
-$ kubectl -n fleet-site get cmach prod-workers-7xk2p -o jsonpath='{.spec.address}'
-10.244.1.17
-```
-
-A restarted VM gets a new pod and so a new address, and the class updates its Machine.
-
-KubeVirt and the cluster's network must allow the bridge binding:
-
-- The KubeVirt CR sets `permitBridgeInterfaceOnPodNetwork: true`.
-- The CNI answers ARP for pod IPs on the same node. The VM's guest asks for its neighbours' MAC
-  addresses on the pod network, and a CNI that routes pod traffic without answering ARP, such as
-  kind's kindnet, leaves those requests unanswered. On kind, setting
-  `net.ipv4.conf.default.proxy_arp=1` on the nodes before KubeVirt starts makes the host answer.
-
-```yaml
-apiVersion: kubevirt.io/v1
-kind: KubeVirt
-metadata: {name: kubevirt, namespace: kubevirt}
-spec:
-  configuration:
-    vmStateStorageClass: standard
-    network:
-      permitBridgeInterfaceOnPodNetwork: true
-```
-
-## service-lb
-
-`service-lb` makes a Service of type LoadBalancer, named after the Provision, whose backends are
-the virt-launcher pods of one pool, and an Endpoint of the cluster's config with the address the
-load balancer got. A Provision of `service-lb` names its Cluster with `clusterRef`, because it
-makes no Machines.
-
-| Value | Default | Meaning |
-|---|---|---|
-| `endpoint` | required | the Endpoint document's name, which the cluster's config names in `endpointRef` fields |
-| `pool` | required | the MachinePool whose machines are the backends |
-| `ports` | required | the ports, each `{name, port}`; the Service forwards each to the same port |
-| `loadBalancerIP` | `""` | the address to ask for; empty lets the load balancer choose |
-
-```yaml
-apiVersion: fleet.chalkos.dev/v1alpha1
-kind: Provision
-metadata: {name: prod-api, namespace: fleet-site}
-spec:
-  classRef: {name: service-lb}
-  clusterRef: {name: prod}
-  values:
-    endpoint: api
-    pool: control-plane
-    ports: [{name: apiserver, port: 6443}]
-```
-
-The cluster's config then reaches its API through the Endpoint, as a Kubernetes Cluster document
-does with `endpoint: {endpointRef: {name: api, port: apiserver}}`:
-
-```console
-$ kubectl -n fleet-site get cep
-NAME       CLUSTER   ENDPOINT   ADDRESSES           AGE
-prod-api   prod      api        ["172.18.255.10"]   2m
-```
-
-The Endpoint exists once the load balancer has an address, before any backend runs. Until then
-the Provision's `Ready` condition is `False` with reason `Pending` and the message
-`waiting for endpoint`, the id of the resource that waits. A node's config that names the
-Endpoint does not build without it, so the first control plane node waits for the address, and
-its API server certificate carries it. The Service publishes no pod that is
-not ready, so traffic goes to the control plane nodes whose pods are ready.
+`OUTPUTS` lists the kinds of `fleet.chalkos.dev` the class makes.
 
 ## Provisions
 
@@ -290,8 +115,8 @@ prod-workers         kubevirt-node   workers         2          2         True  
 `-o wide` adds the `CLUSTER` column, which a Provision of a cluster fills. `READY` is the `Ready`
 condition. Its reason says where a Provision is: `ClassNotReady`, `NoPool`, `ValuesInvalid`,
 `GraphFailed`, `Conflict`, `Pending`, `Removing`, `Joining` and, once every object is applied and
-every member runs, `Provisioned`. [Kinds](kinds.md) describes each. While members join, the
-message counts them:
+every member runs, `Provisioned`. [Conditions](../reference/conditions.md#provision-ready) describes
+each. While members join, the message counts them:
 
 ```console
 $ kubectl -n fleet-site get provision prod-workers -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}'
@@ -338,12 +163,20 @@ message says so.
 
 `paused: true` stops the controller from changing the Provision's members and objects.
 
+`status.inventory` lists the objects the Provision made, and `status.pending` the resources that
+wait. A pending resource's objects stay as they are, so a value that is briefly missing removes
+nothing. A deleted Provision is held by its finalizer until the controller has removed every object
+of its inventory.
+
 ## How to write a class
 
-A class is YAML in the same shape as the example classes, which are a starting point. The
-controller needs permission to make and read every kind a class names. Its ServiceAccount gets the rules of
-every ClusterRole labelled `fleet.chalkos.dev/aggregate-to-controller=true`, so a platform admin
-grants a class's kinds with such a role next to the class:
+A class is YAML in the same shape as the example classes, which are a starting point. To adapt an
+example class, copy its file, change it, and apply the copy with `kubectl apply -f`. A class under
+a new name needs a new ClusterRole name too, so that the copy does not replace the example's role.
+
+The controller needs permission to make and read every kind a class names. Its ServiceAccount gets
+the rules of every ClusterRole labelled `fleet.chalkos.dev/aggregate-to-controller=true`, so a
+platform admin grants a class's kinds with such a role next to the class:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1

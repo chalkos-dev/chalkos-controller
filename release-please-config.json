@@ -24,7 +24,7 @@
         },
         {
           "type": "generic",
-          "path": "docs/concepts/provisioning.md"
+          "path": "docs/reference/helm-values.md"
         }
       ],
       "changelog-sections": [
