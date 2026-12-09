@@ -50,28 +50,33 @@ func evalRule(t *testing.T, rule string, vars map[string]any) bool {
 	return out.Value() == true
 }
 
-// A Provision names exactly one of poolRef and clusterRef, and replicas only with a poolRef.
+// A Provision names exactly one of poolRef and clusterRef, and replicas exactly with a poolRef.
 func TestProvisionRules(t *testing.T) {
 	one := markerRule(t, "provision_types.go", `,message="a Provision names exactly one of poolRef and clusterRef"`)
 	replicas := markerRule(t, "provision_types.go", `,message="replicas needs a poolRef`)
+	poolReplicas := markerRule(t, "provision_types.go", `,message="a Provision of a pool needs replicas`)
 	pool := map[string]any{"name": "workers"}
 	cluster := map[string]any{"name": "prod"}
 	for _, c := range []struct {
-		self      map[string]any
-		one, reps bool
+		self                    map[string]any
+		one, reps, poolReplicas bool
 	}{
-		{map[string]any{"poolRef": pool}, true, true},
-		{map[string]any{"poolRef": pool, "replicas": 3}, true, true},
-		{map[string]any{"clusterRef": cluster}, true, true},
-		{map[string]any{"clusterRef": cluster, "replicas": 1}, true, false},
-		{map[string]any{"poolRef": pool, "clusterRef": cluster}, false, true},
-		{map[string]any{}, false, true},
+		{map[string]any{"poolRef": pool}, true, true, false},
+		{map[string]any{"poolRef": pool, "replicas": 3}, true, true, true},
+		{map[string]any{"poolRef": pool, "replicas": 0}, true, true, true},
+		{map[string]any{"clusterRef": cluster}, true, true, true},
+		{map[string]any{"clusterRef": cluster, "replicas": 1}, true, false, true},
+		{map[string]any{"poolRef": pool, "clusterRef": cluster}, false, true, false},
+		{map[string]any{}, false, true, true},
 	} {
 		if got := evalRule(t, one, map[string]any{"self": c.self}); got != c.one {
 			t.Errorf("exactly-one rule on %v = %v, want %v", c.self, got, c.one)
 		}
 		if got := evalRule(t, replicas, map[string]any{"self": c.self}); got != c.reps {
 			t.Errorf("replicas rule on %v = %v, want %v", c.self, got, c.reps)
+		}
+		if got := evalRule(t, poolReplicas, map[string]any{"self": c.self}); got != c.poolReplicas {
+			t.Errorf("pool replicas rule on %v = %v, want %v", c.self, got, c.poolReplicas)
 		}
 	}
 }

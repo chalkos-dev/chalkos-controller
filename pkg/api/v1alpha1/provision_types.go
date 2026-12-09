@@ -151,6 +151,7 @@ type ProvisionClassList struct {
 // ProvisionSpec is a Provision's spec.
 // +kubebuilder:validation:XValidation:rule="has(self.poolRef) != has(self.clusterRef)",message="a Provision names exactly one of poolRef and clusterRef"
 // +kubebuilder:validation:XValidation:rule="has(self.poolRef) || !has(self.replicas)",message="replicas needs a poolRef: a Provision of a cluster makes no Machines"
+// +kubebuilder:validation:XValidation:rule="!has(self.poolRef) || has(self.replicas)",message="a Provision of a pool needs replicas, which /scale reads"
 // +kubebuilder:validation:XValidation:rule="has(self.poolRef) == has(oldSelf.poolRef) && (!has(self.poolRef) || self.poolRef == oldSelf.poolRef) && (!has(self.clusterRef) || self.clusterRef == oldSelf.clusterRef)",message="poolRef and clusterRef are immutable"
 type ProvisionSpec struct {
 	// ClassRef names the ProvisionClass.
@@ -163,7 +164,8 @@ type ProvisionSpec struct {
 	// balancer's.
 	// +optional
 	ClusterRef *fleetv1.LocalRef `json:"clusterRef,omitempty"`
-	// Replicas is how many members the Provision keeps; kubectl scale sets it.
+	// Replicas is how many members the Provision keeps; kubectl scale sets it. A Provision of a
+	// pool needs it, and one of a cluster has none.
 	// +kubebuilder:validation:Minimum=0
 	// +optional
 	Replicas *int32 `json:"replicas,omitempty"`
