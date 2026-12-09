@@ -1,0 +1,216 @@
+---
+title: "Provisioning"
+description: "How the chalkos controller makes the infrastructure of a cluster from ProvisionClasses and Provisions, and how to write a class"
+---
+
+# Provisioning
+
+A Provision asks the controller for infrastructure: virtual machines that join a MachinePool, or a
+load balancer in front of a cluster's API. A ProvisionClass says how that infrastructure is made.
+The controller renders the class's resource graph for each Provision, applies the objects it
+renders, and keeps them in step with the Provision's members. The graph also emits the Machines
+and Endpoints that stand for what it made, and the controller installs and runs those as it does
+hand-written ones.
+
+The controller comes with no classes. A platform admin writes them, or copies and adapts the two
+example classes in
+[`examples/classes`](https://github.com/chalkos-dev/chalkos-controller/tree/main/examples/classes)
+of the repository:
+
+- `kubevirt-node` makes a KubeVirt virtual machine per member, booted from a chalkos KVM image, and
+  the Machine of each.
+- `service-lb` makes a Service of type LoadBalancer in front of a pool, and the Endpoint of the
+  cluster's config with the address the load balancer got.
+
+The [KubeVirt guide](../guides/kubevirt.md) applies both, lists their values, and runs a cluster
+with them. The [API reference](../reference/api.md) lists the fields of ProvisionClass, Provision
+and Endpoint.
+
+## What a class is
+
+A ProvisionClass is cluster-scoped, and a platform admin writes it. It has three parts:
+
+- `schema`: the values a Provision may set, in KRO's SimpleSchema, such as
+  `cpu: "integer | default=2 minimum=1"`. A field is a type followed by its markers: `default`,
+  `required`, `minimum`, `maximum` and the others SimpleSchema knows.
+- `types`: custom types that `schema` names, such as a port with a name and a number.
+- `resources`: the graph. Each resource has an `id` and either a `template`, an object the class
+  makes, or an `externalRef`, objects it reads. `forEach`, `includeWhen` and `readyWhen` work as in
+  KRO.
+
+The controller evaluates the graph with KRO's engine, linked into the controller, so a management
+cluster needs no KRO installation. Templates hold `${…}` CEL expressions. They read the Provision
+under `schema`: its name under `schema.metadata.name`, its values with the class's defaults under
+`schema.spec`, and what the controller passes down under `schema.spec.chalkos`:
+
+| Field | Holds |
+|---|---|
+| `schema.spec.chalkos.cluster` | the Provision's Cluster: the one its pool names, or its `clusterRef` |
+| `schema.spec.chalkos.pool` | the Provision's MachinePool; empty for a Provision of a cluster |
+| `schema.spec.chalkos.members` | the members to render, each `{name: …}`; members being removed are left out |
+
+The key `chalkos` of `schema` and type names starting with `chalkos` are reserved.
+
+The controller compiles each class against the API server's discovery and holds it to these
+rules. A class whose graph compiles and keeps them is `Ready=True` with reason `Compiled` and the
+message "the graph compiles". A class that breaks one is `Ready=False` with reason
+`CompileFailed`, and the condition's message names the rule:
+
+- Every object is namespaced and lives in the Provision's namespace, so a template names no
+  namespace, and an `externalRef` reads in the Provision's namespace alone.
+- Each resource has a fixed `apiVersion` and `kind`.
+- A resource that makes Machines iterates `${schema.spec.chalkos.members}` with one `forEach`
+  variable and names each Machine after its member, `${m.name}`. The controller picks the member
+  names, so it knows which Machine belongs to which member.
+
+`omit()` leaves a field out of an object. A class uses it for optional fields, such as a
+StorageClass that falls back to the cluster's default when the value is empty:
+
+```yaml
+storageClassName: "${schema.spec.storageClass != '' ? schema.spec.storageClass : omit()}"
+```
+
+The controller applies each object with server-side apply, as field manager
+`fleet.chalkos.dev/provision/<provision>`, and labels it `fleet.chalkos.dev/provision=<provision>`.
+Machines and Endpoints also get the label `fleet.chalkos.dev/cluster=<cluster>`. An object whose
+resource is pending, because a value it reads is not there yet, stays as it is.
+
+## Classes and the kinds they make
+
+The controller needs permission to make and read every kind a class names. Each example class comes
+with a ClusterRole labelled `fleet.chalkos.dev/aggregate-to-controller: "true"` that grants the
+controller the class's kinds other than its own, such as KubeVirt's VMs and Services. A class you
+write needs such a role as well; [How to write a class](#how-to-write-a-class) describes these
+roles.
+
+A class applied before the API server serves its kinds, such as `kubevirt-node` before KubeVirt
+is installed, is `Ready=False` with reason `KindNotServed`. The controller compiles it again every
+`--retry-interval`, so the class turns `Ready` once KubeVirt's CRDs are installed:
+
+```console
+$ kubectl get provisionclass kubevirt-node -o jsonpath='{.status.conditions[?(@.type=="Ready")].reason}'
+KindNotServed
+$ kubectl get provisionclasses
+NAME            READY   PERMITTED   OUTPUTS        AGE
+kubevirt-node   True    True        ["Machine"]    12s
+service-lb      True    True        ["Endpoint"]   12s
+```
+
+`OUTPUTS` lists the kinds of `fleet.chalkos.dev` the class makes.
+
+## Provisions
+
+A Provision names its class in `classRef`, and either a MachinePool in `poolRef` or a Cluster in
+`clusterRef`. `values` are the class's values; the class's defaults fill in the rest, and a value
+the class's schema lacks is refused. `classRef`, `poolRef` and `clusterRef` are immutable.
+
+```console
+$ kubectl -n fleet-site get provisions
+NAME                 CLASS           POOL            REPLICAS   RUNNING   READY   AGE
+prod-api             service-lb                                           True    6m
+prod-control-plane   kubevirt-node   control-plane   1          1         True    6m
+prod-workers         kubevirt-node   workers         2          2         True    6m
+```
+
+`-o wide` adds the `CLUSTER` column, which a Provision of a cluster fills. `READY` is the `Ready`
+condition. Its reason says where a Provision is: `ClassNotReady`, `NoPool`, `ValuesInvalid`,
+`GraphFailed`, `Conflict`, `Pending`, `Removing`, `Joining` and, once every object is applied and
+every member runs, `Provisioned`. [Conditions](../reference/conditions.md#provision-ready) describes
+each. While members join, the message counts them:
+
+```console
+$ kubectl -n fleet-site get provision prod-workers -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}'
+1 of 2 members run
+```
+
+### Members and scaling
+
+A Provision of a pool keeps `replicas` members. Each member has a name `<provision>-<5 random
+characters>`, which its Machine and, in `kubevirt-node`, its VM take. A name is never used twice.
+`status.members` lists the members, oldest first, with their states: `Pending` until the Machine
+exists, `Joining` until it runs, `Running`, and `Removing` once it leaves.
+
+```console
+$ kubectl -n fleet-site scale provision prod-workers --replicas 3
+provision.fleet.chalkos.dev/prod-workers scaled
+```
+
+Scaling down removes the newest members.
+
+### Replacing a machine
+
+The annotation `fleet.chalkos.dev/replace=true` on a Machine of a Provision replaces it: a new
+member joins first, and the old one is removed once the new one runs.
+
+```console
+$ kubectl -n fleet-site annotate cmach prod-workers-7xk2p fleet.chalkos.dev/replace=true
+machine.fleet.chalkos.dev/prod-workers-7xk2p annotated
+```
+
+A Provision's Machine deleted by hand is replaced too. Its member goes `Removing`, its other
+objects are removed, and the replica count brings a new member. The Machine is not made again
+under its old name.
+
+### Removal order
+
+A member that leaves, and every object of a deleted Provision, is removed in order. Machines go
+first, because a Machine's finalizer runs its cluster's remove phase, which needs the machine's
+VM. The other objects follow by their place in the graph, the objects that read others before the
+objects they read. While objects are removed, the Provision's `Ready` reason is `Removing`. An
+Endpoint stays while its Cluster exists and is not being deleted, because the Cluster's nodes'
+config holds it, so deleting a `service-lb` Provision waits for its Cluster, and the `Removing`
+message says so.
+
+`paused: true` stops the controller from changing the Provision's members and objects.
+
+`status.inventory` lists the objects the Provision made, and `status.pending` the resources that
+wait. A pending resource's objects stay as they are, so a value that is briefly missing removes
+nothing. A deleted Provision is held by its finalizer until the controller has removed every object
+of its inventory.
+
+## How to write a class
+
+A class is YAML in the same shape as the example classes, which are a starting point. To adapt an
+example class, copy its file, change it, and apply the copy with `kubectl apply -f`. A class under
+a new name needs a new ClusterRole name too, so that the copy does not replace the example's role.
+
+The controller needs permission to make and read every kind a class names. Its ServiceAccount gets
+the rules of every ClusterRole labelled `fleet.chalkos.dev/aggregate-to-controller=true`, so a
+platform admin grants a class's kinds with such a role next to the class:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: chalkos-controller-class-metal-node
+  labels:
+    fleet.chalkos.dev/aggregate-to-controller: "true"
+rules:
+  - apiGroups: [metal3.io]
+    resources: [baremetalhosts]
+    verbs: [get, list, watch, create, update, patch, delete]
+```
+
+The controller checks with access reviews that it holds every verb it needs: `get`, `create`,
+`patch`, `update` and `delete` on a template's resource, and `get` and `list` on an externalRef's.
+With all of them, the class's `Permitted` condition is `True` with reason `Permitted` and the
+message "the controller may make and read every object the class names". Until then it is `False`
+with reason `NotPermitted`, and its message lists each missing verb as
+`<verb> <group>/<resource>`, with `core` for the core group:
+
+```console
+$ kubectl get provisionclass metal-node
+NAME         READY   PERMITTED   OUTPUTS       AGE
+metal-node   True    False       ["Machine"]   30s
+$ kubectl get provisionclass metal-node -o jsonpath='{.status.conditions[?(@.type=="Permitted")].message}'
+missing: get metal3.io/baremetalhosts, create metal3.io/baremetalhosts, patch metal3.io/baremetalhosts, update metal3.io/baremetalhosts, delete metal3.io/baremetalhosts (grant them with a ClusterRole labelled fleet.chalkos.dev/aggregate-to-controller=true)
+```
+
+The controller checks a class that is not permitted again every `--retry-interval`, so the class
+turns `Permitted` soon after the ClusterRole is applied. `Permitted` does not hold the class's
+Provisions back: until then, the API server refuses what the controller may not make, and those
+Provisions report `GraphFailed`.
+
+A class may be edited. The controller renders its Provisions again and applies the objects that
+changed. KubeVirt marks a running VM whose spec changed as `RestartRequired` and does not restart
+it, so a changed `kubevirt-node` takes effect on the VM's next restart.

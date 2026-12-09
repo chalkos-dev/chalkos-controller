@@ -11,14 +11,43 @@ docs_dir = "docs"
 site_dir = "site"
 nav = [
   { "Home" = "index.md" },
-  { "Install the controller" = "install.md" },
-  { "Kinds" = "kinds.md" },
-  { "Provisioning" = "provisioning.md" },
-  { "How the controller builds a cluster" = "clusters.md" },
-  { "How the controller keeps secrets and reaches nodes" = "nodes.md" },
-  { "How the controller runs changes on a cluster" = "runs.md" },
-  { "Operations" = "operations.md" },
-  { "API reference" = "reference/api.md" },
+  { "Get started" = [
+    { "Install" = "get-started/install.md" },
+    { "Quick start" = "get-started/quick-start.md" },
+  ] },
+  { "Concepts" = [
+    { "Kinds" = "concepts/kinds.md" },
+    { "Clusters" = "concepts/clusters.md" },
+    { "Machines" = "concepts/machines.md" },
+    { "Runs" = "concepts/runs.md" },
+    { "Operations" = "concepts/operations.md" },
+    { "Provisioning" = "concepts/provisioning.md" },
+    { "In depth" = [
+      { "Pause" = "concepts/pause.md" },
+      { "Lease" = "concepts/lease.md" },
+      { "Pinned images" = "concepts/pinned-images.md" },
+      { "Maintenance jobs" = "concepts/maintenance-jobs.md" },
+      { "Finish guards" = "concepts/finish-guards.md" },
+      { "Stale outputs" = "concepts/stale-outputs.md" },
+      { "Bootstrap clients" = "concepts/bootstrap-clients.md" },
+      { "Access" = "concepts/access.md" },
+    ] },
+  ] },
+  { "Guides" = [
+    { "KubeVirt" = "guides/kubevirt.md" },
+  ] },
+  { "Reference" = [
+    { "API" = "reference/api.md" },
+    { "Flags" = "reference/flags.md" },
+    { "Conditions" = "reference/conditions.md" },
+    { "Events" = "reference/events.md" },
+    { "Helm values" = "reference/helm-values.md" },
+  ] },
+  { "Contribute" = [
+    { "Develop" = "contribute/develop.md" },
+    { "Change the API" = "contribute/change-the-api.md" },
+    { "Releases" = "contribute/releases.md" },
+  ] },
 ]
 
 # The theme of the chalkos sites, chalkos.lib.docs.theme, which sets the logo, the palette, the

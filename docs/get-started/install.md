@@ -1,9 +1,9 @@
 ---
-title: "Install the controller"
-description: "How to install chalkos-controller from a release's install.yaml or its Helm chart, verify its image, and run a local build in kind"
+title: "Install"
+description: "How to install chalkos-controller from a release's install.yaml or its Helm chart, upgrade it, and verify the release"
 ---
 
-# Install the controller
+# Install
 
 Each release publishes the controller's image, `ghcr.io/chalkos-dev/chalkos-controller`, tagged
 with the release's version, the asset `install.yaml`, which installs everything the controller
@@ -46,10 +46,10 @@ controller and its CRDs in place.
 | Object | What it does |
 |---|---|
 | Namespace `chalkos-system` | Holds the controller. It enforces the restricted Pod Security Standard. |
-| The CRDs of `fleet.chalkos.dev` | The kinds that [Kinds](kinds.md) describes. |
+| The CRDs of `fleet.chalkos.dev` | The kinds that [Kinds](../concepts/kinds.md) describes. |
 | ServiceAccount, ClusterRole and ClusterRoleBinding `chalkos-controller` | The controller's rights. The ClusterRole covers the Leases of leader election and of the clusters' runs. |
-| ClusterRole and ClusterRoleBinding `chalkos-controller-provision` | What ProvisionClasses make. The ClusterRole has no rules of its own: it aggregates every ClusterRole labelled `fleet.chalkos.dev/aggregate-to-controller: "true"`, such as those of the [example classes](provisioning.md#how-to-apply-the-example-classes). |
-| ValidatingAdmissionPolicy and its binding `operations.fleet.chalkos.dev` | Lets a user create an Operation only of a kind RBAC grants them; [Who may run what](operations.md#who-may-run-what) describes it. |
+| ClusterRole and ClusterRoleBinding `chalkos-controller-provision` | What ProvisionClasses make. The ClusterRole has no rules of its own: it aggregates every ClusterRole labelled `fleet.chalkos.dev/aggregate-to-controller: "true"`, such as those of the [example classes](../concepts/provisioning.md#classes-and-the-kinds-they-make). |
+| ValidatingAdmissionPolicy and its binding `operations.fleet.chalkos.dev` | Lets a user create an Operation only of a kind RBAC grants them; [Access](../concepts/access.md#who-may-run-what) describes it. |
 | Deployment `chalkos-controller` | One replica with `--leader-elect`. It runs as the user 65532 on a read-only root filesystem, and serves its health and readiness probes on port 8081. |
 
 The image holds the static controller binary and the CA certificates, nothing else.
@@ -90,18 +90,8 @@ helm install chalkos-controller oci://ghcr.io/chalkos-dev/charts/chalkos-control
   --version 0.3.2 --namespace chalkos-system --set namespace.create=true # x-release-please-version
 ```
 
-These values change the Deployment; `helm show values` lists them all with their defaults:
-
-| Value | Default | What it does |
-|---|---|---|
-| `image.repository`, `image.tag`, `image.digest` | the release's image, by its tag and digest | The controller's image. Set `image.digest` to `""` to run an image by its tag alone. |
-| `image.pullPolicy` | Kubernetes' default | The container's `imagePullPolicy`. |
-| `leaderElect` | `true` | `--leader-elect`. Turn it off only for local development. |
-| `metrics.enabled`, `metrics.port` | `false`, `8080` | Serves the controller-runtime metrics on the port, over plain HTTP. |
-| `extraArgs` | `[]` | More flags of the controller, such as `--machine-concurrency=8`. |
-| `resources` | 100m CPU and 128Mi requested, 512Mi limit | The container's resources. |
-| `podSecurityContext`, `securityContext` | those of `install.yaml` | The pod's and the container's security contexts. |
-| `nodeSelector`, `tolerations`, `affinity` | none | Where the pod runs. |
+[Helm values](../reference/helm-values.md) lists the chart's values, such as `extraArgs` for more
+[flags](../reference/flags.md) of the controller.
 
 `helm upgrade` with a newer chart version upgrades the controller. Helm installs the CRDs from the
 chart's `crds/` directory on the first install but never upgrades them, so apply a newer release's
@@ -155,49 +145,3 @@ helm install chalkos-controller oci://ghcr.io/chalkos-dev/charts/chalkos-control
 The controller's binary has a CycloneDX SBOM. It is the release asset `chalkos-controller.cdx.json`
 and an attestation on the image's digest, which
 `cosign verify-attestation --type cyclonedx` finds.
-
-## Run a local build in kind
-
-`nix build .#image` builds the image as a Docker image archive, tagged with the version of
-`version.nix`. `kind load image-archive` loads it into a kind cluster's nodes:
-
-```sh
-nix build .#image
-kind load image-archive result
-kubectl apply -k config/default
-```
-
-`config/default` names the image by the same tag, such as
-`ghcr.io/chalkos-dev/chalkos-controller:v0.3.2`, so `kubectl apply -k config/default` runs the <!-- x-release-please-version -->
-loaded image. The Deployment pulls an image only when the node lacks it, so the kind node uses the
-loaded one rather than the release's.
-
-To run the image under another name or tag, set it in a kustomization of your own that builds on
-`config/default`. This one runs `localhost/chalkos-controller:dev`, an image you have tagged and
-loaded with docker:
-
-```yaml
-# dev/kustomization.yaml
-apiVersion: kustomize.config.k8s.io/v1beta1
-kind: Kustomization
-resources:
-  - ../config/default
-images:
-  - name: ghcr.io/chalkos-dev/chalkos-controller
-    newName: localhost/chalkos-controller
-    newTag: dev
-```
-
-```sh
-docker load -i result
-docker tag ghcr.io/chalkos-dev/chalkos-controller:v0.3.2 localhost/chalkos-controller:dev # x-release-please-version
-kind load docker-image localhost/chalkos-controller:dev
-kubectl apply -k dev
-```
-
-`nix build .#install` renders `install.yaml` as a release does: `result/install.yaml` names the
-image by its tag and the digest of the local archive, and `result/digest` holds the digest.
-`nix build .#chart` packages the chart the same way, as
-`result/chalkos-controller-<version>.tgz`. The chart in `charts/chalkos-controller` names the
-image by its tag alone, so `helm install chalkos-controller charts/chalkos-controller` runs a
-loaded image as `kubectl apply -k config/default` does.

@@ -1,0 +1,68 @@
+---
+title: "Pinned images"
+description: "How the chalkos controller pins each image of a Cluster to a digest, and how a moved tag reaches the nodes"
+---
+
+# Pinned images
+
+A pinned image is an image of a Cluster's `spec.images` that the controller has resolved to one
+digest. The controller upgrades nodes only to pinned digests, so a tag that moves in the registry
+changes no node until an operator asks for it.
+
+The Cluster reconciler resolves each image of
+the Cluster's `spec.images` once and pins the digest in its `status.images`; a reference by
+digest pins that digest. The controller reads the images, and computes the root hashes it compares
+and upgrades to, by the pinned digests:
+
+```yaml
+status:
+  images:
+    node-metal:
+      reference: registry.site.local/chalkos/node-metal:v1
+      digest: sha256:3f1c9a02d4b6…
+      resolvedAt: "2026-12-08T09:12:44Z"
+  conditions:
+    - type: ImagesPinned
+      status: "True"
+      reason: Pinned
+      message: each image is pinned to the digest its reference names
+```
+
+## When a tag moves
+
+The controller reads each tag again every `--observe-interval`. A tag that names another digest
+later does not move the nodes: the pin stays, the Cluster's `ImagesPinned` condition turns
+`False` with reason `TagMoved`, and the Cluster gets a `TagMoved` warning event:
+
+```text
+$ kubectl get cluster site -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="ImagesPinned")].message}'
+the tag registry.site.local/chalkos/node-metal:v1 of the image node-metal names sha256:9b2e4c7a1d05 now; the nodes keep sha256:3f1c9a02d4b6; annotate the Cluster with fleet.chalkos.dev/resolve-images to pin the new digests
+```
+
+## Moving the nodes to the new digest
+
+To move the nodes to the digest the tag names now, annotate the Cluster with
+`fleet.chalkos.dev/resolve-images`. The controller resolves every image again and pins what each
+reference names now. The annotation stays until every image is pinned, so an image whose registry
+does not answer is tried again every `--retry-interval`. Once all are pinned, the controller
+records an `ImagesResolved` event and removes the annotation. The new pins change the nodes'
+desired root hashes, and the next decision starts an upgrade:
+
+```text
+$ kubectl annotate cluster site -n fleet-site fleet.chalkos.dev/resolve-images=
+cluster.fleet.chalkos.dev/site annotated
+$ kubectl events -n fleet-site --for cluster.fleet.chalkos.dev/site
+LAST SEEN   TYPE      REASON           OBJECT         MESSAGE
+40m         Warning   TagMoved         Cluster/site   the tag registry.site.local/chalkos/node-metal:v1 of the image node-metal names sha256:9b2e4c7a1d05 now; …
+3s          Normal    ImagesResolved   Cluster/site   resolved the images again: node-metal sha256:9b2e4c7a1d05
+```
+
+A change of an image's reference in `spec.images` pins the new reference at once, without the
+annotation.
+
+## Before an image is pinned
+
+Until every image of the Cluster is pinned, as before the controller first reached the registry or
+after a reference changed to one it cannot read, `ImagesPinned` is `False` with reason
+`ImagesUnread`. The Cluster then sets `Progressing=False` with reason `ImagesNotPinned`, and the
+controller starts no run of it. A run that goes on is not stopped.

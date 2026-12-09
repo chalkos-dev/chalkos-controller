@@ -13,6 +13,10 @@
       "changelog-path": "CHANGELOG.md",
       "extra-files": [
         "version.nix",
+        {
+          "type": "generic",
+          "path": "README.md"
+        },
         "config/manager/manager.yaml",
         {
           "type": "generic",
@@ -20,11 +24,23 @@
         },
         {
           "type": "generic",
-          "path": "docs/install.md"
+          "path": "docs/get-started/install.md"
         },
         {
           "type": "generic",
-          "path": "docs/provisioning.md"
+          "path": "docs/get-started/quick-start.md"
+        },
+        {
+          "type": "generic",
+          "path": "docs/reference/helm-values.md"
+        },
+        {
+          "type": "generic",
+          "path": "docs/guides/kubevirt.md"
+        },
+        {
+          "type": "generic",
+          "path": "docs/contribute/develop.md"
         }
       ],
       "changelog-sections": [
