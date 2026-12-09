@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
@@ -101,4 +102,47 @@ func TestUnreleasingTakesTheMachinesBack(t *testing.T) {
 	eventually(t, unfinalized(t, ns, "n1"))
 	update(t, ns, "c", &v1.Cluster{}, func(c *v1.Cluster) { delete(c.Annotations, v1.AnnotationRelease) })
 	eventually(t, finalized(t, ns, "n1"))
+}
+
+// releasedCondition checks the Released condition of the Cluster c.
+func releasedCondition(t *testing.T, ns string, status metav1.ConditionStatus, reason string) func() error {
+	return func() error {
+		var c v1.Cluster
+		if err := get(t, ns, "c", &c); err != nil {
+			return err
+		}
+		return condition(c.Status.Conditions, v1.ConditionReleased, status, reason)
+	}
+}
+
+// A paused Cluster with the annotation is Released once no Machine holds the remove finalizer; one
+// that is not paused says NotPaused and goes on; without the annotation the condition goes.
+func TestTheReleasedCondition(t *testing.T) {
+	ns := namespace(t)
+	secrets := nodetest.Secrets(t, "c")
+	tag, _ := nodetest.Image(t, nodetest.RootHash)
+	// n1 runs the config and the image it is given, so no run starts once the cluster is unpaused.
+	n1 := nodetest.Delivered(t, secrets, "n1", version(t, restingDocs), tag, restingDocs)
+	installCluster(t, ns, tag, secrets, v1.MachineSettings{Address: n1.Addr}, true)
+	eventually(t, finalized(t, ns, "n1"))
+	releaseCluster(t, ns)
+	eventually(t, releasedCondition(t, ns, metav1.ConditionTrue, controllers.ReasonReleased))
+	if err := unfinalized(t, ns, "n1")(); err != nil {
+		t.Fatal(err)
+	}
+	update(t, ns, "c", &v1.Cluster{}, func(c *v1.Cluster) { c.Spec.Paused = false })
+	eventually(t, releasedCondition(t, ns, metav1.ConditionFalse, controllers.ReasonNotPaused))
+	atRest(t, ns)
+	eventually(t, finalized(t, ns, "n1"))
+	update(t, ns, "c", &v1.Cluster{}, func(c *v1.Cluster) { c.Spec.Paused = true; delete(c.Annotations, v1.AnnotationRelease) })
+	eventually(t, func() error {
+		var c v1.Cluster
+		if err := get(t, ns, "c", &c); err != nil {
+			return err
+		}
+		if meta.FindStatusCondition(c.Status.Conditions, v1.ConditionReleased) != nil {
+			return fmt.Errorf("conditions %+v", c.Status.Conditions)
+		}
+		return nil
+	})
 }

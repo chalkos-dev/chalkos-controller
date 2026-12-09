@@ -26,3 +26,35 @@ func TestReleased(t *testing.T) {
 		}
 	}
 }
+
+func TestReleaseStatus(t *testing.T) {
+	annotated := metav1.ObjectMeta{Annotations: map[string]string{v1.AnnotationRelease: "true"}}
+	for _, c := range []struct {
+		name    string
+		c       v1.Cluster
+		holding []string
+		reason  string
+		stop    bool
+	}{
+		{"no annotation", v1.Cluster{Spec: v1.ClusterSpec{Paused: true}}, nil, "", false},
+		{"not paused", v1.Cluster{ObjectMeta: annotated}, []string{"n1"}, ReasonNotPaused, false},
+		{"holding", v1.Cluster{ObjectMeta: annotated, Spec: v1.ClusterSpec{Paused: true}}, []string{"n1", "w3"}, ReasonReleasing, true},
+		{"released", v1.Cluster{ObjectMeta: annotated, Spec: v1.ClusterSpec{Paused: true}}, nil, ReasonReleased, true},
+	} {
+		cond, stop := releaseStatus(&c.c, c.holding)
+		reason := ""
+		if cond != nil {
+			reason = cond.Reason
+			want := metav1.ConditionFalse
+			if reason == ReasonReleased {
+				want = metav1.ConditionTrue
+			}
+			if cond.Status != want || cond.Type != v1.ConditionReleased {
+				t.Errorf("%s: condition %+v", c.name, cond)
+			}
+		}
+		if reason != c.reason || stop != c.stop {
+			t.Errorf("%s: reason %q, stop %v", c.name, reason, stop)
+		}
+	}
+}
