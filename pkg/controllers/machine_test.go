@@ -37,7 +37,7 @@ func machine(t *testing.T, ns, name string, check func(m *v1.Machine) error) err
 }
 
 // TestObserveAnInstalledNode reads an installed node into its Machine: the image it runs, its
-// certificate's expiry, and UpToDate unknown while the node reports no running config.
+// certificate's expiry and renewal time, and UpToDate unknown while the node reports no running config.
 func TestObserveAnInstalledNode(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
@@ -50,7 +50,8 @@ func TestObserveAnInstalledNode(t *testing.T) {
 	eventually(t, func() error {
 		return machine(t, ns, "n1", func(m *v1.Machine) error {
 			if m.Status.Phase != v1.MachineRunning || m.Status.OS == nil || m.Status.OS.RootHash != nodetest.RootHash ||
-				m.Status.OS.CertificateNotAfter == nil || !m.Status.OS.CertificateNotAfter.After(time.Now()) {
+				m.Status.OS.CertificateNotAfter == nil || !m.Status.OS.CertificateNotAfter.After(time.Now()) ||
+				m.Status.OS.CertificateRenewAt == nil || !m.Status.OS.CertificateRenewAt.Before(m.Status.OS.CertificateNotAfter) {
 				return fmt.Errorf("status = %+v, os %+v", m.Status, m.Status.OS)
 			}
 			if err := condition(m.Status.Conditions, v1.ConditionInstalled, metav1.ConditionTrue, controllers.ReasonInstalled); err != nil {

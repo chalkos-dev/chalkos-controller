@@ -467,11 +467,7 @@ func (r *MachineReconciler) observed(ctx context.Context, machine *v1.Machine, o
 		}
 		mos := m.Status.OS
 		mos.RootHash, mos.StagedRootHash, mos.TrustGeneration = o.RootHash, o.StagedRootHash, int64(o.TrustGeneration)
-		mos.CertificateNotAfter = nil
-		if !o.CertificateNotAfter.IsZero() {
-			t := metav1.NewTime(o.CertificateNotAfter).Rfc3339Copy()
-			mos.CertificateNotAfter = &t
-		}
+		mos.CertificateNotAfter, mos.CertificateRenewAt = timeOrNil(o.CertificateNotAfter), timeOrNil(o.CertificateRenewAt)
 		if m.Status.Config == nil {
 			m.Status.Config = &v1.MachineConfigVersions{}
 		}
@@ -518,4 +514,13 @@ func setMachineStatus(ctx context.Context, c client.Client, key client.ObjectKey
 // condition sets a condition of the Machine at its generation.
 func condition(m *v1.Machine, typ string, status metav1.ConditionStatus, reason, msg string) {
 	meta.SetStatusCondition(&m.Status.Conditions, metav1.Condition{Type: typ, Status: status, Reason: reason, Message: msg, ObservedGeneration: m.Generation})
+}
+
+// timeOrNil is t to the second for a Machine's status, nil when t is zero.
+func timeOrNil(t time.Time) *metav1.Time {
+	if t.IsZero() {
+		return nil
+	}
+	mt := metav1.NewTime(t).Rfc3339Copy()
+	return &mt
 }
