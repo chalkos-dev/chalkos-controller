@@ -1,0 +1,295 @@
+package controllers_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	corev1 "k8s.io/api/core/v1"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	utilrand "k8s.io/apimachinery/pkg/util/rand"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
+	"github.com/chalkos-dev/chalkos-controller/pkg/controllers"
+	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
+)
+
+func jsonOf(t *testing.T, v any) *apiextensionsv1.JSON {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &apiextensionsv1.JSON{Raw: raw}
+}
+
+// vmClass stands for kubevirt-node with ConfigMaps for VMs: a ConfigMap per member, the
+// members' Pods by the pool label, and a Machine per member with its Pod's address.
+func vmClass(t *testing.T, name string) *api.ProvisionClass {
+	members := []map[string]string{{"m": "${schema.spec.chalkos.members}"}}
+	return &api.ProvisionClass{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: api.ProvisionClassSpec{
+		Schema: jsonOf(t, map[string]any{"size": "string | default=small"}),
+		Resources: []api.ProvisionResource{
+			{ID: "vms", ForEach: members, Template: jsonOf(t, map[string]any{"apiVersion": "v1", "kind": "ConfigMap",
+				"metadata": map[string]any{"name": "${m.name}"}, "data": map[string]any{"size": "${schema.spec.size}"}})},
+			{ID: "pods", ExternalRef: &api.ExternalRef{APIVersion: "v1", Kind: "Pod", Metadata: api.ExternalRefMetadata{
+				Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"fleet.chalkos.dev/pool": "${schema.spec.chalkos.pool}"}}}}},
+			{ID: "machines", ForEach: members, Template: jsonOf(t, map[string]any{
+				"apiVersion": "fleet.chalkos.dev/v1alpha1", "kind": "Machine", "metadata": map[string]any{"name": "${m.name}"},
+				"spec": map[string]any{
+					"clusterRef": map[string]any{"name": "${schema.spec.chalkos.cluster}"},
+					"poolRef":    map[string]any{"name": "${schema.spec.chalkos.pool}"},
+					"address":    "${pods.filter(p, 'fleet.chalkos.dev/machine' in p.metadata.labels && p.metadata.labels['fleet.chalkos.dev/machine'] == m.name)[0].status.podIP}",
+				}})},
+		}}}
+}
+
+// classReady waits for the class's Ready condition.
+func classReady(t *testing.T, name string, status metav1.ConditionStatus, reason, msg string) *api.ProvisionClass {
+	t.Helper()
+	var c api.ProvisionClass
+	eventually(t, func() error {
+		if err := get(t, "", name, &c); err != nil {
+			return err
+		}
+		return ready(c.Status.Conditions, status, reason, msg)
+	})
+	return &c
+}
+
+// A class that compiles is Ready and Permitted, and lists the kinds of fleet.chalkos.dev it
+// makes; one that names a namespace is not Ready.
+func TestProvisionClassStatus(t *testing.T) {
+	suffix := utilrand.String(5)
+	good, bad := vmClass(t, "vm-"+suffix), vmClass(t, "bad-"+suffix)
+	bad.Spec.Resources[0].Template = jsonOf(t, map[string]any{"apiVersion": "v1", "kind": "ConfigMap",
+		"metadata": map[string]any{"name": "x", "namespace": "kube-system"}})
+	create(t, "", good, bad)
+	c := classReady(t, good.Name, metav1.ConditionTrue, controllers.ReasonCompiled, "")
+	if !meta.IsStatusConditionTrue(c.Status.Conditions, api.ConditionPermitted) || !slices.Equal(c.Status.Outputs, []string{"Machine"}) {
+		t.Errorf("conditions %+v, outputs %v", c.Status.Conditions, c.Status.Outputs)
+	}
+	classReady(t, bad.Name, metav1.ConditionFalse, controllers.ReasonCompileFailed,
+		"resource vms names a namespace; every object is in the Provision's namespace")
+}
+
+// A class of a kind the API server does not serve yet waits for it, and is Ready once its CRD is
+// installed.
+func TestProvisionClassWaitsForItsKind(t *testing.T) {
+	group := utilrand.String(5) + ".example.com"
+	class := &api.ProvisionClass{ObjectMeta: metav1.ObjectMeta{Name: "widgets-" + group}, Spec: api.ProvisionClassSpec{
+		Resources: []api.ProvisionResource{{ID: "w", Template: jsonOf(t, map[string]any{"apiVersion": group + "/v1", "kind": "Widget",
+			"metadata": map[string]any{"name": "${schema.metadata.name}"}})}}}}
+	create(t, "", class)
+	classReady(t, class.Name, metav1.ConditionFalse, controllers.ReasonKindNotServed, "")
+	crd := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition",
+		"metadata": map[string]any{"name": "widgets." + group},
+		"spec": map[string]any{"group": group, "scope": "Namespaced",
+			"names": map[string]any{"plural": "widgets", "singular": "widget", "kind": "Widget", "listKind": "WidgetList"},
+			"versions": []any{map[string]any{"name": "v1", "served": true, "storage": true,
+				"schema": map[string]any{"openAPIV3Schema": map[string]any{"type": "object", "x-kubernetes-preserve-unknown-fields": true}}}}},
+	}}
+	create(t, "", crd)
+	classReady(t, class.Name, metav1.ConditionTrue, controllers.ReasonCompiled, "")
+}
+
+// launcher creates the running Pod that stands for a member's virt-launcher.
+func launcher(t *testing.T, ns, member, ip string) {
+	t.Helper()
+	p := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: member + "-launcher",
+		Labels: map[string]string{"fleet.chalkos.dev/pool": "p", "fleet.chalkos.dev/machine": member}},
+		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "c", Image: "x"}}}}
+	create(t, ns, p)
+	p.Status = corev1.PodStatus{Phase: corev1.PodRunning, PodIP: ip}
+	if err := k8sClient.Status().Update(t.Context(), p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// members waits for the Provision's n members and returns them.
+func members(t *testing.T, ns, name string, n int) []api.ProvisionMember {
+	t.Helper()
+	var p api.Provision
+	eventually(t, func() error {
+		if err := get(t, ns, name, &p); err != nil {
+			return err
+		}
+		if len(p.Status.Members) != n {
+			return fmt.Errorf("members = %+v", p.Status.Members)
+		}
+		return nil
+	})
+	return p.Status.Members
+}
+
+// gone waits until none of the objects exists.
+func gone(t *testing.T, ns string, objs map[string]client.Object) {
+	t.Helper()
+	eventually(t, func() error {
+		for name, o := range objs {
+			if err := get(t, ns, name, o); !apierrors.IsNotFound(err) {
+				return fmt.Errorf("%T %s: %v", o, name, err)
+			}
+		}
+		return nil
+	})
+}
+
+// A Provision of a pool keeps its replicas as Machines with their Pods' addresses; scaled in, it
+// removes the newest member's Machine and VM; deleted, it removes everything.
+func TestProvisionOfAPool(t *testing.T) {
+	ns := namespace(t)
+	class := vmClass(t, "vm-"+ns)
+	two := int32(2)
+	create(t, "", class)
+	create(t, ns, clusterObj("c"), machineConfig("a", secretDoc("a")), machineConfig("c", secretDoc("c")), pool("p", nil),
+		&api.Provision{ObjectMeta: metav1.ObjectMeta{Name: "w"}, Spec: api.ProvisionSpec{
+			ClassRef: v1.LocalRef{Name: class.Name}, PoolRef: &v1.LocalRef{Name: "p"}, Replicas: &two}})
+	ms := members(t, ns, "w", 2)
+	for i, m := range ms {
+		if !strings.HasPrefix(m.Name, "w-") {
+			t.Fatalf("member name %s", m.Name)
+		}
+		launcher(t, ns, m.Name, fmt.Sprintf("10.244.0.%d", i+10))
+	}
+	for i, m := range ms {
+		eventually(t, func() error {
+			var machine v1.Machine
+			if err := get(t, ns, m.Name, &machine); err != nil {
+				return err
+			}
+			if want := fmt.Sprintf("10.244.0.%d", i+10); machine.Spec.Address != want || machine.Labels[api.LabelProvision] != "w" ||
+				machine.Labels[v1.LabelCluster] != "c" {
+				return fmt.Errorf("Machine %s: address %q, labels %v", m.Name, machine.Spec.Address, machine.Labels)
+			}
+			return nil
+		})
+	}
+	var p api.Provision
+	eventually(t, func() error {
+		if err := get(t, ns, "w", &p); err != nil {
+			return err
+		}
+		if len(p.Status.Inventory) != 4 || p.Status.Replicas != 2 {
+			return fmt.Errorf("inventory %+v, replicas %d", p.Status.Inventory, p.Status.Replicas)
+		}
+		return ready(p.Status.Conditions, metav1.ConditionFalse, controllers.ReasonJoining, "0 of 2 members run")
+	})
+
+	one := int32(1)
+	update(t, ns, "w", &api.Provision{}, func(p *api.Provision) { p.Spec.Replicas = &one })
+	gone(t, ns, map[string]client.Object{ms[1].Name: &v1.Machine{}})
+	gone(t, ns, map[string]client.Object{ms[1].Name: &corev1.ConfigMap{}})
+	members(t, ns, "w", 1)
+
+	if err := k8sClient.Delete(t.Context(), &api.Provision{ObjectMeta: metav1.ObjectMeta{Name: "w", Namespace: ns}}); err != nil {
+		t.Fatal(err)
+	}
+	gone(t, ns, map[string]client.Object{"w": &api.Provision{}})
+	gone(t, ns, map[string]client.Object{ms[0].Name: &v1.Machine{}})
+	gone(t, ns, map[string]client.Object{ms[0].Name: &corev1.ConfigMap{}})
+}
+
+// lbClass stands for service-lb: a Service of type LoadBalancer and an Endpoint with its address.
+func lbClass(t *testing.T, name string) *api.ProvisionClass {
+	return &api.ProvisionClass{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: api.ProvisionClassSpec{
+		Schema: jsonOf(t, map[string]any{"endpoint": "string | required=true"}),
+		Resources: []api.ProvisionResource{
+			{ID: "svc", Template: jsonOf(t, map[string]any{"apiVersion": "v1", "kind": "Service",
+				"metadata": map[string]any{"name": "${schema.metadata.name}"},
+				"spec":     map[string]any{"type": "LoadBalancer", "ports": []any{map[string]any{"name": "apiserver", "port": 6443}}}})},
+			{ID: "endpoint", Template: jsonOf(t, map[string]any{"apiVersion": "fleet.chalkos.dev/v1alpha1", "kind": "Endpoint",
+				"metadata": map[string]any{"name": "${schema.metadata.name}"},
+				"spec": map[string]any{"clusterRef": map[string]any{"name": "${schema.spec.chalkos.cluster}"},
+					"name": "${schema.spec.endpoint}", "addresses": []any{"${svc.status.loadBalancer.ingress[0].ip}"},
+					"ports": []any{map[string]any{"name": "apiserver", "port": 6443}}}})},
+		}}}
+}
+
+// A Provision of a cluster waits for its load balancer's address, then makes the Endpoint with
+// it; deleted, it keeps the Endpoint while the Cluster exists.
+func TestProvisionOfAnEndpoint(t *testing.T) {
+	ns := namespace(t)
+	class := lbClass(t, "lb-"+ns)
+	create(t, "", class)
+	create(t, ns, clusterObj("c"), &api.Provision{ObjectMeta: metav1.ObjectMeta{Name: "c-api"}, Spec: api.ProvisionSpec{
+		ClassRef: v1.LocalRef{Name: class.Name}, ClusterRef: &v1.LocalRef{Name: "c"},
+		Values: jsonOf(t, map[string]any{"endpoint": "api"})}})
+	var svc corev1.Service
+	eventually(t, func() error { return get(t, ns, "c-api", &svc) })
+	eventually(t, func() error {
+		var p api.Provision
+		if err := get(t, ns, "c-api", &p); err != nil {
+			return err
+		}
+		if !slices.Equal(p.Status.Pending, []string{"endpoint"}) {
+			return fmt.Errorf("pending %v", p.Status.Pending)
+		}
+		return ready(p.Status.Conditions, metav1.ConditionFalse, controllers.ReasonPending, "waiting for endpoint")
+	})
+	svc.Status.LoadBalancer.Ingress = []corev1.LoadBalancerIngress{{IP: "172.18.255.10"}}
+	if err := k8sClient.Status().Update(t.Context(), &svc); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() error {
+		var e v1.Endpoint
+		if err := get(t, ns, "c-api", &e); err != nil {
+			return err
+		}
+		if !slices.Equal(e.Spec.Addresses, []string{"172.18.255.10"}) || e.Spec.Name != "api" || e.Labels[v1.LabelCluster] != "c" {
+			return fmt.Errorf("Endpoint %+v, labels %v", e.Spec, e.Labels)
+		}
+		var p api.Provision
+		if err := get(t, ns, "c-api", &p); err != nil {
+			return err
+		}
+		return ready(p.Status.Conditions, metav1.ConditionTrue, controllers.ReasonProvisioned, "")
+	})
+
+	if err := k8sClient.Delete(t.Context(), &api.Provision{ObjectMeta: metav1.ObjectMeta{Name: "c-api", Namespace: ns}}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() error {
+		var p api.Provision
+		if err := get(t, ns, "c-api", &p); err != nil {
+			return err
+		}
+		return ready(p.Status.Conditions, metav1.ConditionFalse, controllers.ReasonRemoving,
+			"removing 2 objects; Endpoint c-api is part of Cluster c's config; delete the Cluster first")
+	})
+	if err := k8sClient.Delete(t.Context(), &v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: ns}}); err != nil {
+		t.Fatal(err)
+	}
+	gone(t, ns, map[string]client.Object{"c-api": &api.Provision{}})
+	gone(t, ns, map[string]client.Object{"c-api": &v1.Endpoint{}})
+}
+
+// A Provision of a class that is not Ready waits for it.
+func TestProvisionWaitsForItsClass(t *testing.T) {
+	ns := namespace(t)
+	create(t, ns, &api.Provision{ObjectMeta: metav1.ObjectMeta{Name: "x"}, Spec: api.ProvisionSpec{
+		ClassRef: v1.LocalRef{Name: "missing-" + ns}, ClusterRef: &v1.LocalRef{Name: "c"}}})
+	eventually(t, func() error {
+		var p api.Provision
+		if err := get(t, ns, "x", &p); err != nil {
+			return err
+		}
+		return ready(p.Status.Conditions, metav1.ConditionFalse, controllers.ReasonClassNotReady, "")
+	})
+	create(t, "", lbClass(t, "missing-"+ns))
+	eventually(t, func() error {
+		var p api.Provision
+		if err := get(t, ns, "x", &p); err != nil {
+			return err
+		}
+		return ready(p.Status.Conditions, metav1.ConditionFalse, controllers.ReasonValuesInvalid, "")
+	})
+}

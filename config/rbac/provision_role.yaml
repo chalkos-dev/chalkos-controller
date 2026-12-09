@@ -1,0 +1,25 @@
+# What ProvisionClasses make and read. The controller's ServiceAccount gets every rule of a
+# ClusterRole labelled fleet.chalkos.dev/aggregate-to-controller=true: a platform admin grants a
+# class's kinds that way, and the class's Permitted condition names what is missing.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: chalkos-controller-provision
+aggregationRule:
+  clusterRoleSelectors:
+    - matchLabels:
+        fleet.chalkos.dev/aggregate-to-controller: "true"
+rules: []
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: chalkos-controller-provision
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: chalkos-controller-provision
+subjects:
+  - kind: ServiceAccount
+    name: chalkos-controller
+    namespace: chalkos-system
