@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/source"
 
+	"github.com/chalkos-dev/chalkos/pkg/clustersecrets"
 	"github.com/chalkos-dev/chalkos/pkg/config"
 	"github.com/chalkos-dev/chalkos/pkg/fleet"
 	"github.com/chalkos-dev/chalkos/pkg/fleet/kube"
@@ -30,6 +32,7 @@ import (
 	"github.com/chalkos-dev/chalkos/pkg/sdk/deliver"
 	"github.com/chalkos-dev/chalkos/pkg/sdk/engine"
 	enginekube "github.com/chalkos-dev/chalkos/pkg/sdk/engine/kube"
+	"github.com/chalkos-dev/chalkos/pkg/sdk/runsetup"
 	"github.com/chalkos-dev/chalkos/pkg/sdk/secretsource"
 	secretsourcekube "github.com/chalkos-dev/chalkos/pkg/sdk/secretsource/kube"
 	"github.com/chalkos-dev/chalkos/pkg/strs"
@@ -120,6 +123,10 @@ type ClusterReconciler struct {
 	ended chan event.GenericEvent
 	// read is when the reconciler last read the tags of each Cluster's images.
 	read sync.Map
+	// maintained is when each Cluster's last maintenance job of each kind ended without an
+	// error, a map[engine.Kind]time.Time by its key. It lives in memory: after a restart, the
+	// pending revocations run again at once.
+	maintained sync.Map
 }
 
 // SetupWithManager registers the reconciler. It runs for a Cluster when its spec or annotations
@@ -143,12 +150,29 @@ func (r *ClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 }
 
 // JobEnded reconciles the cluster of a job that ended at once: the run manager's Ended. A full
-// queue drops it, and the cluster's resync reconciles it later.
-func (r *ClusterReconciler) JobEnded(key client.ObjectKey, _ runs.Job, _ error) {
+// queue drops it, and the cluster's resync reconciles it later. It notes when a maintenance job
+// ended without an error.
+func (r *ClusterReconciler) JobEnded(key client.ObjectKey, job runs.Job, err error) {
+	if err == nil && (job.Kind == runs.KindRenew || job.Kind == runs.KindRevocations) {
+		m := maps.Clone(r.maintainedOf(key))
+		if m == nil {
+			m = map[engine.Kind]time.Time{}
+		}
+		m[job.Kind] = time.Now()
+		r.maintained.Store(key, m)
+	}
 	select {
 	case r.ended <- event.GenericEvent{Object: &v1.Cluster{ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name}}}:
 	default:
 	}
+}
+
+// maintainedOf is when the cluster key's last maintenance job of each kind ended without an
+// error.
+func (r *ClusterReconciler) maintainedOf(key client.ObjectKey) map[engine.Kind]time.Time {
+	m, _ := r.maintained.Load(key)
+	at, _ := m.(map[engine.Kind]time.Time)
+	return at
 }
 
 // observedPredicate passes a change of what the controller read of a Machine's node: the config
@@ -265,8 +289,11 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			if m.Status.Config != nil {
 				rm.Config = m.Status.Config.Running
 			}
-			if m.Status.OS != nil {
-				rm.Image = m.Status.OS.RootHash
+			if mos := m.Status.OS; mos != nil {
+				rm.Image = mos.RootHash
+				if mos.CertificateRenewAt != nil {
+					rm.RenewAt = mos.CertificateRenewAt.Time
+				}
 			}
 			rm.Observed = r.Observations.At(client.ObjectKeyFromObject(m), rm.Config, rm.Image)
 		}
@@ -365,7 +392,7 @@ func (r *ClusterReconciler) trust(ctx context.Context, c *v1.Cluster, st stored)
 func (r *ClusterReconciler) decide(ctx context.Context, c *v1.Cluster, dc *deliver.Cluster, members []runs.Member) (time.Duration, error) {
 	key := client.ObjectKeyFromObject(c)
 	s := runs.State{Paused: c.Spec.Paused, Members: members, Target: runs.TargetOf(members),
-		Abandoned: c.Annotations[AnnotationAbandonRun], Now: time.Now(), RetryAfter: r.RetryAfter}
+		Abandoned: c.Annotations[AnnotationAbandonRun], Now: time.Now(), RetryAfter: r.RetryAfter, Maintained: r.maintainedOf(key)}
 	// The record past the cache: the one a job that just ended saved last.
 	var now v1.Cluster
 	if err := r.SecretReader.Get(ctx, key, &now); err != nil {
@@ -393,8 +420,17 @@ func (r *ClusterReconciler) decide(ctx context.Context, c *v1.Cluster, dc *deliv
 		queued = append(queued, ops.OpOf(&opList.Items[i]))
 	}
 	s.Queued = ops.Queued(queued, c.Name)
-	var initialized metav1.Condition
-	s.BringUp, initialized = r.bringUp(ctx, c, dc)
+	var (
+		initialized metav1.Condition
+		secrets     *clustersecrets.Secrets
+	)
+	s.BringUp, secrets, initialized = r.bringUp(ctx, c, dc)
+	if secrets != nil {
+		for _, p := range secrets.PendingRevocations {
+			s.Pending = append(s.Pending, p.Name)
+		}
+		s.Renews = (&runsetup.Setup{Cluster: dc, Secrets: secrets}).Renews()
+	}
 	// An unknown desired value changes the target, which would stop a run that is not stale, or
 	// start one for a node whose image or config may not drift at all. A queued Operation stops
 	// the run all the same.
@@ -459,26 +495,28 @@ func attemptOf(at time.Time, err error) *runs.Attempt {
 }
 
 // bringUp reports whether the cluster's images declare a bootstrap the secrets store does not
-// record, and the Initialized condition that says so.
-func (r *ClusterReconciler) bringUp(ctx context.Context, c *v1.Cluster, dc *deliver.Cluster) (bool, metav1.Condition) {
+// record, and the Initialized condition that says so. It returns the store's secrets too; nil when
+// it could not read them.
+func (r *ClusterReconciler) bringUp(ctx context.Context, c *v1.Cluster, dc *deliver.Cluster) (bool, *clustersecrets.Secrets, metav1.Condition) {
 	cond := func(status metav1.ConditionStatus, reason, msg string) metav1.Condition {
 		return metav1.Condition{Type: v1.ConditionInitialized, Status: status, Reason: reason, Message: msg}
 	}
 	store, err := secretsourcekube.LoadStore(ctx, r.SecretReader, c)
 	if err != nil {
-		return false, cond(metav1.ConditionUnknown, ReasonNoSecrets, err.Error())
+		return false, nil, cond(metav1.ConditionUnknown, ReasonNoSecrets, err.Error())
 	}
+	secrets := &store.Secrets
 	if i := store.Secrets.Initialized; i != nil {
-		return false, cond(metav1.ConditionTrue, "Bootstrapped", fmt.Sprintf("the cluster %s was bootstrapped at %s", i.ID, i.At.UTC().Format(time.RFC3339)))
+		return false, secrets, cond(metav1.ConditionTrue, "Bootstrapped", fmt.Sprintf("the cluster %s was bootstrapped at %s", i.ID, i.At.UTC().Format(time.RFC3339)))
 	}
 	b, err := dc.Bundle()
 	if err != nil {
-		return false, cond(metav1.ConditionUnknown, ReasonImagesUnread, err.Error())
+		return false, secrets, cond(metav1.ConditionUnknown, ReasonImagesUnread, err.Error())
 	}
 	if b == nil || b.Descriptor == nil || b.Descriptor.Bootstrap == nil {
-		return false, cond(metav1.ConditionTrue, "NoBootstrap", "the cluster's images declare no bootstrap")
+		return false, secrets, cond(metav1.ConditionTrue, "NoBootstrap", "the cluster's images declare no bootstrap")
 	}
-	return true, cond(metav1.ConditionFalse, "NotBootstrapped", "the cluster's images declare a bootstrap, which the secrets store does not record yet")
+	return true, secrets, cond(metav1.ConditionFalse, "NotBootstrapped", "the cluster's images declare a bootstrap, which the secrets store does not record yet")
 }
 
 // runConditions sets the conditions of the Cluster at its generation and patches its status.

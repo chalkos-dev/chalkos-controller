@@ -169,6 +169,40 @@ func TestExecuteStopsAtASafePointAndResumes(t *testing.T) {
 	})
 }
 
+// A renewal job takes a token over every node and gives the job's nodes a new node certificate.
+func TestExecuteRenews(t *testing.T) {
+	testwait.Bubble(t, func(t *testing.T) {
+		l := newLab(t)
+		secrets := nodetest.Secrets(t, "lab")
+		l.env.Secrets = &secrets
+		if _, err := runs.Execute(t.Context(), l.env, runs.Job{Kind: runs.KindRenew, Nodes: []string{"n1"}, All: []string{"n1", "n2"}}); err != nil {
+			t.Fatal(err)
+		}
+		renewed := func(n string) bool {
+			return slices.ContainsFunc(l.sim.Events(), func(e string) bool { return strings.Contains(e, n) && strings.Contains(e, "node certificate") })
+		}
+		if !renewed("n1") || renewed("n2") {
+			t.Fatalf("renewals: %q", l.sim.Events())
+		}
+	})
+}
+
+// A job of pending revocations takes a token and runs nothing else.
+func TestExecuteRunsPendingRevocations(t *testing.T) {
+	testwait.Bubble(t, func(t *testing.T) {
+		l := newLab(t)
+		if _, err := runs.Execute(t.Context(), l.env, runs.Job{Kind: runs.KindRevocations, All: []string{"n1", "n2"}}); err != nil {
+			t.Fatal(err)
+		}
+		if got := versions(l); !slices.Equal(got, []string{"v0", "v0"}) {
+			t.Errorf("versions %q", got)
+		}
+		if rec, _, err := l.store.Load(t.Context()); err != nil || rec == nil || rec.Fence.Generation != 1 || rec.ID != "" {
+			t.Errorf("record %+v, %v", rec, err)
+		}
+	})
+}
+
 // upgradeLab is a job's environment over simulated nodes n1 and n2 of the cluster lab, whose pool
 // names an image in a registry of another root hash than the one they run, and whose config is
 // the documents docs. It returns the image's reference by digest.

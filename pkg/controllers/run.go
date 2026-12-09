@@ -22,6 +22,7 @@ import (
 	"github.com/chalkos-dev/chalkos/pkg/sdk/deliver"
 	"github.com/chalkos-dev/chalkos/pkg/sdk/engine"
 	enginekube "github.com/chalkos-dev/chalkos/pkg/sdk/engine/kube"
+	"github.com/chalkos-dev/chalkos/pkg/strs"
 
 	"github.com/chalkos-dev/chalkos-controller/pkg/node"
 	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
@@ -103,23 +104,31 @@ func (x *Runner) Execute(ctx context.Context, key client.ObjectKey, job runs.Job
 		x.Recorder.Eventf(&c, nil, corev1.EventTypeNormal, "RunResumed", "Run", "resuming run %s (%s) of %d nodes", job.Resume.ID, job.Kind, len(job.Resume.Inputs.Nodes))
 	case job.Kind == "":
 		x.Recorder.Eventf(&c, nil, corev1.EventTypeNormal, "RunStarted", "Run", "bringing the cluster up")
+	case job.Kind == runs.KindRenew:
+		x.Recorder.Eventf(&c, nil, corev1.EventTypeNormal, "RunStarted", "Run", "renewing the node certificates of %s", strs.And(job.Nodes))
+	case job.Kind == runs.KindRevocations:
+		x.Recorder.Eventf(&c, nil, corev1.EventTypeNormal, "RunStarted", "Run", "running the pending revocations")
 	default:
 		x.Recorder.Eventf(&c, nil, corev1.EventTypeNormal, "RunStarted", "Run", "%s of %d nodes", job.Kind, len(job.Nodes))
 	}
 	rec, err := runs.Execute(ctx, env, job)
-	x.ended(&c, rec, err, redact)
+	x.ended(&c, job, rec, err, redact)
 	if err != nil && !saved.Load() {
 		return &notStarted{err: err, msg: redact(err.Error())}
 	}
 	return err
 }
 
-// ended records the run's end as an Event of the Cluster, redacted.
-func (x *Runner) ended(c *v1.Cluster, rec *engine.Record, err error, redact func(string) string) {
+// ended records the end of the job's run as an Event of the Cluster, redacted.
+func (x *Runner) ended(c *v1.Cluster, job runs.Job, rec *engine.Record, err error, redact func(string) string) {
 	warn := func(reason, format string, args ...any) {
 		x.Recorder.Eventf(c, nil, corev1.EventTypeWarning, reason, "Run", "%s", redact(fmt.Sprintf(format, args...)))
 	}
 	switch {
+	case err == nil && job.Kind == runs.KindRenew:
+		x.Recorder.Eventf(c, nil, corev1.EventTypeNormal, "RunSucceeded", "Run", "renewed the node certificates of %s", strs.And(job.Nodes))
+	case err == nil && job.Kind == runs.KindRevocations:
+		x.Recorder.Eventf(c, nil, corev1.EventTypeNormal, "RunSucceeded", "Run", "ran the pending revocations")
 	case rec == nil && err == nil:
 		x.Recorder.Eventf(c, nil, corev1.EventTypeNormal, "RunSucceeded", "Run", "the cluster is brought up")
 	case rec == nil || rec.ID == "":
