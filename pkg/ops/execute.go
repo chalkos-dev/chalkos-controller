@@ -15,6 +15,8 @@ func Execute(ctx context.Context, env *Env, job Job) (Outcome, error) {
 		return Lists(ctx, env, job)
 	case KindRenew:
 		return Renew(ctx, env, job)
+	case KindRun:
+		return Run(ctx, env, job)
 	}
 	return Outcome{}, &Refused{Err: fmt.Errorf("the controller runs no %q Operation", KindOf(job.Spec))}
 }
