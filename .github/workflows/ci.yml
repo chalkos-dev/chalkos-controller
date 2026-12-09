@@ -1,6 +1,6 @@
 # Runs nix flake check, which builds the Go tests, the lint, the strict docs build, the image,
-# install.yaml (kustomize build config/default) and the SBOM, on every pull request and every push
-# to main. A pull request's title, which a squash merge makes the subject of
+# install.yaml (kustomize build config/default), classes.yaml and the SBOM, on every pull request
+# and every push to main. A pull request's title, which a squash merge makes the subject of
 # its commit on main, must be a Conventional Commit, and each of its commits must carry its
 # author's DCO sign-off. The job result is the one check that branch protection requires.
 name: ci
