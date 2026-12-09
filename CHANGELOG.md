@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.2](https://github.com/chalkos-dev/chalkos-controller/compare/v0.3.1...v0.3.2) (2026-12-09)
+
+
+### Bug Fixes
+
+* have a node installed after the bootstrap join its cluster ([49ba3cf](https://github.com/chalkos-dev/chalkos-controller/commit/49ba3cf0bc0ad934f92a6490f0fc3abb59fbe1e3))
+* hold a Machine with the remove finalizer from its first read ([49ba3cf](https://github.com/chalkos-dev/chalkos-controller/commit/49ba3cf0bc0ad934f92a6490f0fc3abb59fbe1e3))
+
 ## [0.3.1](https://github.com/chalkos-dev/chalkos-controller/compare/v0.3.0...v0.3.1) (2026-12-09)
 
 
