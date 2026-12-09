@@ -5,14 +5,17 @@ import (
 	"testing"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 
 	"github.com/chalkos-dev/chalkos-controller/pkg/controllers"
 	"github.com/chalkos-dev/chalkos-controller/pkg/node"
 	"github.com/chalkos-dev/chalkos-controller/pkg/node/nodetest"
+	"github.com/chalkos-dev/chalkos-controller/pkg/ops"
 )
 
 // condition checks a condition of conditions.
@@ -207,4 +210,75 @@ func TestNoSecretsStore(t *testing.T) {
 			return condition(m.Status.Conditions, v1.ConditionReady, metav1.ConditionFalse, controllers.ReasonNoSecrets)
 		})
 	})
+}
+
+// finalized checks that the Machine name of ns carries the remove finalizer.
+func finalized(t *testing.T, ns, name string) func() error {
+	return func() error {
+		return machine(t, ns, name, func(m *v1.Machine) error {
+			if !controllerutil.ContainsFinalizer(m, controllers.FinalizerRemove) {
+				return fmt.Errorf("finalizers %v", m.Finalizers)
+			}
+			return nil
+		})
+	}
+}
+
+// TestDeletingAMachineRetiresItsName gives an installed Machine the remove finalizer. Deleting it
+// creates the remove Operation, which retires the name, and the Machine goes once it succeeded.
+func TestDeletingAMachineRetiresItsName(t *testing.T) {
+	ns := namespace(t)
+	secrets := nodetest.Secrets(t, "c")
+	tag, _ := nodetest.Image(t, nodetest.RootHash)
+	n1 := nodetest.Installed(t, secrets, "n1")
+	w3 := nodetest.Installed(t, secrets, "w3")
+	installCluster(t, ns, tag, secrets, v1.MachineSettings{Address: n1.Addr}, true)
+	// A Machine of the pool written by hand: the pool does not list it.
+	create(t, ns, machineOf("w3", "p", v1.MachineSettings{Address: w3.Addr}))
+	eventually(t, finalized(t, ns, "w3"))
+	if err := k8sClient.Delete(t.Context(), &v1.Machine{ObjectMeta: metav1.ObjectMeta{Name: "w3", Namespace: ns}}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, phaseOf(t, ns, "w3-remove", v1.OperationSucceeded, ops.ReasonSucceeded))
+	eventually(t, func() error {
+		if err := get(t, ns, "w3", &v1.Machine{}); !apierrors.IsNotFound(err) {
+			return fmt.Errorf("the Machine stays: %v", err)
+		}
+		return nil
+	})
+	if !storeOf(t, ns).IsRetired("w3") {
+		t.Fatal("w3 is not retired")
+	}
+	var o v1.Operation
+	if err := get(t, ns, "w3-remove", &o); err != nil {
+		t.Fatal(err)
+	}
+	if o.Labels[controllers.LabelMachine] != "w3" || o.Labels[ops.LabelCreatedBy] != ops.CreatedBy || len(o.OwnerReferences) != 1 || o.OwnerReferences[0].Name != "c" {
+		t.Errorf("the remove Operation: labels %v, owners %+v", o.Labels, o.OwnerReferences)
+	}
+}
+
+// TestADeletedMachineItsPoolListsWaits leaves a deleted Machine whose pool still lists it inline,
+// and says so: the pool would give the name back as a node.
+func TestADeletedMachineItsPoolListsWaits(t *testing.T) {
+	ns := namespace(t)
+	secrets := nodetest.Secrets(t, "c")
+	tag, _ := nodetest.Image(t, nodetest.RootHash)
+	n := nodetest.Installed(t, secrets, "n1")
+	installCluster(t, ns, tag, secrets, v1.MachineSettings{Address: n.Addr}, true)
+	eventually(t, finalized(t, ns, "n1"))
+	if err := k8sClient.Delete(t.Context(), &v1.Machine{ObjectMeta: metav1.ObjectMeta{Name: "n1", Namespace: ns}}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() error {
+		return machine(t, ns, "n1", func(m *v1.Machine) error {
+			if m.Status.Phase != v1.MachineRemoving {
+				return fmt.Errorf("phase %s", m.Status.Phase)
+			}
+			return condition(m.Status.Conditions, v1.ConditionReady, metav1.ConditionFalse, controllers.ReasonStillListed)
+		})
+	})
+	if err := get(t, ns, "n1-remove", &v1.Operation{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("a remove Operation exists: %v", err)
+	}
 }
