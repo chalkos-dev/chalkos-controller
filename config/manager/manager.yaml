@@ -1,0 +1,59 @@
+# The controller: one replica, which takes the Lease chalkos-controller.fleet.chalkos.dev in its
+# namespace before it acts, so a second replica during a rollout waits. Health and readiness are
+# served on :8081; the metrics endpoint is off.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chalkos-controller
+  namespace: chalkos-system
+  labels:
+    app.kubernetes.io/name: chalkos-controller
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: chalkos-controller
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: chalkos-controller
+    spec:
+      serviceAccountName: chalkos-controller
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: controller
+          image: ghcr.io/chalkos-dev/chalkos-controller:v0.1.0 # x-release-please-version
+          args:
+            - --leader-elect
+            - --health-probe-bind-address=:8081
+          ports:
+            - name: health
+              containerPort: 8081
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]

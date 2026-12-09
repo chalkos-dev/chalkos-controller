@@ -20,8 +20,11 @@
       ../../test
     ];
   };
-  # .github/scripts/vendor-hash.sh sets it to the hash of the modules go.mod requires.
-  vendorHash = "sha256-M0BnjPwEK7nzNpQ2+sqbl5qrvbdytfD/Xf9pksYcGOM=";
+  # .github/scripts/vendor-hash.sh sets it to the hash of the modules go.mod requires. The modules
+  # are a module download rather than vendor/, so the SBOM reads their licences from their source,
+  # as chalkos's programs do.
+  proxyVendor = true;
+  vendorHash = "sha256-xAiDYStr9CE3Soz3Eq7babuGdx8WQhIRjPB1ceF7uT4=";
   subPackages = [ "cmd/chalkos-controller" ];
   doCheck = false;
   env.CGO_ENABLED = 0;
@@ -29,5 +32,8 @@
     "-s"
     "-X main.version=${version}"
   ];
-  meta.mainProgram = "chalkos-controller";
+  meta = {
+    mainProgram = "chalkos-controller";
+    license = lib.licenses.asl20;
+  };
 }

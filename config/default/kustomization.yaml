@@ -1,0 +1,9 @@
+# Installs the controller: kubectl apply -k config/default. The release asset install.yaml is this
+# build with the image pinned by its digest.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../crd
+  - ../rbac
+  - ../policy
+  - ../manager

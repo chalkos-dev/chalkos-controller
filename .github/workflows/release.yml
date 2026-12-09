@@ -1,33 +1,64 @@
-# Releases chalkos-controller. On every push to main, release-please opens or updates the release pull
-# request, as a draft, from the Conventional Commits since the last release. Once a maintainer has
-# marked that pull request ready for review and merged it, release-please tags the release and
-# creates its GitHub release. Publishing the release's images and assets comes later; for now the
-# workflow runs release-please alone.
+# Releases chalkos-controller, as chalkos's release workflow releases chalkos. On every push to
+# main, release-please opens or updates the release pull request, as a draft, from the Conventional
+# Commits since the last release. Once a maintainer has marked that pull request ready for review
+# and merged it, release-please tags the release and creates its GitHub release. The same run then
+# publishes the release from the tagged commit: it pushes the image
+# ghcr.io/chalkos-dev/chalkos-controller:<tag>, signs it with cosign and attests its provenance and
+# its SBOM, uploads install.yaml, which names the image by its digest, and the SBOM with their
+# checksums, signatures and attestations, and adds the image's digest and the install command to
+# the release notes.
 #
 # release-please acts with a GitHub App's token, from the secrets RELEASE_APP_ID and
 # RELEASE_APP_PRIVATE_KEY, because a pull request, a label, a tag or a return to draft that the
-# workflow's own token makes starts no workflow, and the release pull request must run ci.
+# workflow's own token makes starts no workflow, and the release pull request must run ci. The
+# publishing job runs in this workflow for the same reason rather than on the tag. Every job runs
+# in chalkos-dev/chalkos-controller alone, so a fork neither releases nor publishes.
+#
+# Started by hand with dry-run, the default, the workflow builds the image and the assets of the
+# ref it runs on and lists them with the image's digest, but pushes, signs and uploads nothing; the
+# assets are the run's artifact. Started by hand on main without dry-run, it does what a push does.
+#
+# Once release-please has tagged a release, no later run reports it as created, so a release whose
+# run was cancelled or failed before plan publishes nothing on its own. Started by hand with tag,
+# such as v0.2.0, the workflow skips release-please and builds that tag's commit instead; plan
+# fails unless version.nix at the tag names the same version. With dry-run, the default, it only
+# lists the release. Without dry-run, started on main and for a tag with a GitHub release, it
+# publishes the image and assets of that release as the merge's run would have.
 name: release
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Build and list the release without publishing it
+        type: boolean
+        default: true
+      tag:
+        description: An existing release's tag, such as v0.2.0, to build and publish instead of running release-please
+        type: string
+        default: ""
 
 permissions: {}
 
 jobs:
   # Only the newest push to main matters for the release pull request, so a newer run cancels
   # an older one. A merged release pull request whose run is cancelled is released by the next
-  # push to main or by starting this workflow by hand.
+  # push to main or by starting this workflow by hand without dry-run. Once release-please has
+  # tagged the release, only a run started by hand with its tag publishes it.
   release-please:
-    if: github.repository == 'chalkos-dev/chalkos-controller'
+    if: github.repository == 'chalkos-dev/chalkos-controller' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.dry-run && inputs.tag == ''))
     runs-on: ubuntu-latest
     concurrency:
       group: release-please
       cancel-in-progress: true
     timeout-minutes: 15
     permissions: {}
+    outputs:
+      created: ${{ steps.release.outputs.release_created }}
+      tag: ${{ steps.release.outputs.tag_name }}
+      sha: ${{ steps.release.outputs.sha }}
     steps:
       - name: Check the ref and the App's secrets
         env:
@@ -36,7 +67,7 @@ jobs:
           APP_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
         run: |
           if [ "$REF" != refs/heads/main ]; then
-            echo "::error title=Not main::a release is made from main, not from $REF"
+            echo "::error title=Not main::a release is made from main, not from $REF; run a dry run instead"
             exit 1
           fi
           if [ -z "$APP_ID" ] || [ -z "$APP_KEY" ]; then
@@ -72,3 +103,258 @@ jobs:
           for number in $(jq -r '.[].number' <<<"$PRS"); do
             gh pr ready --undo "$number"
           done
+
+  # The commit to build, its tag, v<version> of version.nix, which the image records, and whether
+  # the run publishes. A run started by hand with tag builds that tag's commit and publishes it
+  # unless it is a dry run.
+  # Publishes start one at a time and are never cancelled; dry runs queue by ref. The lock is on
+  # this job rather than the workflow, so a long publish or dry run never holds up release-please.
+  plan:
+    needs: release-please
+    if: ${{ !cancelled() && github.repository == 'chalkos-dev/chalkos-controller' && (needs.release-please.outputs.created == 'true' || (needs.release-please.result == 'skipped' && github.event_name != 'push')) }}
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release-${{ github.event_name == 'workflow_dispatch' && inputs.dry-run && github.ref || 'publish' }}
+      cancel-in-progress: false
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      sha: ${{ steps.plan.outputs.sha }}
+      tag: ${{ steps.plan.outputs.tag }}
+      publish: ${{ steps.plan.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.sha || (inputs.tag != '' && format('refs/tags/{0}', inputs.tag)) || github.sha }}
+          persist-credentials: false
+      - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9 # v32.0.0
+      - name: Plan the release
+        id: plan
+        env:
+          CREATED: ${{ needs.release-please.outputs.created }}
+          RELEASE_TAG: ${{ needs.release-please.outputs.tag }}
+          INPUT_TAG: ${{ inputs.tag }}
+          DRY_RUN: ${{ inputs.dry-run }}
+          REF: ${{ github.ref }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag=v$(nix eval --raw --file version.nix)
+          image=$(nix eval --raw .#image.tag)
+          if [ "$image" != "$tag" ]; then
+            echo "::error title=Wrong tag::the image records $image, but version.nix names $tag"
+            exit 1
+          fi
+          if [ -n "$INPUT_TAG" ]; then
+            if [ "$tag" != "$INPUT_TAG" ]; then
+              echo "::error title=Wrong tag::version.nix at $INPUT_TAG names $tag; only a release's own tag can be published"
+              exit 1
+            fi
+            if [ "$DRY_RUN" = true ]; then
+              publish=false
+            else
+              publish=true
+              # The signatures name the workflow on main, as the merge's run would.
+              if [ "$REF" != refs/heads/main ]; then
+                echo "::error title=Not main::a release is published from main, not from $REF; start the run on main"
+                exit 1
+              fi
+              gh release view "$INPUT_TAG" --json tagName >/dev/null || {
+                echo "::error title=No release::$INPUT_TAG has no GitHub release to publish to"
+                exit 1
+              }
+            fi
+          elif [ "$CREATED" = true ]; then
+            publish=true
+            if [ "$tag" != "$RELEASE_TAG" ]; then
+              echo "::error title=Wrong tag::version.nix names $tag, but release-please tagged $RELEASE_TAG; version.nix must name the release's version"
+              exit 1
+            fi
+          else
+            publish=false
+          fi
+          {
+            echo "sha=$(git rev-parse HEAD)"
+            echo "tag=$tag"
+            echo "publish=$publish"
+          } >>"$GITHUB_OUTPUT"
+
+  # Builds the image, install.yaml and the SBOM and, when the run publishes, pushes the image, signs
+  # its digest and attests its provenance and its SBOM in the registry, signs the assets, attests
+  # their provenance, uploads them to the release and adds the image to the release notes.
+  publish:
+    needs: plan
+    if: ${{ !cancelled() && github.repository == 'chalkos-dev/chalkos-controller' && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      # gh release upload and gh release edit.
+      contents: write
+      # Hestia checks which cached packs GitHub has evicted.
+      actions: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      REPOSITORY: ghcr.io/chalkos-dev/chalkos-controller
+      TAG: ${{ needs.plan.outputs.tag }}
+      PUBLISH: ${{ needs.plan.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      # The release builds substitute from the cache but write nothing to it.
+      - uses: ./.github/actions/nix
+        with:
+          read-only: true
+      # The image archive, install.yaml, whose image is the archive's digest, which crane digest
+      # --tarball computes, and the CycloneDX SBOM of the controller's binary.
+      - name: Build the image and the assets
+        id: build
+        run: |
+          nix build --print-build-logs -o image.tar .#image
+          nix build --print-build-logs -o install .#install
+          nix build --print-build-logs -o sbom.cdx.json .#chalkos-controller.sbom
+          digest=$(cat install/digest)
+          mkdir assets
+          cp install/install.yaml assets/install.yaml
+          cp sbom.cdx.json assets/chalkos-controller.cdx.json
+          chmod 0644 assets/*
+          (cd assets && sha256sum -- * >SHA256SUMS)
+          echo "digest=$digest" >>"$GITHUB_OUTPUT"
+          {
+            echo "- \`$REPOSITORY:$TAG@$digest\`, $(du -h --apparent-size -L image.tar | cut -f1) uncompressed"
+            echo "  SBOM: $(jq '.components | length' sbom.cdx.json) modules"
+            echo
+            echo '```text'
+            cat assets/SHA256SUMS
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+      - name: Push the image
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          docker login ghcr.io --username "$ACTOR" --password-stdin <<<"$GH_TOKEN"
+          pushed=$(nix run --inputs-from . nixpkgs#crane -- push image.tar "$REPOSITORY:$TAG")
+          if [ "$pushed" != "$REPOSITORY@$DIGEST" ]; then
+            echo "::error title=Wrong digest::crane pushed $pushed, not $REPOSITORY@$DIGEST, which install.yaml names"
+            exit 1
+          fi
+      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        if: env.PUBLISH == 'true'
+      - name: Sign the image
+        if: env.PUBLISH == 'true'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "$REPOSITORY@$DIGEST"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: env.PUBLISH == 'true'
+        with:
+          subject-name: ${{ env.REPOSITORY }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+          # Storage records are for organisations' repositories.
+          create-storage-record: false
+      # The SBOM as two attestations in the registry: cosign's, which cosign verify-attestation
+      # --type cyclonedx finds, and GitHub's, which gh attestation verify finds.
+      - name: Attest the SBOM with cosign
+        if: env.PUBLISH == 'true'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign attest --yes --type cyclonedx --predicate sbom.cdx.json "$REPOSITORY@$DIGEST"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        if: env.PUBLISH == 'true'
+        with:
+          subject-name: ${{ env.REPOSITORY }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          sbom-path: sbom.cdx.json
+          push-to-registry: true
+          create-storage-record: false
+      - name: Sign the assets
+        if: env.PUBLISH == 'true'
+        run: |
+          for asset in assets/*; do
+            cosign sign-blob --yes --bundle "$asset.sigstore.json" "$asset"
+          done
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: env.PUBLISH == 'true'
+        with:
+          subject-checksums: assets/SHA256SUMS
+      - name: Upload the assets to the release
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload "$TAG" assets/* --clobber
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.PUBLISH != 'true'
+        with:
+          name: release-assets
+          path: assets/
+          compression-level: 0
+          retention-days: 7
+      - name: Write the section on the image
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          GH_REPOSITORY: ${{ github.repository }}
+          SERVER: ${{ github.server_url }}
+        run: |
+          identity="$SERVER/$GH_REPOSITORY/.github/workflows/release.yml@refs/heads/main"
+          {
+            echo '<!-- chalkos-controller release image -->'
+            echo '## Install'
+            echo
+            echo '```sh'
+            echo "kubectl apply -f $SERVER/$GH_REPOSITORY/releases/download/$TAG/install.yaml"
+            echo '```'
+            echo
+            echo '## Image'
+            echo
+            echo '```text'
+            echo "$REPOSITORY:$TAG@$DIGEST"
+            echo '```'
+            echo
+            echo '## Verify'
+            echo
+            echo 'The image and each asset are signed with cosign by this workflow and have a provenance attestation:'
+            echo
+            echo '```sh'
+            echo "cosign verify $REPOSITORY@$DIGEST \\"
+            echo "  --certificate-identity $identity \\"
+            echo '  --certificate-oidc-issuer https://token.actions.githubusercontent.com'
+            echo "cosign verify-blob install.yaml --bundle install.yaml.sigstore.json \\"
+            echo "  --certificate-identity $identity \\"
+            echo '  --certificate-oidc-issuer https://token.actions.githubusercontent.com'
+            echo "gh attestation verify install.yaml --repo $GH_REPOSITORY"
+            echo "sha256sum --check --ignore-missing SHA256SUMS"
+            echo '```'
+            echo
+            echo '## SBOM'
+            echo
+            echo "The controller's binary has a CycloneDX SBOM, as the asset \`chalkos-controller.cdx.json\` and as attestations on the image's digest:"
+            echo
+            echo '```sh'
+            echo "cosign verify-attestation $REPOSITORY@$DIGEST --type cyclonedx \\"
+            echo "  --certificate-identity $identity \\"
+            echo '  --certificate-oidc-issuer https://token.actions.githubusercontent.com |'
+            echo "  jq -r .payload | base64 -d | jq .predicate >sbom.cdx.json"
+            echo "gh attestation verify oci://$REPOSITORY@$DIGEST --repo $GH_REPOSITORY \\"
+            echo '  --predicate-type https://cyclonedx.org/bom'
+            echo '```'
+          } >section.md
+          cat section.md >>"$GITHUB_STEP_SUMMARY"
+      # A run that publishes again replaces the section it added before.
+      - name: Add the section to the release notes
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view "$TAG" --json body --jq .body | sed '/^<!-- chalkos-controller release image -->$/,$d' >notes.md
+          { echo; cat section.md; } >>notes.md
+          gh release edit "$TAG" --notes-file notes.md

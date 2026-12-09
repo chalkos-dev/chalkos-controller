@@ -1,0 +1,14 @@
+# Grants the controller's ServiceAccount the generated ClusterRole, role.yaml, which covers the
+# Leases of leader election and of the clusters' runs too.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: chalkos-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: chalkos-controller
+subjects:
+  - kind: ServiceAccount
+    name: chalkos-controller
+    namespace: chalkos-system

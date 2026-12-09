@@ -17,11 +17,28 @@ chalkctl reads the same objects.
 The documentation is at [controller.chalkos.dev](https://controller.chalkos.dev/), built from
 `docs/` with `nix build .#docs`.
 
+## Install
+
+Each release publishes the image `ghcr.io/chalkos-dev/chalkos-controller:vX.Y.Z`, signed with
+cosign, and the asset `install.yaml`, which installs the CRDs, the RBAC, the admission policy and
+the controller in the namespace `chalkos-system`:
+
+```sh
+kubectl apply -f https://github.com/chalkos-dev/chalkos-controller/releases/download/vX.Y.Z/install.yaml
+```
+
+`config/default` is the same install as a kustomization, for `kubectl apply -k`.
+[Install the controller](https://controller.chalkos.dev/install/) describes how to verify a release
+and how to run a local build in kind.
+
 ## Build and test
 
 ```text
 nix build                     # the chalkos-controller program
-nix flake check               # the Go tests, the lint, the generated files and the strict docs build
+nix build .#image             # the container image, as a Docker image archive
+nix build .#install           # install.yaml, with the image pinned by its digest
+nix flake check               # the Go tests, the lint, the generated files, the strict docs build,
+                              # the image, install.yaml and the SBOM
 nix develop -c go test ./...  # the Go tests alone
 nix run .#generate            # the CRDs, the RBAC and the API reference, after a chalkos bump or a marker change
 ```
@@ -44,4 +61,7 @@ release-please cuts the releases from the Conventional Commits on main. On each 
 `release` workflow opens or updates a draft release pull request with the next version and its
 changelog. A maintainer marks it ready for review and merges it, and release-please then tags the
 release, `vX.Y.Z`, and creates its GitHub release. `version.nix` holds the version, which
-release-please sets.
+release-please sets, as it sets the image's tag in `config/manager/manager.yaml`. The same
+workflow run then pushes the image to ghcr.io, signs it with cosign, attests its provenance and
+its SBOM, and uploads `install.yaml` and the SBOM to the release. Started by hand, the workflow
+does a dry run by default: it builds the image and the assets and publishes nothing.

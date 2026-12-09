@@ -11,6 +11,7 @@ and a controller that builds each cluster from its objects, keeps its secrets an
 trust, reads every installed node's status, installs nodes that wait in maintenance mode,
 delivers config and upgrades images on installed nodes, and runs Operations: rotations,
 revocations, node removals, certificate renewals and flavor operations.
+[Install the controller](install.md) describes how to install a release or a local build.
 [Kinds](kinds.md) describes the API, the [API reference](reference/api.md) lists its fields, and
 [How the controller builds a cluster](clusters.md) what the controller does with it.
 [How the controller keeps secrets and reaches nodes](nodes.md) describes where the controller keeps

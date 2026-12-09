@@ -1,0 +1,7 @@
+# The controller's namespace, held to the restricted Pod Security Standard.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: chalkos-system
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
