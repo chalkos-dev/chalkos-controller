@@ -37,8 +37,9 @@ and how to run a local build in kind.
 nix build                     # the chalkos-controller program
 nix build .#image             # the container image, as a Docker image archive
 nix build .#install           # install.yaml, with the image pinned by its digest
+nix build .#classes           # classes.yaml, the shipped ProvisionClasses
 nix flake check               # the Go tests, the lint, the generated files, the strict docs build,
-                              # the image, install.yaml and the SBOM
+                              # the image, install.yaml, classes.yaml and the SBOM
 nix develop -c go test ./...  # the Go tests alone
 nix run .#generate            # the CRDs, the RBAC and the API reference, after a chalkos bump or a marker change
 ```
@@ -63,5 +64,5 @@ changelog. A maintainer marks it ready for review and merges it, and release-ple
 release, `vX.Y.Z`, and creates its GitHub release. `version.nix` holds the version, which
 release-please sets, as it sets the image's tag in `config/manager/manager.yaml`. The same
 workflow run then pushes the image to ghcr.io, signs it with cosign, attests its provenance and
-its SBOM, and uploads `install.yaml` and the SBOM to the release. Started by hand, the workflow
+its SBOM, and uploads `install.yaml`, `classes.yaml` and the SBOM to the release. Started by hand, the workflow
 does a dry run by default: it builds the image and the assets and publishes nothing.

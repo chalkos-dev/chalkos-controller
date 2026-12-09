@@ -4,9 +4,9 @@
 # and merged it, release-please tags the release and creates its GitHub release. The same run then
 # publishes the release from the tagged commit: it pushes the image
 # ghcr.io/chalkos-dev/chalkos-controller:<tag>, signs it with cosign and attests its provenance and
-# its SBOM, uploads install.yaml, which names the image by its digest, and the SBOM with their
-# checksums, signatures and attestations, and adds the image's digest and the install command to
-# the release notes.
+# its SBOM, uploads install.yaml, which names the image by its digest, classes.yaml and the SBOM
+# with their checksums, signatures and attestations, and adds the image's digest and the install
+# command to the release notes.
 #
 # release-please acts with a GitHub App's token, from the secrets RELEASE_APP_ID and
 # RELEASE_APP_PRIVATE_KEY, because a pull request, a label, a tag or a return to draft that the
@@ -180,9 +180,10 @@ jobs:
             echo "publish=$publish"
           } >>"$GITHUB_OUTPUT"
 
-  # Builds the image, install.yaml and the SBOM and, when the run publishes, pushes the image, signs
-  # its digest and attests its provenance and its SBOM in the registry, signs the assets, attests
-  # their provenance, uploads them to the release and adds the image to the release notes.
+  # Builds the image, install.yaml, classes.yaml and the SBOM and, when the run publishes, pushes
+  # the image, signs its digest and attests its provenance and its SBOM in the registry, signs the
+  # assets, attests their provenance, uploads them to the release and adds the image to the release
+  # notes.
   publish:
     needs: plan
     if: ${{ !cancelled() && github.repository == 'chalkos-dev/chalkos-controller' && needs.plan.result == 'success' }}
@@ -210,16 +211,19 @@ jobs:
         with:
           read-only: true
       # The image archive, install.yaml, whose image is the archive's digest, which crane digest
-      # --tarball computes, and the CycloneDX SBOM of the controller's binary.
+      # --tarball computes, classes.yaml with the shipped ProvisionClasses, and the CycloneDX SBOM of
+      # the controller's binary.
       - name: Build the image and the assets
         id: build
         run: |
           nix build --print-build-logs -o image.tar .#image
           nix build --print-build-logs -o install .#install
+          nix build --print-build-logs -o classes .#classes
           nix build --print-build-logs -o sbom.cdx.json .#chalkos-controller.sbom
           digest=$(cat install/digest)
           mkdir assets
           cp install/install.yaml assets/install.yaml
+          cp classes/classes.yaml assets/classes.yaml
           cp sbom.cdx.json assets/chalkos-controller.cdx.json
           chmod 0644 assets/*
           (cd assets && sha256sum -- * >SHA256SUMS)

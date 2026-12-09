@@ -1,0 +1,62 @@
+# service-lb: a Service of type LoadBalancer in front of the virt-launcher pods of one pool, and
+# the Endpoint of the cluster's config with the address the load balancer got. The Endpoint
+# exists from the moment the address does, before any backend is ready, so the first node's
+# certificates can carry it. Readiness of the launcher pods decides which of them get traffic.
+apiVersion: fleet.chalkos.dev/v1alpha1
+kind: ProvisionClass
+metadata:
+  name: service-lb
+spec:
+  schema:
+    # The Endpoint document's name, which the cluster's config names in endpointRef fields.
+    endpoint: "string | required=true"
+    # The pool whose machines are the backends.
+    pool: "string | required=true"
+    ports: "[]endpointPort | required=true"
+    # The address to ask the load balancer for; empty lets it choose.
+    loadBalancerIP: "string | default=\"\""
+  types:
+    endpointPort:
+      name: "string | required=true"
+      port: "integer | required=true minimum=1 maximum=65535"
+  resources:
+    - id: svc
+      template:
+        apiVersion: v1
+        kind: Service
+        metadata:
+          name: "${schema.metadata.name}"
+        spec:
+          type: LoadBalancer
+          loadBalancerIP: "${schema.spec.loadBalancerIP != '' ? schema.spec.loadBalancerIP : omit()}"
+          publishNotReadyAddresses: false
+          selector:
+            kubevirt.io: virt-launcher
+            fleet.chalkos.dev/cluster: "${schema.spec.chalkos.cluster}"
+            fleet.chalkos.dev/pool: "${schema.spec.pool}"
+          ports: "${schema.spec.ports.map(p, {'name': p.name, 'port': p.port, 'targetPort': p.port})}"
+    - id: endpoint
+      template:
+        apiVersion: fleet.chalkos.dev/v1alpha1
+        kind: Endpoint
+        metadata:
+          name: "${schema.metadata.name}"
+        spec:
+          clusterRef:
+            name: "${schema.spec.chalkos.cluster}"
+          name: "${schema.spec.endpoint}"
+          addresses:
+            - "${svc.status.loadBalancer.ingress[0].ip}"
+          ports: "${schema.spec.ports}"
+---
+# What the controller needs for service-lb: its Services. Endpoints are the controller's own kind.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: chalkos-controller-class-service-lb
+  labels:
+    fleet.chalkos.dev/aggregate-to-controller: "true"
+rules:
+  - apiGroups: [""]
+    resources: [services]
+    verbs: [get, list, watch, create, update, patch, delete]

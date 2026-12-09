@@ -1,0 +1,8 @@
+# The shipped ProvisionClasses and the ClusterRoles of what they make: kubectl apply -k
+# config/classes, or the release asset classes.yaml. They are not part of the controller's install,
+# because kubevirt-node names KubeVirt's kinds, which a cluster without KubeVirt lacks.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - kubevirt-node.yaml
+  - service-lb.yaml

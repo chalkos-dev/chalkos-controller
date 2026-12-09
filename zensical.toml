@@ -13,6 +13,7 @@ nav = [
   { "Home" = "index.md" },
   { "Install the controller" = "install.md" },
   { "Kinds" = "kinds.md" },
+  { "Provisioning" = "provisioning.md" },
   { "How the controller builds a cluster" = "clusters.md" },
   { "How the controller keeps secrets and reaches nodes" = "nodes.md" },
   { "How the controller runs changes on a cluster" = "runs.md" },

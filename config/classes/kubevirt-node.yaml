@@ -1,0 +1,133 @@
+# kubevirt-node: a KubeVirt virtual machine per member of a Provision, booted from a chalkos KVM
+# image, and the Machine that stands for it. CDI imports the image's containerDisk, <image>-disk of
+# a release, into the machine's root disk; chalkd starts in maintenance mode on the pod network,
+# and the controller installs the node in place. The machine's address is its virt-launcher pod's
+# IP, which the bridge binding hands to the VM, so a restarted VM gets a new address. The bridge
+# binding needs KubeVirt's permitBridgeInterfaceOnPodNetwork and a CNI that answers ARP for the
+# pod IPs of the same node (kindnet needs proxy_arp on the node).
+apiVersion: fleet.chalkos.dev/v1alpha1
+kind: ProvisionClass
+metadata:
+  name: kubevirt-node
+spec:
+  schema:
+    cpu: "integer | default=2 minimum=1"
+    memory: "string | default=4Gi"
+    # The root disk's gross size: the image's system region (about 7.4 GiB at chalkos's defaults)
+    # and VAR. 20Gi gives the guest 19.6 GiB.
+    diskSize: "string | default=20Gi"
+    # The StorageClass of the root disk; empty takes the cluster's default.
+    storageClass: "string | default=\"\""
+    # docker://<registry>/<repository>@sha256:<digest> of a *-kvm-disk containerDisk, by its digest
+    # alone: CDI takes no tag next to the digest.
+    bootDisk: "string | required=true"
+    # KubeVirt's Secure Boot firmware trusts Microsoft's keys, and published chalkos images are
+    # unsigned; turn it on for images signed with keys that firmware trusts.
+    secureBoot: "boolean | default=false"
+  resources:
+    - id: vms
+      forEach:
+        - m: "${schema.spec.chalkos.members}"
+      template:
+        apiVersion: kubevirt.io/v1
+        kind: VirtualMachine
+        metadata:
+          name: "${m.name}"
+          labels:
+            fleet.chalkos.dev/pool: "${schema.spec.chalkos.pool}"
+        spec:
+          runStrategy: Always
+          dataVolumeTemplates:
+            - metadata:
+                name: "${m.name}-root"
+              spec:
+                source:
+                  registry:
+                    url: "${schema.spec.bootDisk}"
+                storage:
+                  storageClassName: "${schema.spec.storageClass != '' ? schema.spec.storageClass : omit()}"
+                  resources:
+                    requests:
+                      storage: "${schema.spec.diskSize}"
+          template:
+            metadata:
+              # KubeVirt copies them to the virt-launcher pod: service-lb selects by them, and the
+              # machines resource finds a member's pod by fleet.chalkos.dev/machine.
+              labels:
+                fleet.chalkos.dev/cluster: "${schema.spec.chalkos.cluster}"
+                fleet.chalkos.dev/pool: "${schema.spec.chalkos.pool}"
+                fleet.chalkos.dev/machine: "${m.name}"
+            spec:
+              domain:
+                cpu:
+                  cores: "${schema.spec.cpu}"
+                memory:
+                  guest: "${schema.spec.memory}"
+                features:
+                  smm:
+                    enabled: "${schema.spec.secureBoot}"
+                firmware:
+                  bootloader:
+                    efi:
+                      secureBoot: "${schema.spec.secureBoot}"
+                      persistent: true
+                devices:
+                  # STATE is sealed to the TPM: its state must outlive the launcher pod.
+                  tpm:
+                    persistent: true
+                  disks:
+                    - name: root
+                      bootOrder: 1
+                      disk:
+                        bus: virtio
+                  interfaces:
+                    - name: default
+                      bridge: {}
+              networks:
+                - name: default
+                  pod: {}
+              volumes:
+                - name: root
+                  dataVolume:
+                    name: "${m.name}-root"
+    - id: launchers
+      externalRef:
+        apiVersion: v1
+        kind: Pod
+        metadata:
+          selector:
+            matchLabels:
+              kubevirt.io: virt-launcher
+              fleet.chalkos.dev/cluster: "${schema.spec.chalkos.cluster}"
+              fleet.chalkos.dev/pool: "${schema.spec.chalkos.pool}"
+    - id: machines
+      forEach:
+        - m: "${schema.spec.chalkos.members}"
+      template:
+        apiVersion: fleet.chalkos.dev/v1alpha1
+        kind: Machine
+        metadata:
+          name: "${m.name}"
+        spec:
+          clusterRef:
+            name: "${schema.spec.chalkos.cluster}"
+          poolRef:
+            name: "${schema.spec.chalkos.pool}"
+          address: "${launchers.filter(p, 'fleet.chalkos.dev/machine' in p.metadata.labels && p.metadata.labels['fleet.chalkos.dev/machine'] == m.name && p.status.phase == 'Running')[0].status.podIP}"
+          facts:
+            rootDisk: /dev/vda
+---
+# What the controller needs for kubevirt-node: its VirtualMachines, and reading the launcher pods.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: chalkos-controller-class-kubevirt-node
+  labels:
+    fleet.chalkos.dev/aggregate-to-controller: "true"
+rules:
+  - apiGroups: [kubevirt.io]
+    resources: [virtualmachines]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list]
