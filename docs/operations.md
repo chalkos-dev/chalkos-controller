@@ -129,7 +129,7 @@ LAST SEEN   TYPE     REASON               OBJECT                          MESSAG
 
 | Reason | Type | Meaning |
 |---|---|---|
-| `OperationStarted` | Normal | The job took the cluster's Lease. |
+| `OperationStarted` | Normal | The Operation took the cluster's Lease. |
 | `OperationSucceeded` | Normal | It is done. |
 | `OperationPaused` | Normal | A rotation stopped at its finish guards and released the Lease. |
 | `OperationRetrying` | Warning | An attempt failed; the controller tries again after `--run-retry`. |
@@ -149,8 +149,8 @@ takes after `<cluster>/`:
 
 | Target | What it replaces |
 |---|---|
-| `ca` | The cluster CA and the node CA, and every node certificate |
-| `node-issuer` | The node CA, and every node certificate |
+| `ca` | The cluster CA and the node issuer, and every node certificate |
+| `node-issuer` | The node issuer, and every node certificate |
 | a material or group | What the cluster's images declare, such as the Kubernetes flavor's `cas`, `serviceAccountKey` or `encryptionKey` |
 
 chalkos's [Manage access and certificates](https://chalkos.dev/operate/access/) says which target
@@ -628,25 +628,23 @@ runs take, and holds the Lease only while it acts. Operations go before runs:
 
 - Among a cluster's Operations, the oldest that wants the Lease goes first, by creation time and
   then name. The others wait `Pending` with reason `Queued`.
-- While the run, chalkctl or another executor holds the Lease, the Operation waits `Pending` with
+- While the cluster's run or another executor holds the Lease, the Operation waits `Pending` with
   reason `LeaseHeld`, and tries again every half of `--run-lease-duration`.
 - An Operation at its finish guards, or waiting to retry, is `Paused` and holds nothing, so the
   cluster's runs go on. The run the Operation stopped resumes after it.
 
-An Operation starts nothing while its Cluster is paused. It stays `Pending`, or `Paused` at a
-rotation's guards or while it waits to retry, with the reason `ClusterPaused`:
+While a cluster is paused, the controller starts nothing on it: no run, no maintenance job and no
+Operation. An Operation stays `Pending`, or `Paused` at a rotation's guards or while it waits to
+retry, with the reason `ClusterPaused`:
 
 ```text
 $ kubectl get cop site-ca-2026 -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="Progressing")].message}'
 the cluster site is paused, so the controller starts nothing of the Operation; unpause it to go on
 ```
 
-A job that runs when the Cluster is paused goes on to its end. Deleting a Machine of a paused
-Cluster waits too: its `<machine>-remove` Operation starts once the Cluster is unpaused. Once it is
-unpaused, the Operations that waited go before the cluster's runs, oldest first.
-
-While a cluster is paused, the controller starts nothing on it: no run, no maintenance job and no
-Operation.
+An Operation that was running when the pause began goes on to its end. Deleting a Machine of a
+paused Cluster waits too: its `<machine>-remove` Operation starts once the Cluster is unpaused.
+Once it is unpaused, the Operations that waited go before the cluster's runs, oldest first.
 
 An Operation whose `clusterRef` names no Cluster of the namespace waits `Pending` with reason
 `ClusterUnknown`, and one whose cluster's store cannot be read with reason `NoSecrets`.

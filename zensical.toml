@@ -3,7 +3,7 @@
 # the theme is chalkos.lib.docs.theme, whose header links the other chalkos sites.
 [project]
 site_name = "chalkos-controller"
-site_description = "chalkos-controller: a Kubernetes controller that manages chalkos fleets"
+site_description = "chalkos-controller: a Kubernetes controller that manages chalkos clusters"
 site_url = "https://controller.chalkos.dev/"
 repo_url = "https://github.com/chalkos-dev/chalkos-controller"
 repo_name = "chalkos-dev/chalkos-controller"
