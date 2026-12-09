@@ -1,12 +1,9 @@
-# The Helm chart of chalkos-controller, published at oci://ghcr.io/chalkos-dev/charts. Its version
-# and appVersion are the release's version, which release-please sets; the image's tag is
-# v<appVersion>. crds/ and files/role.yaml are copies that nix run .#generate writes.
 apiVersion: v2
 name: chalkos-controller
 description: A Kubernetes controller that manages chalkos clusters
 type: application
-version: 0.2.0 # x-release-please-version
-appVersion: "0.2.0" # x-release-please-version
+version: 0.3.0
+appVersion: 0.2.0
 home: https://controller.chalkos.dev
 sources:
   - https://github.com/chalkos-dev/chalkos-controller
