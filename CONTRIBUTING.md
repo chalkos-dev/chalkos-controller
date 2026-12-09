@@ -29,23 +29,24 @@ an RBAC marker, run `nix run .#generate` and commit the RBAC it writes.
 ## Run the end-to-end test
 
 The end-to-end test runs the controller in a kind cluster with KubeVirt and CDI, and lets it
-install chalkos nodes that run as KubeVirt VMs. It needs Docker, `/dev/kvm`, about 8 GiB of free
-memory and 20 GB of free disk, and takes about 10 minutes:
+provision a chalkos Kubernetes cluster of KubeVirt VMs through the example ProvisionClasses. It
+needs Docker, `/dev/kvm`, about 10 GiB of free memory and 20 GB of free disk, and takes about
+25 minutes:
 
 ```sh
 nix run .#e2e                                # every test
-nix run .#e2e -- -run TestHandMadeMachine    # one test; the arguments go to go test
+nix run .#e2e -- -run TestProvisionedCluster # one test; the arguments go to go test
 E2E_KEEP=1 nix run .#e2e                     # keep the kind cluster chalkos-e2e afterwards
 ```
 
 `nix run .#e2e` creates the kind cluster, installs KubeVirt, CDI and cloud-provider-kind, loads the
-controller's image built from the tree, installs the controller with `config/default` and runs
-`go test -tags e2e ./test/e2e`. It deletes the cluster at the end unless `E2E_KEEP` is set. A failed
-run writes the kind logs, the objects, the controller's log and the VMs' serial consoles to
-`e2e-artifacts/`, or to the directory `E2E_ARTIFACTS` names. With the cluster kept,
-`kind get kubeconfig --name chalkos-e2e` gives its kubeconfig and `virtctl console -n e2e <vm>` a
-VM's console. When other VM tests share the machine, run one at a time, for example under
-`flock`.
+controller's image built from the tree, installs the controller with `config/default` and the
+classes with `examples/classes`, and runs `go test -tags e2e ./test/e2e`. It deletes the cluster
+at the end unless `E2E_KEEP` is set. A failed run writes the kind logs, the objects, the
+controller's log and the VMs' serial consoles to `e2e-artifacts/`, or to the directory
+`E2E_ARTIFACTS` names. With the cluster kept, `kind get kubeconfig --name chalkos-e2e` gives its
+kubeconfig and `virtctl console -n e2e <vm>` a VM's console. When other VM tests share the
+machine, run one at a time, for example under `flock`.
 
 CI runs the test on a ready pull request with the label `e2e`, nightly on `main`, and by hand from
 the Actions tab. It is no required check.
