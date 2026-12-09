@@ -6,7 +6,7 @@ description: "How the chalkos controller builds each Cluster from the objects th
 # How the controller builds a cluster
 
 The controller reads a cluster the way chalkctl does. It builds the same cluster documents with
-chalkos's fleet package. The documents come from objects of a namespace instead of files.
+chalkos's `pkg/fleet` package. The documents come from objects of a namespace instead of files.
 [How the controller keeps secrets and reaches nodes](nodes.md) describes what it does with the
 nodes.
 
@@ -39,9 +39,9 @@ The other Clusters of the namespace are not affected:
 
 ```text
 $ kubectl get clusters -n fleet-site
-NAME   FLAVOR       READY   PAUSED   RUN         AGE
-core   kubernetes   False   false                3m
-edge   router       True    false    Succeeded   3m
+NAME   FLAVOR   READY   PAUSED   RUN         AGE
+core   k8s      False   false                3m
+edge   router   True    false    Succeeded   3m
 $ kubectl get cluster core -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}'
 MachinePool/workers: MachinePool workers: imageName names node-kvm, which the images of Cluster core do not define
 ```

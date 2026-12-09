@@ -62,8 +62,8 @@ a run changes the cluster's nodes, or is being stopped, and `False` otherwise:
 
 ```text
 $ kubectl get cluster site -n fleet-site
-NAME   FLAVOR       READY   PAUSED   RUN       AGE
-site   kubernetes   True    false    Running   3d
+NAME   FLAVOR   READY   PAUSED   RUN       AGE
+site   k8s      True    false    Running   3d
 $ kubectl get cluster site -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="Progressing")]}' | jq .
 {
   "type": "Progressing",
@@ -313,8 +313,9 @@ chalkos-cluster-site   controller/chalkos-controller-6d9f7-x2kq8#1-K3QF7ZPA     
 The Lease is the lock of every executor that runs a cluster from Kubernetes and records the run in
 `status.run`. The cluster's [Operations](operations.md) take it too, and go first: while one waits
 for the Lease, the cluster's run stops at its next safe point and none starts, with reason
-`OperationQueued`. chalkctl's `--here` mode is meant to take the same Lease. While another executor
-holds it, the controller starts nothing, sets `LeaseHeld`, and tries again every half of
+`OperationQueued`. chalkctl does not take the Lease yet; a chalkctl that runs a cluster from its
+Kubernetes namespace is planned in [chalkos#370](https://github.com/chalkos-dev/chalkos/issues/370).
+While another executor holds it, the controller starts nothing, sets `LeaseHeld`, and tries again every half of
 `--run-lease-duration`:
 
 ```text
@@ -344,9 +345,9 @@ An Operation that was running goes on to its end:
 $ kubectl patch cluster site -n fleet-site --type merge -p '{"spec":{"paused":true}}'
 cluster.fleet.chalkos.dev/site patched
 $ kubectl get cluster site -n fleet-site -w
-NAME   FLAVOR       READY   PAUSED   RUN       AGE
-site   kubernetes   True    true     Running   3d
-site   kubernetes   True    true     Stopped   3d
+NAME   FLAVOR   READY   PAUSED   RUN       AGE
+site   k8s      True    true     Running   3d
+site   k8s      True    true     Stopped   3d
 $ kubectl get cluster site -n fleet-site -o jsonpath='{.status.run.reason}'
 requested
 ```
@@ -393,8 +394,7 @@ The controller keeps two things in memory alone, so a restart forgets them:
 ## Runs of another executor
 
 The controller resumes only its own runs, whose executor starts with `controller/`. An unfinished
-run in `status.run` of another executor, as one chalkctl `--here` left, is neither resumed nor
-replaced. The controller sets `ForeignRun` and runs nothing on the cluster:
+run in `status.run` of another executor is neither resumed nor replaced. The controller sets `ForeignRun` and runs nothing on the cluster:
 
 ```text
 $ kubectl get cluster site -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="Progressing")].message}'
@@ -552,7 +552,10 @@ To hand the cluster back:
 | `--run-retry` | `5m` | How long the controller waits before it resumes a run that failed, paused or was fenced out, or starts again a run that failed to start or was refused on a degraded cluster. |
 | `--run-poll` | `3s` | How often a run looks at a node it waits for, such as one that reboots. |
 | `--leader-elect` | `true` | Elect a leader among the controller's replicas, so that one of them acts. Turn it off only for local development. |
-| `--observe-interval` | `2m` | Also how often the controller looks at a cluster without a change, and reads the tags of its images. |
+| `--observe-interval` | `2m` | How often the controller reads an installed node's status, looks at a cluster without a change, and reads the tags of its images. |
+| `--metrics-bind-address` | `0` | The address of the controller-runtime metrics endpoint, served over plain HTTP, such as `:8080`. `0` turns it off. The Helm chart sets it from `metrics.port` when `metrics.enabled` is true. |
+| `--health-probe-bind-address` | `:8081` | The address of the liveness and readiness probes, `/healthz` and `/readyz`. |
+| `--version` | `false` | Print the controller's version and exit. |
 
 Leader election is on by default, so one replica of the controller or several can run. The
 run manager runs on the leader alone. Turn it off with `--leader-elect=false` only for local

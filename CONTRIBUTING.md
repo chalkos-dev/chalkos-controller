@@ -88,7 +88,7 @@ version `go.mod` requires. A change to chalkos's kinds takes three steps:
 
 Format the code with `gofmt -l -w .` and `nix fmt` before you commit. Commits follow
 [Conventional Commits](https://www.conventionalcommits.org/): a type, an optional scope and a
-summary in the imperative, such as `docs: describe the fleet model`. The body, when there is
+summary in the imperative, such as `docs: describe the cluster model`. The body, when there is
 one, says what changed and why.
 
 Sign off every commit with `git commit -s`. The sign-off adds the trailer

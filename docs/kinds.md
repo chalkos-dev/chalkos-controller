@@ -50,10 +50,6 @@ lists every field of each kind.
 `kubectl get chalkos` lists the objects of every kind. `cmach` is the short name of Machine, `cop`
 of Operation and `cep` of Endpoint.
 
-Cluster API also has kinds named Cluster, Machine and MachinePool. On a management cluster that
-runs both, `kubectl get machines` may pick either group, so name the group in full, as in
-`kubectl get machines.fleet.chalkos.dev`, or use `kubectl get chalkos` or `cmach`.
-
 ## Cluster
 
 A Cluster holds what all of its nodes share: the flavor its images carry, the images its pools
@@ -64,9 +60,9 @@ from. `paused: true` stops the controller from acting on the cluster.
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: Cluster
-metadata: {name: prod, namespace: fleet-prod}
+metadata: {name: prod, namespace: fleet-site}
 spec:
-  flavor: kubernetes
+  flavor: k8s
   images:
     k8s-metal: {source: {oci: registry.site.local/chalkos/k8s-metal@sha256:4c…}}
   files:
@@ -101,7 +97,7 @@ entry: the controller undoes an edit of the Machine's spec.
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: MachinePool
-metadata: {name: prod-workers, namespace: fleet-prod}
+metadata: {name: prod-workers, namespace: fleet-site}
 spec:
   clusterRef: {name: prod}
   imageName: k8s-metal
@@ -134,7 +130,7 @@ the controller from an entry of its pool's `machines`; the pool owns such a Mach
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: Machine
-metadata: {name: prod-workers-7xk2p, namespace: fleet-prod}
+metadata: {name: prod-workers-7xk2p, namespace: fleet-site}
 spec:
   clusterRef: {name: prod}
   poolRef: {name: prod-workers}
@@ -173,7 +169,7 @@ Machine goes, with the phase `Removing` meanwhile;
 [Removing a node](operations.md#removing-a-node) describes it.
 
 ```text
-$ kubectl get cmach -n fleet-prod
+$ kubectl get cmach -n fleet-site
 NAME                 CLUSTER   POOL           ADDRESS       PHASE     UP-TO-DATE   AGE
 prod-workers-7xk2p   prod      prod-workers   10.244.3.17   Running   True         3d
 ```
@@ -189,7 +185,7 @@ cluster](clusters.md#members-and-desired-config-versions) says how the controlle
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: MachineConfig
-metadata: {name: prod-cluster, namespace: fleet-prod}
+metadata: {name: prod-cluster, namespace: fleet-site}
 spec:
   documents: |
     apiVersion: chalkos.dev/v1alpha1
@@ -210,7 +206,7 @@ The controller writes `status`.
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: Operation
-metadata: {name: prod-cas-2026-12, namespace: fleet-prod}
+metadata: {name: prod-cas-2026-12, namespace: fleet-site}
 spec:
   clusterRef: {name: prod}
   rotate: {target: cas}
@@ -229,7 +225,7 @@ status:
       - kind: Outputs
         name: outputs
         overridable: true
-        outputs: [Operation fleet-prod/alice-kubeconfig]
+        outputs: [Operation fleet-site/alice-kubeconfig]
         reason: 1 output derived from ca was issued by the old value, which the finish stops trusting
   conditions:
     - {type: Progressing, status: "False", reason: Guard, message: "the finish waits for 1 guard: outputs; set spec.rotate.finishNow to finish now"}
@@ -244,7 +240,7 @@ made from, and has a `Stale` condition that turns `True` once a rotation changes
 controller then runs it again.
 
 ```text
-$ kubectl get cop -n fleet-prod
+$ kubectl get cop -n fleet-site
 NAME               CLUSTER   OPERATION                    PHASE       STALE   AGE
 alice-kubeconfig   prod      run k8s/kubeconfig on prod   Succeeded   True    19d
 prod-cas-2026-12   prod      rotate prod/cas              Paused              17m
@@ -266,7 +262,7 @@ example classes that [Provisioning](provisioning.md#how-to-apply-the-example-cla
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: Provision
-metadata: {name: prod-workers, namespace: fleet-prod}
+metadata: {name: prod-workers, namespace: fleet-site}
 spec:
   classRef: {name: kubevirt-node}
   poolRef: {name: workers}
@@ -345,7 +341,7 @@ of its inventory. An Endpoint stays while its Cluster exists and is not being de
 nodes' config holds it, and the `Removing` message says so.
 
 ```text
-$ kubectl get provisions,cep -n fleet-prod
+$ kubectl get provisions,cep -n fleet-site
 NAME                                         CLASS           POOL      REPLICAS   RUNNING   READY   AGE
 provision.fleet.chalkos.dev/prod-api         service-lb                                     True    3d
 provision.fleet.chalkos.dev/prod-workers     kubevirt-node   workers   2          1         False   3d

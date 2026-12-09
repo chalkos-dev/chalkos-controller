@@ -132,7 +132,7 @@ It reads the VM's virt-launcher pod to find the Machine's address.
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: Provision
-metadata: {name: prod-workers, namespace: fleet-prod}
+metadata: {name: prod-workers, namespace: fleet-site}
 spec:
   classRef: {name: kubevirt-node}
   poolRef: {name: workers}
@@ -161,7 +161,7 @@ installs the node in place on the same disk, so the VM has a single disk. The po
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: MachinePool
-metadata: {name: workers, namespace: fleet-prod}
+metadata: {name: workers, namespace: fleet-site}
 spec:
   clusterRef: {name: prod}
   imageName: k8s
@@ -202,10 +202,10 @@ A Machine's address is its pod's `status.podIP`; until the pod runs, the Machine
 pending and the Machine waits.
 
 ```console
-$ kubectl -n fleet-prod get pods -l kubevirt.io=virt-launcher -L fleet.chalkos.dev/machine
+$ kubectl -n fleet-site get pods -l kubevirt.io=virt-launcher -L fleet.chalkos.dev/machine
 NAME                                   READY   STATUS    RESTARTS   AGE   MACHINE
 virt-launcher-prod-workers-7xk2p-q8d   3/3     Running   0          4m    prod-workers-7xk2p
-$ kubectl -n fleet-prod get cmach prod-workers-7xk2p -o jsonpath='{.spec.address}'
+$ kubectl -n fleet-site get cmach prod-workers-7xk2p -o jsonpath='{.spec.address}'
 10.244.1.17
 ```
 
@@ -247,7 +247,7 @@ makes no Machines.
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: Provision
-metadata: {name: prod-api, namespace: fleet-prod}
+metadata: {name: prod-api, namespace: fleet-site}
 spec:
   classRef: {name: service-lb}
   clusterRef: {name: prod}
@@ -261,7 +261,7 @@ The cluster's config then reaches its API through the Endpoint, as a Kubernetes 
 does with `endpoint: {endpointRef: {name: api, port: apiserver}}`:
 
 ```console
-$ kubectl -n fleet-prod get cep
+$ kubectl -n fleet-site get cep
 NAME       CLUSTER   ENDPOINT   ADDRESSES           AGE
 prod-api   prod      api        ["172.18.255.10"]   2m
 ```
@@ -280,7 +280,7 @@ A Provision names its class in `classRef`, and either a MachinePool in `poolRef`
 the class's schema lacks is refused. `classRef`, `poolRef` and `clusterRef` are immutable.
 
 ```console
-$ kubectl -n fleet-prod get provisions
+$ kubectl -n fleet-site get provisions
 NAME                 CLASS           POOL            REPLICAS   RUNNING   READY   AGE
 prod-api             service-lb                                           True    6m
 prod-control-plane   kubevirt-node   control-plane   1          1         True    6m
@@ -294,7 +294,7 @@ every member runs, `Provisioned`. [Kinds](kinds.md) describes each. While member
 message counts them:
 
 ```console
-$ kubectl -n fleet-prod get provision prod-workers -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}'
+$ kubectl -n fleet-site get provision prod-workers -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}'
 1 of 2 members run
 ```
 
@@ -306,7 +306,7 @@ characters>`, which its Machine and, in `kubevirt-node`, its VM take. A name is 
 exists, `Joining` until it runs, `Running`, and `Removing` once it leaves.
 
 ```console
-$ kubectl -n fleet-prod scale provision prod-workers --replicas 3
+$ kubectl -n fleet-site scale provision prod-workers --replicas 3
 provision.fleet.chalkos.dev/prod-workers scaled
 ```
 
@@ -318,7 +318,7 @@ The annotation `fleet.chalkos.dev/replace=true` on a Machine of a Provision repl
 member joins first, and the old one is removed once the new one runs.
 
 ```console
-$ kubectl -n fleet-prod annotate cmach prod-workers-7xk2p fleet.chalkos.dev/replace=true
+$ kubectl -n fleet-site annotate cmach prod-workers-7xk2p fleet.chalkos.dev/replace=true
 machine.fleet.chalkos.dev/prod-workers-7xk2p annotated
 ```
 
