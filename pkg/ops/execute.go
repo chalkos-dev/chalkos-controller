@@ -13,6 +13,8 @@ func Execute(ctx context.Context, env *Env, job Job) (Outcome, error) {
 		return Rotate(ctx, env, job)
 	case KindRevoke, KindRetire, KindUnrevoke, KindPrune, KindRemove:
 		return Lists(ctx, env, job)
+	case KindRenew:
+		return Renew(ctx, env, job)
 	}
 	return Outcome{}, &Refused{Err: fmt.Errorf("the controller runs no %q Operation", KindOf(job.Spec))}
 }
