@@ -1,0 +1,13 @@
+# KubeVirt for the e2e: TPM and EFI state in PVCs of kind's local-path class, and the bridge
+# binding allowed on the pod network.
+apiVersion: kubevirt.io/v1
+kind: KubeVirt
+metadata:
+  name: kubevirt
+  namespace: kubevirt
+spec:
+  configuration:
+    vmStateStorageClass: standard
+    network:
+      permitBridgeInterfaceOnPodNetwork: true
+  workloadUpdateStrategy: {}

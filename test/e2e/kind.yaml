@@ -1,0 +1,14 @@
+# One node, which runs the controller, KubeVirt and the VMs. kind's nodes are privileged
+# containers; /dev/kvm is mounted explicitly so KubeVirt never falls back to emulation. The VMs
+# take their pods' addresses and run Kubernetes themselves, so kind's pod and service ranges stay
+# clear of the defaults of the clusters inside them, 10.244.0.0/16 and 10.96.0.0/12.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+networking:
+  podSubnet: 10.200.0.0/16
+  serviceSubnet: 10.201.0.0/16
+nodes:
+  - role: control-plane
+    extraMounts:
+      - hostPath: /dev/kvm
+        containerPath: /dev/kvm
