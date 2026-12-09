@@ -2,8 +2,8 @@ apiVersion: v2
 name: chalkos-controller
 description: A Kubernetes controller that manages chalkos clusters
 type: application
-version: 0.3.2 # x-release-please-version
-appVersion: 0.3.2 # x-release-please-version
+version: 0.4.0 # x-release-please-version
+appVersion: 0.4.0 # x-release-please-version
 home: https://controller.chalkos.dev
 sources:
   - https://github.com/chalkos-dev/chalkos-controller
