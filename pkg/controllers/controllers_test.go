@@ -26,6 +26,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/yaml"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
+	clientretry "k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
@@ -243,6 +244,19 @@ func update[T client.Object](t *testing.T, ns, name string, obj T, change func(T
 		}
 		change(obj)
 		return k8sClient.Update(t.Context(), obj)
+	})
+}
+
+// setStatus changes the status of the Operation name in ns, again after a conflict.
+func setStatus(t *testing.T, ns, name string, change func(*v1.Operation)) error {
+	t.Helper()
+	return clientretry.RetryOnConflict(clientretry.DefaultRetry, func() error {
+		var o v1.Operation
+		if err := get(t, ns, name, &o); err != nil {
+			return err
+		}
+		change(&o)
+		return k8sClient.Status().Update(t.Context(), &o)
 	})
 }
 

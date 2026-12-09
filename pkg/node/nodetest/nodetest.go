@@ -28,6 +28,7 @@ import (
 	"github.com/chalkos-dev/chalkos/pkg/clustersecrets"
 	"github.com/chalkos-dev/chalkos/pkg/config"
 	"github.com/chalkos-dev/chalkos/pkg/config/slot"
+	"github.com/chalkos-dev/chalkos/pkg/materials"
 	"github.com/chalkos-dev/chalkos/pkg/nodeconfig"
 	"github.com/chalkos-dev/chalkos/pkg/ociimage"
 	"github.com/chalkos-dev/chalkos/pkg/ociimage/ocitest"
@@ -36,6 +37,7 @@ import (
 	"github.com/chalkos-dev/chalkos/pkg/schema/schematest"
 	"github.com/chalkos-dev/chalkos/pkg/sdk"
 	"github.com/chalkos-dev/chalkos/pkg/sdk/sdktest"
+	"github.com/chalkos-dev/chalkos/pkg/sdk/simnode"
 	"github.com/chalkos-dev/chalkos/pkg/tool/tooltest"
 )
 
@@ -63,12 +65,13 @@ func Installed(t testing.TB, secrets clustersecrets.Secrets, name string) sdktes
 // none.
 func Running(t testing.TB, secrets clustersecrets.Secrets, name, version string) sdktest.Node {
 	t.Helper()
-	return running(t, secrets, name, version, nil)
+	return running(t, secrets, name, version, nil, nil)
 }
 
-// Delivered is Running with the storage section STATE records of the documents on the image of
-// tag, as a node installed with them holds it: a delivery of documents of the same SystemDisk
-// changes no disk.
+// Delivered is Running with the identity and the storage section STATE records of the documents on
+// the image of tag, as a node installed with them holds it: a delivery of documents of the same
+// SystemDisk changes no disk, and a rotation reissues the node's certificate for its identity and
+// changes the cluster CAs it verifies clients by.
 func Delivered(t testing.TB, secrets clustersecrets.Secrets, name, version, tag, documents string) sdktest.Node {
 	t.Helper()
 	docs, err := config.Parse(strings.NewReader(documents))
@@ -91,16 +94,24 @@ func Delivered(t testing.TB, secrets clustersecrets.Secrets, name, version, tag,
 	if err != nil {
 		t.Fatal(err)
 	}
-	return running(t, secrets, name, version, func(s *chalkd.Server) {
+	identity, err := json.Marshal(d.Identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return running(t, secrets, name, version, identity, func(s *chalkd.Server) {
 		writeFile(t, filepath.Join(s.Paths.StateDir, "storage", "storage.json"), string(section))
 		// The node applies a config: it renders its outputs in place and keeps its hostname.
 		s.Loader.Render.Run = outputs.Direct{}
 		s.Loader.SetHostname = func(string) error { return nil }
+		// As chalkd, it verifies clients by the cluster CAs it trusts now, which a rotation of
+		// the cluster CA changes.
+		s.ClientCAs = func() *x509.CertPool { return s.Certificate.ClientCAs() }
 	})
 }
 
-// running is Running, with setup changing the server before it serves.
-func running(t testing.TB, secrets clustersecrets.Secrets, name, version string, setup func(*chalkd.Server)) sdktest.Node {
+// running is Running, whose slot records identity, {} when nil, with setup changing the server
+// before it serves.
+func running(t testing.TB, secrets clustersecrets.Secrets, name, version string, identity []byte, setup func(*chalkd.Server)) sdktest.Node {
 	t.Helper()
 	root := t.TempDir()
 	s := &chalkd.Server{
@@ -122,7 +133,10 @@ func running(t testing.TB, secrets clustersecrets.Secrets, name, version string,
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := slot.Write(dir, slot.Stored{Version: version, Identity: []byte("{}")}); err != nil {
+		if identity == nil {
+			identity = []byte("{}")
+		}
+		if err := slot.Write(dir, slot.Stored{Version: version, Identity: identity}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -358,4 +372,37 @@ func Push(t testing.TB, ref, rootHash string) string {
 		ociimage.Contract{Metadata: []byte(md), Schemas: schematest.Files(t, sdktest.Schemas...),
 			Definitions: map[string][]byte{"50-state.conf": []byte("[Partition]\nLabel=state\n")}})
 	return ocitest.Push(t, img, ref)
+}
+
+// fixtureDescriptor is the descriptor of the flavor fixture of FlavoredImage: the operation
+// credential issues a client certificate from fixtureCA, derives from it, and calls no hook.
+const fixtureDescriptor = `{"apiVersion": "orchestration.chalkos.dev/v1alpha1", "flavor": "fixture", "commands": {"names": ["fixture"]},
+  "operations": {"credential": {"help": "Issue a credential", "derivesFrom": ["fixtureCA"], "steps": [
+    {"name": "credential", "engine": "issue", "issue": {"from": "fixtureCA", "usages": ["client"], "subject": {"commonName": "'alice'"}, "validity": "'720h'"},
+     "output": {"name": "credential", "type": "credential", "file": {"default": "credential.pem"}}}]}}}`
+
+// FixtureDeclarations are the materials of FlavoredImage: one x509-ca, fixtureCA, which no node
+// holds.
+func FixtureDeclarations() *materials.Declarations {
+	return &materials.Declarations{APIVersion: materials.APIVersion, Flavor: "fixture", Materials: map[string]materials.Material{
+		"fixtureCA": {Type: materials.X509CA, Subject: &materials.Subject{CommonName: "fixture"}, Algorithm: "ecdsa-p256", Lifetime: "1y"},
+	}}
+}
+
+// FlavoredImage pushes Image's image of the root hash with the flavor fixture: its descriptor, a
+// hook table without hooks, and FixtureDeclarations. It returns its references by tag and by
+// digest.
+func FlavoredImage(t testing.TB, rootHash string) (tag, digest string) {
+	t.Helper()
+	declarations, err := json.Marshal(FixtureDeclarations())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tag = ocitest.Registry(t) + "/lab/test-metal:v1"
+	md := `{"schemaVersion": 0, "id": "chalkos", "name": "test-metal", "platform": "metal", "rootHash": "` + rootHash + `", "kinds": []}`
+	img := ocitest.Image(t, ociimage.Header{ImageID: "chalkos", RootHash: rootHash, Architecture: "x86-64", Platform: "metal", Tag: "v1"},
+		ociimage.Contract{Metadata: []byte(md), Schemas: schematest.Files(t, sdktest.Schemas...),
+			Definitions:   map[string][]byte{"50-state.conf": []byte("[Partition]\nLabel=state\n")},
+			Orchestration: []byte(fixtureDescriptor), Hooks: simnode.Table(t, "fixture"), Secrets: declarations})
+	return tag, ocitest.Push(t, img, tag)
 }

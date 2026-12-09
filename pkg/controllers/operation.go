@@ -132,9 +132,11 @@ func (x *OpRunner) env(ctx context.Context, op *v1.Operation, c *v1.Cluster, ce 
 		Update: func(ctx context.Context, change func(*clustersecrets.Secrets) (bool, error)) (clustersecrets.Secrets, error) {
 			return updateStore(context.WithoutCancel(ctx), x.Client, x.Reader, c, change)
 		},
-		Rotations:   &rotationStore{client: x.Client, reader: x.Reader, cluster: c},
-		Outputs:     operationOutputs{reader: x.Reader, namespace: c.Namespace, cluster: c.Name},
-		WriteSecret: func(ctx context.Context, name, k string, data []byte) error { return x.writeSecret(ctx, op, name, k, data) },
+		Rotations: &rotationStore{client: x.Client, reader: x.Reader, cluster: c},
+		Outputs:   operationOutputs{reader: x.Reader, namespace: c.Namespace, cluster: c.Name},
+		WriteSecret: func(ctx context.Context, name, k string, data []byte) error {
+			return x.writeSecret(ctx, op, name, k, data)
+		},
 		Progress: func(out ops.Outcome) error {
 			return setOperationStatus(ctx, x.Client, key, func(o *v1.Operation) { outcomeInto(o, out, ce.redact) })
 		},
@@ -144,8 +146,8 @@ func (x *OpRunner) env(ctx context.Context, op *v1.Operation, c *v1.Cluster, ce 
 }
 
 // ended writes where the job left the Operation: Succeeded or Paused from its outcome; Failed for
-// a refusal; Paused to be tried again after any other error. It records the start and end of
-// waits at a rotation's guards as Events.
+// a refusal; Paused to be tried again after any other error. It records as Events the guards of a
+// rotation that hold its finish now and those that held it when the job started, op's, and passed.
 func (x *OpRunner) ended(ctx context.Context, op *v1.Operation, out ops.Outcome, err error, redact func(string) string) error {
 	ctx = context.WithoutCancel(ctx)
 	now := metav1.Now()
@@ -158,9 +160,8 @@ func (x *OpRunner) ended(ctx context.Context, op *v1.Operation, out ops.Outcome,
 	}
 	var waiting, overdue, passed []string
 	serr := setOperationStatus(ctx, x.Client, client.ObjectKeyFromObject(op), func(o *v1.Operation) {
-		before := o.Status.Rotation.DeepCopy()
 		outcomeInto(o, out, redact)
-		waiting, overdue, passed = guardChanges(before, o.Status.Rotation)
+		waiting, overdue, passed = guardChanges(op.Status.Rotation, o.Status.Rotation)
 		o.Status.Phase, o.Status.Retry = phase, nil
 		if reason == ops.ReasonRetryWait {
 			o.Status.Retry = &v1.OperationRetry{At: now, Error: msg}

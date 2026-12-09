@@ -37,30 +37,30 @@ func TestOperationRules(t *testing.T) {
 	if err := k8sClient.Create(t.Context(), rot); err != nil {
 		t.Fatal(err)
 	}
-	rot.Spec.Rotate.FinishNow = true
-	if err := k8sClient.Update(t.Context(), rot); err != nil {
-		t.Fatalf("set finishNow: %v", err)
+	update(t, ns, "rot", &v1.Operation{}, func(o *v1.Operation) { o.Spec.Rotate.FinishNow = true })
+	// The controller writes the status meanwhile, so each change is of the Operation as it is now.
+	refused := func(name, want string, change func(*v1.Operation)) {
+		t.Helper()
+		eventually(t, func() error {
+			var o v1.Operation
+			if err := get(t, ns, name, &o); err != nil {
+				return err
+			}
+			change(&o)
+			if err := k8sClient.Update(t.Context(), &o); err == nil || !strings.Contains(err.Error(), want) {
+				return fmt.Errorf("%s: %v", want, err)
+			}
+			return nil
+		})
 	}
-	rot.Spec.Rotate.FinishNow = false
-	if err := k8sClient.Update(t.Context(), rot); err == nil || !strings.Contains(err.Error(), "finishNow cannot be unset once set") {
-		t.Fatalf("unset finishNow: %v", err)
-	}
-	rot.Spec.Rotate.FinishNow, rot.Spec.Rotate.Target = true, "node-issuer"
-	if err := k8sClient.Update(t.Context(), rot); err == nil || !strings.Contains(err.Error(), "target cannot change") {
-		t.Fatalf("change target: %v", err)
-	}
-	rot.Spec.Rotate.Target, rot.Spec.ClusterRef = "ca", v1.LocalRef{Name: "edge"}
-	if err := k8sClient.Update(t.Context(), rot); err == nil || !strings.Contains(err.Error(), "clusterRef cannot change") {
-		t.Fatalf("change cluster: %v", err)
-	}
+	refused("rot", "finishNow cannot be unset once set", func(o *v1.Operation) { o.Spec.Rotate.FinishNow = false })
+	refused("rot", "target cannot change", func(o *v1.Operation) { o.Spec.Rotate.Target = "node-issuer" })
+	refused("rot", "clusterRef cannot change", func(o *v1.Operation) { o.Spec.ClusterRef = v1.LocalRef{Name: "edge"} })
 	rev := op(ns, "rev", v1.OperationSpec{ClusterRef: prod, Revoke: &v1.RevokeOperation{Name: "n1"}})
 	if err := k8sClient.Create(t.Context(), rev); err != nil {
 		t.Fatal(err)
 	}
-	rev.Spec.Revoke.Name = "n2"
-	if err := k8sClient.Update(t.Context(), rev); err == nil || !strings.Contains(err.Error(), "request cannot change") {
-		t.Fatalf("change a revoke: %v", err)
-	}
+	refused("rev", "request cannot change", func(o *v1.Operation) { o.Spec.Revoke.Name = "n2" })
 }
 
 // A user may create an Operation only of a kind RBAC grants them as the virtual subresource
