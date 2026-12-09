@@ -84,7 +84,14 @@ rules:
   resources:
   - operations
   verbs:
+  - create
   - delete
   - get
   - list
   - watch
+- apiGroups:
+  - fleet.chalkos.dev
+  resources:
+  - operations/core.remove
+  verbs:
+  - create

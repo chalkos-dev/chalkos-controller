@@ -20,6 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -33,10 +34,13 @@ import (
 	secretsourcekube "github.com/chalkos-dev/chalkos/pkg/sdk/secretsource/kube"
 
 	"github.com/chalkos-dev/chalkos-controller/pkg/node"
+	"github.com/chalkos-dev/chalkos-controller/pkg/ops"
 )
 
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machines;machinepools,verbs=get;list;watch
-// +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machines,verbs=patch
+// +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machines,verbs=patch;update
+// +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=operations,verbs=get;list;watch;create
+// +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=operations/core.remove,verbs=create
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machines/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=clusters;machineconfigs,verbs=get;list;watch
@@ -70,6 +74,24 @@ const (
 	// ReasonRebooting: the node accepted the install and reboots into it.
 	ReasonRebooting = "Rebooting"
 )
+
+// FinalizerRemove holds an installed Machine that is deleted until its node's removal ran: the
+// remove phase of its cluster's descriptor and its name retired, through the Operation
+// <machine>-remove.
+const FinalizerRemove = "fleet.chalkos.dev/remove"
+
+// Reasons of a deleted Machine's Ready condition.
+const (
+	// ReasonStillListed: a deleted Machine whose pool still lists it inline.
+	ReasonStillListed = "StillListed"
+	// ReasonRemoving: the Operation <machine>-remove removes the node.
+	ReasonRemoving = "Removing"
+	// ReasonRemoveFailed: the Operation <machine>-remove failed.
+	ReasonRemoveFailed = "RemoveFailed"
+)
+
+// LabelMachine is the label of a remove Operation: the Machine it removes.
+const LabelMachine = "fleet.chalkos.dev/machine"
 
 // Timing is how often and how long the Machine reconciler works on nodes.
 type Timing struct {
@@ -154,6 +176,7 @@ func (r *MachineReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		For(&v1.Machine{}, builder.WithPredicates(predicate.Or[client.Object](predicate.GenerationChangedPredicate{}, predicate.LabelChangedPredicate{}))).
 		Watches(&v1.MachinePool{}, handler.EnqueueRequestsFromMapFunc(r.members), specChanged).
 		Watches(&v1.Cluster{}, handler.EnqueueRequestsFromMapFunc(r.members), specChanged).
+		Watches(&v1.Operation{}, handler.EnqueueRequestsFromMapFunc(removes)).
 		Complete(r)
 }
 
@@ -177,17 +200,107 @@ func (r *MachineReconciler) members(ctx context.Context, o client.Object) []reco
 	return out
 }
 
-// Reconcile sets the Machine's cluster label, then reads its node.
+// removes is the Machine a remove Operation removes.
+func removes(_ context.Context, o client.Object) []reconcile.Request {
+	if name := o.GetLabels()[LabelMachine]; name != "" {
+		return []reconcile.Request{{NamespacedName: client.ObjectKey{Namespace: o.GetNamespace(), Name: name}}}
+	}
+	return nil
+}
+
+// Reconcile removes a deleted Machine's node; otherwise it sets the Machine's cluster label, holds
+// an installed Machine with the remove finalizer, and reads its node.
 func (r *MachineReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var m v1.Machine
 	if err := r.Client.Get(ctx, req.NamespacedName, &m); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	if !m.DeletionTimestamp.IsZero() {
+		return r.remove(ctx, &m)
+	}
 	if changed, err := r.label(ctx, &m); err != nil || changed {
 		// A changed label runs the reconciler again.
 		return ctrl.Result{}, err
 	}
+	if installed(&m) && controllerutil.AddFinalizer(&m, FinalizerRemove) {
+		// A finalizer changes neither the generation nor the labels, so the update does not run
+		// the reconciler again: it goes on to read the node.
+		if err := r.Client.Update(ctx, &m); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
 	return r.observe(ctx, &m)
+}
+
+// installed reports whether the Machine's node was installed: it holds a certificate of its name,
+// so its name is retired when it goes.
+func installed(m *v1.Machine) bool {
+	return meta.IsStatusConditionTrue(m.Status.Conditions, v1.ConditionInstalled)
+}
+
+// remove removes the node of a deleted Machine before the Machine goes: it waits while its pool
+// lists the Machine inline, then creates the Operation <machine>-remove, which runs the remove
+// phase of the Machine's cluster and retires its name, and drops the finalizer once it succeeded.
+// A Machine whose Cluster is gone goes at once: no store is left to retire its name in. A failed
+// Operation the operator deletes is created again, which is how the operator tries again.
+func (r *MachineReconciler) remove(ctx context.Context, m *v1.Machine) (ctrl.Result, error) {
+	if !controllerutil.ContainsFinalizer(m, FinalizerRemove) {
+		return ctrl.Result{}, nil
+	}
+	key := client.ObjectKeyFromObject(m)
+	removing := func(reason, msg string) error {
+		return r.setStatus(ctx, key, func(m *v1.Machine) {
+			m.Status.Phase = v1.MachineRemoving
+			condition(m, v1.ConditionReady, metav1.ConditionFalse, reason, msg)
+		})
+	}
+	var pool v1.MachinePool
+	switch err := r.Client.Get(ctx, client.ObjectKey{Namespace: m.Namespace, Name: m.Spec.PoolRef.Name}, &pool); {
+	case err == nil:
+		if _, listed := pool.Spec.Machines[m.Name]; listed {
+			return ctrl.Result{}, removing(ReasonStillListed,
+				fmt.Sprintf("MachinePool %s still lists the machine; remove it from the pool's machines, and the controller removes the node", pool.Name))
+		}
+	case !apierrors.IsNotFound(err):
+		return ctrl.Result{}, err
+	}
+	var c v1.Cluster
+	switch err := r.Client.Get(ctx, client.ObjectKey{Namespace: m.Namespace, Name: m.Spec.ClusterRef.Name}, &c); {
+	case apierrors.IsNotFound(err):
+		r.Recorder.Eventf(m, nil, corev1.EventTypeWarning, "NameNotRetired", "Remove",
+			"the Cluster %s is gone, so no secrets store is left to retire the name %s in", m.Spec.ClusterRef.Name, m.Name)
+		controllerutil.RemoveFinalizer(m, FinalizerRemove)
+		return ctrl.Result{}, r.Client.Update(ctx, m)
+	case err != nil:
+		return ctrl.Result{}, err
+	}
+	name := m.Name + "-remove"
+	var op v1.Operation
+	switch err := r.Client.Get(ctx, client.ObjectKey{Namespace: m.Namespace, Name: name}, &op); {
+	case apierrors.IsNotFound(err):
+		op = v1.Operation{
+			ObjectMeta: metav1.ObjectMeta{Namespace: m.Namespace, Name: name,
+				Labels: map[string]string{LabelMachine: m.Name, ops.LabelCreatedBy: ops.CreatedBy}},
+			Spec: v1.OperationSpec{ClusterRef: m.Spec.ClusterRef, Remove: &v1.NameOperation{Name: m.Name}},
+		}
+		if err := controllerutil.SetOwnerReference(&c, &op, r.Client.Scheme()); err != nil {
+			return ctrl.Result{}, err
+		}
+		if err := r.Client.Create(ctx, &op); err != nil {
+			return ctrl.Result{}, err
+		}
+		r.Recorder.Eventf(m, &op, corev1.EventTypeNormal, ReasonRemoving, "Remove", "removing the node through Operation %s", name)
+	case err != nil:
+		return ctrl.Result{}, err
+	}
+	switch op.Status.Phase {
+	case v1.OperationSucceeded:
+		controllerutil.RemoveFinalizer(m, FinalizerRemove)
+		return ctrl.Result{}, r.Client.Update(ctx, m)
+	case v1.OperationFailed:
+		return ctrl.Result{}, removing(ReasonRemoveFailed, fmt.Sprintf("Operation %s failed; delete it to try again", name))
+	}
+	return ctrl.Result{}, removing(ReasonRemoving, fmt.Sprintf("Operation %s removes the node", name))
 }
 
 // label sets the Machine's cluster label to its clusterRef and reports whether it changed it.
