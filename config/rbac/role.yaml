@@ -47,6 +47,7 @@ rules:
   - clusters/status
   - machinepools/status
   - machines/status
+  - operations/status
   verbs:
   - get
   - patch
@@ -77,4 +78,13 @@ rules:
   - list
   - patch
   - update
+  - watch
+- apiGroups:
+  - fleet.chalkos.dev
+  resources:
+  - operations
+  verbs:
+  - delete
+  - get
+  - list
   - watch

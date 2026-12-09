@@ -26,12 +26,14 @@ import (
 	"k8s.io/apimachinery/pkg/util/yaml"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
+	clientretry "k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	"github.com/chalkos-dev/chalkos-controller/pkg/controllers"
+	"github.com/chalkos-dev/chalkos-controller/pkg/ops"
 	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 )
@@ -106,6 +108,18 @@ func start(ctx context.Context, cfg *rest.Config, done chan<- error) error {
 		Executor: runs.ExecutorPrefix + "test", LeaseDuration: 10 * time.Second, Poll: 100 * time.Millisecond}
 	jobs := &runs.Manager[runs.Job]{Execute: runner.Execute}
 	if err := mgr.Add(jobs); err != nil {
+		return err
+	}
+	opRunner := &controllers.OpRunner{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: rec,
+		Executor: runs.ExecutorPrefix + "test", LeaseDuration: 10 * time.Second, Poll: 100 * time.Millisecond, Timeout: 20 * time.Second}
+	opJobs := &runs.Manager[ops.Job]{Execute: opRunner.Execute}
+	if err := mgr.Add(opJobs); err != nil {
+		return err
+	}
+	operations := &controllers.OperationReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Recorder: rec, Ops: opJobs,
+		RetryAfter: time.Second, LeaseRetry: time.Second, Retry: retry, History: 30 * time.Minute}
+	opJobs.Ended = operations.JobEnded
+	if err := operations.SetupWithManager(mgr); err != nil {
 		return err
 	}
 	observations := &controllers.Observations{}
@@ -230,6 +244,19 @@ func update[T client.Object](t *testing.T, ns, name string, obj T, change func(T
 		}
 		change(obj)
 		return k8sClient.Update(t.Context(), obj)
+	})
+}
+
+// setStatus changes the status of the Operation name in ns, again after a conflict.
+func setStatus(t *testing.T, ns, name string, change func(*v1.Operation)) error {
+	t.Helper()
+	return clientretry.RetryOnConflict(clientretry.DefaultRetry, func() error {
+		var o v1.Operation
+		if err := get(t, ns, name, &o); err != nil {
+			return err
+		}
+		change(&o)
+		return k8sClient.Status().Update(t.Context(), &o)
 	})
 }
 

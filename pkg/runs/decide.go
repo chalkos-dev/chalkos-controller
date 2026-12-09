@@ -74,7 +74,10 @@ type Job struct {
 // State is what Decide decides from.
 type State struct {
 	// Paused is set when the Cluster is paused.
-	Paused  bool
+	Paused bool
+	// Queued names an Operation of the cluster that waits for its Lease or holds it; "" for none.
+	// Operations go first.
+	Queued  string
 	Members []Member
 	// BringUp is set while the cluster's images declare a bootstrap the secrets store does not
 	// record.
@@ -140,6 +143,8 @@ const (
 	ReasonTrialWait   = "TrialWait"
 	// ReasonDegraded is a run that waits for its cluster's health, which is not OK.
 	ReasonDegraded = "Degraded"
+	// ReasonOperationQueued is a cluster whose run waits for an Operation.
+	ReasonOperationQueued = "OperationQueued"
 )
 
 // Decision is what the controller does about a cluster.
@@ -155,6 +160,8 @@ type Decision struct {
 
 // Decide decides what the controller does about a cluster, one run at a time:
 //
+//   - An Operation that waits for the cluster's Lease goes first: a run that goes on stops at its
+//     next safe point, and none starts.
 //   - A job that runs is asked to stop, at its next safe point, once the cluster is paused or its
 //     target is not the one it was planned from; otherwise it goes on.
 //   - Nothing starts on a paused cluster.
@@ -185,6 +192,14 @@ func Decide(s State) Decision {
 
 // decide is Decide, but for a failed attempt.
 func decide(s State) Decision {
+	if s.Queued != "" {
+		if s.Active != nil {
+			return Decision{Action: Stop, Reason: ReasonOperationQueued,
+				Message: fmt.Sprintf("Operation %s waits for the cluster's Lease: the run stops at its next safe point", s.Queued)}
+		}
+		return Decision{Action: Nothing, Reason: ReasonOperationQueued,
+			Message: fmt.Sprintf("Operation %s waits for the cluster's Lease; the controller starts no run before it ran", s.Queued)}
+	}
 	if a := s.Active; a != nil {
 		switch {
 		case s.Paused:

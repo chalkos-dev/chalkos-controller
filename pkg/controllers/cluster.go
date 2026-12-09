@@ -34,6 +34,7 @@ import (
 	secretsourcekube "github.com/chalkos-dev/chalkos/pkg/sdk/secretsource/kube"
 	"github.com/chalkos-dev/chalkos/pkg/strs"
 
+	"github.com/chalkos-dev/chalkos-controller/pkg/ops"
 	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
 )
 
@@ -80,6 +81,7 @@ const readRetry = time.Minute
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=clusters,verbs=get;list;watch;patch
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=clusters/status;machines/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machinepools;machines;machineconfigs,verbs=get;list;watch
+// +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=operations,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;create;update
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
@@ -123,7 +125,8 @@ type ClusterReconciler struct {
 // SetupWithManager registers the reconciler. It runs for a Cluster when its spec or annotations
 // change; when a MachinePool or Machine that names it changes, or a Machine whose node the
 // controller read anew; when any MachineConfig of its namespace changes, since its files may name
-// it; and when its job ended.
+// it; when an Operation of it is created or deleted, or starts or stops wanting its Lease, so a
+// new Operation stops a run at once; and when its job ended.
 func (r *ClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	r.ended = make(chan event.GenericEvent, 64)
 	return ctrl.NewControllerManagedBy(mgr).Named("cluster").
@@ -134,6 +137,7 @@ func (r *ClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			builder.WithPredicates(predicate.Or[client.Object](machinePredicate, observedPredicate))).
 		// A MachineConfig has no status, so each change is one of its documents.
 		Watches(&v1.MachineConfig{}, inNamespace(r.Client, func() client.ObjectList { return &v1.ClusterList{} })).
+		Watches(&v1.Operation{}, handler.EnqueueRequestsFromMapFunc(clusterOf), builder.WithPredicates(wantsChanged)).
 		WatchesRawSource(source.Channel(r.ended, &handler.EnqueueRequestForObject{})).
 		Complete(r)
 }
@@ -152,6 +156,12 @@ func (r *ClusterReconciler) JobEnded(key client.ObjectKey, _ runs.Job, _ error) 
 var observedPredicate = predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool {
 	o, n := e.ObjectOld.(*v1.Machine), e.ObjectNew.(*v1.Machine)
 	return runningConfig(o) != runningConfig(n) || rootHashes(o) != rootHashes(n) || reached(o) != reached(n)
+}}
+
+// wantsChanged passes an Operation created or deleted, and a change of whether it wants its
+// cluster's Lease.
+var wantsChanged = predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool {
+	return ops.Wants(ops.OpOf(e.ObjectOld.(*v1.Operation))) != ops.Wants(ops.OpOf(e.ObjectNew.(*v1.Operation)))
 }}
 
 func runningConfig(m *v1.Machine) string {
@@ -374,11 +384,21 @@ func (r *ClusterReconciler) decide(ctx context.Context, c *v1.Cluster, dc *deliv
 	}
 	at, lastErr := r.Runs.Last(key)
 	s.Attempt = attemptOf(at, lastErr)
+	var opList v1.OperationList
+	if err := r.Client.List(ctx, &opList, client.InNamespace(c.Namespace)); err != nil {
+		return 0, err
+	}
+	queued := make([]ops.Op, 0, len(opList.Items))
+	for i := range opList.Items {
+		queued = append(queued, ops.OpOf(&opList.Items[i]))
+	}
+	s.Queued = ops.Queued(queued, c.Name)
 	var initialized metav1.Condition
 	s.BringUp, initialized = r.bringUp(ctx, c, dc)
 	// An unknown desired value changes the target, which would stop a run that is not stale, or
-	// start one for a node whose image or config may not drift at all.
-	if unknown := desiredUnknown(members); len(unknown) > 0 {
+	// start one for a node whose image or config may not drift at all. A queued Operation stops
+	// the run all the same.
+	if unknown := desiredUnknown(members); len(unknown) > 0 && s.Queued == "" {
 		p := metav1.Condition{Type: v1.ConditionProgressing, Status: metav1.ConditionFalse, Reason: ReasonDesiredUnknown,
 			Message: fmt.Sprintf("the desired image or config of %s is not known yet; the controller decides once it is", strs.And(unknown))}
 		if s.Active != nil {
