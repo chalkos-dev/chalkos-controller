@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -306,6 +307,7 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 				}
 			}
 			rm.Observed = r.Observations.At(client.ObjectKeyFromObject(m), rm.Config, rm.Image)
+			rm.Unjoined = r.Observations.Unjoined(client.ObjectKeyFromObject(m))
 		}
 		runMembers = append(runMembers, rm)
 		// A Machine of the pool's inline machines that the MachinePool reconciler has not created
@@ -434,7 +436,7 @@ func (r *ClusterReconciler) decide(ctx context.Context, c *v1.Cluster, dc *deliv
 		initialized metav1.Condition
 		secrets     *clustersecrets.Secrets
 	)
-	s.BringUp, secrets, initialized = r.bringUp(ctx, c, dc)
+	s.BringUp, secrets, initialized = r.bringUp(ctx, c, dc, members)
 	if secrets != nil {
 		for _, p := range secrets.PendingRevocations {
 			s.Pending = append(s.Pending, p.Name)
@@ -505,9 +507,11 @@ func attemptOf(at time.Time, err error) *runs.Attempt {
 }
 
 // bringUp reports whether the cluster's images declare a bootstrap the secrets store does not
-// record, and the Initialized condition that says so. It returns the store's secrets too; nil when
-// it could not read them.
-func (r *ClusterReconciler) bringUp(ctx context.Context, c *v1.Cluster, dc *deliver.Cluster) (bool, *clustersecrets.Secrets, metav1.Condition) {
+// record, or one it records while a member the controller reaches holds no materials, as a node
+// installed after the bootstrap does until it joins; and the Initialized condition that says
+// whether the store records the bootstrap. It returns the store's secrets too; nil when it could
+// not read them.
+func (r *ClusterReconciler) bringUp(ctx context.Context, c *v1.Cluster, dc *deliver.Cluster, members []runs.Member) (bool, *clustersecrets.Secrets, metav1.Condition) {
 	cond := func(status metav1.ConditionStatus, reason, msg string) metav1.Condition {
 		return metav1.Condition{Type: v1.ConditionInitialized, Status: status, Reason: reason, Message: msg}
 	}
@@ -517,7 +521,14 @@ func (r *ClusterReconciler) bringUp(ctx context.Context, c *v1.Cluster, dc *deli
 	}
 	secrets := &store.Secrets
 	if i := store.Secrets.Initialized; i != nil {
-		return false, secrets, cond(metav1.ConditionTrue, "Bootstrapped", fmt.Sprintf("the cluster %s was bootstrapped at %s", i.ID, i.At.UTC().Format(time.RFC3339)))
+		bootstrapped := cond(metav1.ConditionTrue, "Bootstrapped", fmt.Sprintf("the cluster %s was bootstrapped at %s", i.ID, i.At.UTC().Format(time.RFC3339)))
+		joins := slices.ContainsFunc(members, func(m runs.Member) bool { return m.Reached && !m.Locked && m.Unjoined })
+		if !joins {
+			return false, secrets, bootstrapped
+		}
+		// Only a bootstrap declares joins; a node of images without one holds no materials.
+		b, err := dc.Bundle()
+		return err == nil && b != nil && b.Descriptor != nil && b.Descriptor.Bootstrap != nil, secrets, bootstrapped
 	}
 	b, err := dc.Bundle()
 	if err != nil {

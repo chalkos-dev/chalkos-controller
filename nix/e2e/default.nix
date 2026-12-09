@@ -1,9 +1,9 @@
 # nix run .#e2e [-- <go test flags>]: the kind + KubeVirt end-to-end test. It creates a kind
 # cluster whose node sees /dev/kvm, installs KubeVirt, CDI and cloud-provider-kind, loads the
-# controller's image built from this tree, installs the controller, and runs
-# go test -tags e2e ./test/e2e with the kind cluster's kubeconfig. It runs outside Nix's sandbox
-# and needs Docker and /dev/kvm. E2E_KEEP=1 keeps the cluster; E2E_ARTIFACTS names where the logs
-# of a failed run go.
+# controller's image built from this tree, installs the controller and the example
+# ProvisionClasses, and runs go test -tags e2e ./test/e2e with the kind cluster's kubeconfig. It
+# runs outside Nix's sandbox and needs Docker and /dev/kvm. E2E_KEEP=1 keeps the cluster;
+# E2E_ARTIFACTS names where the logs of a failed run go.
 {
   pkgs,
   image,
@@ -46,6 +46,7 @@ pkgs.writeShellApplication {
       kind export logs "$artifacts/kind" --name "$cluster" || true
       kubectl get -A -o yaml clusters.fleet.chalkos.dev,machinepools,machines,machineconfigs,operations \
         >"$artifacts/chalkos.yaml" || true
+      kubectl get -A -o yaml provisionclasses,provisions,endpoints.fleet.chalkos.dev >"$artifacts/provisions.yaml" || true
       kubectl get -A -o yaml virtualmachines,virtualmachineinstances,datavolumes,services,pods >"$artifacts/infra.yaml" || true
       kubectl logs -n chalkos-system deploy/chalkos-controller >"$artifacts/controller.log" || true
       for pod in $(kubectl get pods -A -l kubevirt.io=virt-launcher -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{" "}{end}'); do
@@ -87,7 +88,9 @@ pkgs.writeShellApplication {
     kind load image-archive ${image} --name "$cluster"
     kubectl apply -k config/default
     kubectl wait -n chalkos-system deploy/chalkos-controller --for condition=Available --timeout 5m
+    kubectl apply -k examples/classes
+    kubectl wait provisionclasses --all --for condition=Ready --timeout 5m
 
-    go test -tags e2e -count 1 -timeout 90m -v ./test/e2e "$@"
+    go test -tags e2e -count 1 -timeout 120m -v ./test/e2e "$@"
   '';
 }

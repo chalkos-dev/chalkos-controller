@@ -169,7 +169,7 @@ func TestObservationsMatchTheStatus(t *testing.T) {
 	key := client.ObjectKey{Namespace: "ns", Name: "n1"}
 	var o Observations
 	at := time.Now()
-	o.set(key, at, "v2", "h2")
+	o.set(key, at, "v2", "h2", true)
 	if got := o.At(key, "v2", "h2"); !got.Equal(at) {
 		t.Errorf("At of the status read = %v, want %v", got, at)
 	}
@@ -181,5 +181,26 @@ func TestObservationsMatchTheStatus(t *testing.T) {
 	var none *Observations
 	if got := none.At(key, "v2", "h2"); !got.IsZero() {
 		t.Errorf("nil At = %v", got)
+	}
+}
+
+// A node read without materials is unjoined until a read finds them; one not read yet is not.
+func TestObservationsUnjoined(t *testing.T) {
+	key := client.ObjectKey{Namespace: "ns", Name: "w2"}
+	var o Observations
+	if o.Unjoined(key) {
+		t.Error("unread node unjoined")
+	}
+	o.set(key, time.Now(), "v1", "h1", false)
+	if !o.Unjoined(key) {
+		t.Error("node without materials not unjoined")
+	}
+	o.set(key, time.Now(), "v1", "h1", true)
+	if o.Unjoined(key) {
+		t.Error("node with materials unjoined")
+	}
+	var none *Observations
+	if none.Unjoined(key) {
+		t.Error("nil Unjoined")
 	}
 }

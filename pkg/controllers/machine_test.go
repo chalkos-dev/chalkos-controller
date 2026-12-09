@@ -40,7 +40,8 @@ func machine(t *testing.T, ns, name string, check func(m *v1.Machine) error) err
 }
 
 // TestObserveAnInstalledNode reads an installed node into its Machine: the image it runs, its
-// certificate's expiry and renewal time, and UpToDate unknown while the node reports no running config.
+// certificate's expiry and renewal time, and UpToDate unknown while the node reports no running
+// config. The Machine holds the remove finalizer from the moment its status says Installed.
 func TestObserveAnInstalledNode(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
@@ -59,6 +60,10 @@ func TestObserveAnInstalledNode(t *testing.T) {
 			}
 			if err := condition(m.Status.Conditions, v1.ConditionInstalled, metav1.ConditionTrue, controllers.ReasonInstalled); err != nil {
 				return err
+			}
+			// The finalizer goes on before the status says Installed.
+			if !controllerutil.ContainsFinalizer(m, controllers.FinalizerRemove) {
+				t.Fatalf("Installed without the remove finalizer: %v", m.Finalizers)
 			}
 			if err := condition(m.Status.Conditions, v1.ConditionReady, metav1.ConditionTrue, controllers.ReasonReachable); err != nil {
 				return err

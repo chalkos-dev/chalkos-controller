@@ -19,13 +19,18 @@ Apply the release's `install.yaml`:
 $ kubectl apply -f https://github.com/chalkos-dev/chalkos-controller/releases/download/v0.1.0/install.yaml
 namespace/chalkos-system created
 customresourcedefinition.apiextensions.k8s.io/clusters.fleet.chalkos.dev created
+customresourcedefinition.apiextensions.k8s.io/endpoints.fleet.chalkos.dev created
 customresourcedefinition.apiextensions.k8s.io/machineconfigs.fleet.chalkos.dev created
 customresourcedefinition.apiextensions.k8s.io/machinepools.fleet.chalkos.dev created
 customresourcedefinition.apiextensions.k8s.io/machines.fleet.chalkos.dev created
 customresourcedefinition.apiextensions.k8s.io/operations.fleet.chalkos.dev created
+customresourcedefinition.apiextensions.k8s.io/provisionclasses.fleet.chalkos.dev created
+customresourcedefinition.apiextensions.k8s.io/provisions.fleet.chalkos.dev created
 serviceaccount/chalkos-controller created
 clusterrole.rbac.authorization.k8s.io/chalkos-controller created
+clusterrole.rbac.authorization.k8s.io/chalkos-controller-provision created
 clusterrolebinding.rbac.authorization.k8s.io/chalkos-controller created
+clusterrolebinding.rbac.authorization.k8s.io/chalkos-controller-provision created
 deployment.apps/chalkos-controller created
 validatingadmissionpolicy.admissionregistration.k8s.io/operations.fleet.chalkos.dev created
 validatingadmissionpolicybinding.admissionregistration.k8s.io/operations.fleet.chalkos.dev created
@@ -43,6 +48,7 @@ controller and its CRDs in place.
 | Namespace `chalkos-system` | Holds the controller. It enforces the restricted Pod Security Standard. |
 | The CRDs of `fleet.chalkos.dev` | The kinds that [Kinds](kinds.md) describes. |
 | ServiceAccount, ClusterRole and ClusterRoleBinding `chalkos-controller` | The controller's rights. The ClusterRole covers the Leases of leader election and of the clusters' runs. |
+| ClusterRole and ClusterRoleBinding `chalkos-controller-provision` | What ProvisionClasses make. The ClusterRole has no rules of its own: it aggregates every ClusterRole labelled `fleet.chalkos.dev/aggregate-to-controller: "true"`, such as those of the [example classes](provisioning.md#how-to-apply-the-example-classes). |
 | ValidatingAdmissionPolicy and its binding `operations.fleet.chalkos.dev` | Lets a user create an Operation only of a kind RBAC grants them; [Who may run what](operations.md#who-may-run-what) describes it. |
 | Deployment `chalkos-controller` | One replica with `--leader-elect`. It runs as the user 65532 on a read-only root filesystem, and serves its health and readiness probes on port 8081. |
 

@@ -1,6 +1,9 @@
-# A one-node chalkos Kubernetes cluster written by hand around the VM cp1 of handmade-vm.yaml:
-# @CP_IP@ is the VM's launcher pod IP, which is the Machine's address and the API server's
-# Endpoint. The images are chalkos-k8s v0.10.0's.
+# A chalkos Kubernetes cluster from nothing: a load balancer for its API, one control plane and
+# one worker, each a KubeVirt VM of the example classes. The images are chalkos-k8s v0.10.0's.
+apiVersion: v1
+kind: Namespace
+metadata: {name: e2e}
+---
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: MachineConfig
 metadata: {name: cluster, namespace: e2e}
@@ -10,7 +13,6 @@ spec:
     kind: Cluster
     metadata: {name: default}
     spec:
-      allowSchedulingOnControlPlanes: true
       endpoint: {endpointRef: {name: api, port: apiserver}}
       images:
         apiServer: registry.k8s.io/kube-apiserver:v1.37.3@sha256:1a00343a748fe98faed757d719c4836465dfc63c96a6d3d07f2fc20397971773
@@ -27,14 +29,6 @@ spec:
     kind: Flannel
     metadata: {name: default}
     spec: {mtu: 1400}
-    ---
-    apiVersion: chalkos.dev/v1alpha1
-    kind: Endpoint
-    metadata: {name: api}
-    spec:
-      addresses: ["@CP_IP@"]
-      ports:
-        - {name: apiserver, port: 6443}
 ---
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: MachineConfig
@@ -45,6 +39,16 @@ spec:
     kind: Node
     metadata: {name: default}
     spec: {type: controlplane}
+---
+apiVersion: fleet.chalkos.dev/v1alpha1
+kind: MachineConfig
+metadata: {name: workers, namespace: e2e}
+spec:
+  documents: |
+    apiVersion: k8s.chalkos.dev/v1alpha1
+    kind: Node
+    metadata: {name: default}
+    spec: {type: worker}
 ---
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: Cluster
@@ -71,10 +75,51 @@ spec:
         var: {size: 8G}
 ---
 apiVersion: fleet.chalkos.dev/v1alpha1
-kind: Machine
-metadata: {name: cp1, namespace: e2e}
+kind: MachinePool
+metadata: {name: workers, namespace: e2e}
 spec:
   clusterRef: {name: prod}
+  imageName: k8s
+  files: [{machineConfigRef: {name: workers}}]
+  nodeTemplate:
+    - apiVersion: storage.chalkos.dev/v1alpha1
+      kind: SystemDisk
+      metadata: {name: system}
+      spec:
+        disk: {path: "${machine.spec.facts.rootDisk}"}
+        var: {size: 8G}
+---
+# The load balancer of the API: a Service of type LoadBalancer in front of the control planes,
+# whose address cloud-provider-kind gives, and the Endpoint api the Cluster document names.
+apiVersion: fleet.chalkos.dev/v1alpha1
+kind: Provision
+metadata: {name: prod-api, namespace: e2e}
+spec:
+  classRef: {name: service-lb}
+  clusterRef: {name: prod}
+  values:
+    endpoint: api
+    pool: control-plane
+    ports: [{name: apiserver, port: 6443}]
+---
+apiVersion: fleet.chalkos.dev/v1alpha1
+kind: Provision
+metadata: {name: prod-control-plane, namespace: e2e}
+spec:
+  classRef: {name: kubevirt-node}
   poolRef: {name: control-plane}
-  address: "@CP_IP@"
-  facts: {rootDisk: /dev/vda}
+  replicas: 1
+  values:
+    memory: 3Gi
+    bootDisk: "docker://ghcr.io/chalkos-dev/chalkos-k8s/k8s-1-37-kvm-disk@sha256:b64e274012af43e1a6b646531537c9237243a9a5328f4a95383d6e178c77a34e"
+---
+apiVersion: fleet.chalkos.dev/v1alpha1
+kind: Provision
+metadata: {name: prod-workers, namespace: e2e}
+spec:
+  classRef: {name: kubevirt-node}
+  poolRef: {name: workers}
+  replicas: 1
+  values:
+    memory: 2Gi
+    bootDisk: "docker://ghcr.io/chalkos-dev/chalkos-k8s/k8s-1-37-kvm-disk@sha256:b64e274012af43e1a6b646531537c9237243a9a5328f4a95383d6e178c77a34e"

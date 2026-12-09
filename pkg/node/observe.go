@@ -31,6 +31,9 @@ type Observation struct {
 	TrustGeneration uint64
 	// Running and Staged are the versions of the config the node runs and has staged.
 	Running, Staged string
+	// Materials is set when the node holds managed materials: it joined its cluster, or the
+	// bootstrap ran on it. A node installed after the bootstrap holds none until it joins.
+	Materials bool
 }
 
 // Observe reads the installed node name at addr, verified by the cluster CAs of s, the cluster's
@@ -51,6 +54,7 @@ func Observe(ctx context.Context, addr string, s clustersecrets.Secrets, name st
 		TrustGeneration: st.GetTrustState().GetGeneration(),
 		Running:         st.GetConfigVersion(),
 		Staged:          st.GetStagedConfigVersion(),
+		Materials:       st.GetMaterials() != nil,
 	}
 	if staged := st.GetBoot().GetStaged().GetRootHash(); len(staged) > 0 {
 		o.StagedRootHash = hex.EncodeToString(staged)
