@@ -39,7 +39,7 @@ import (
 
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machines;machinepools,verbs=get;list;watch
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machines,verbs=patch;update
-// +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=operations,verbs=get;list;watch;create
+// +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=operations,verbs=get;list;watch;create;delete
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=operations/core.remove,verbs=create
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machines/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get
@@ -179,7 +179,8 @@ func (o *Observations) set(key client.ObjectKey, at time.Time, config, image str
 }
 
 // SetupWithManager registers the reconciler. It runs for a change of a Machine's spec or labels,
-// for each Machine of a pool or a Cluster when its spec changes, and again after each Timing
+// for each Machine of a pool when its spec changes, of a Cluster when its spec or annotations
+// change, and again after each Timing
 // interval. It reads Secrets past the cache and does not watch them: an install that waits on a
 // bootstrap client tries again after Timing.Observe and then reads the Secret anew.
 func (r *MachineReconciler) SetupWithManager(mgr ctrl.Manager) error {
@@ -188,7 +189,8 @@ func (r *MachineReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		WithOptions(controller.Options{MaxConcurrentReconciles: max(r.Timing.Concurrency, 1)}).
 		For(&v1.Machine{}, builder.WithPredicates(predicate.Or[client.Object](predicate.GenerationChangedPredicate{}, predicate.LabelChangedPredicate{}))).
 		Watches(&v1.MachinePool{}, handler.EnqueueRequestsFromMapFunc(r.members), specChanged).
-		Watches(&v1.Cluster{}, handler.EnqueueRequestsFromMapFunc(r.members), specChanged).
+		// The release annotation lets go of the Cluster's Machines, so its change counts too.
+		Watches(&v1.Cluster{}, handler.EnqueueRequestsFromMapFunc(r.members), builder.WithPredicates(specOrAnnotations)).
 		Watches(&v1.Operation{}, handler.EnqueueRequestsFromMapFunc(removes)).
 		Complete(r)
 }
@@ -222,13 +224,20 @@ func removes(_ context.Context, o client.Object) []reconcile.Request {
 }
 
 // Reconcile removes a deleted Machine's node; otherwise it sets the Machine's cluster label and
-// reads its node, holding the Machine of an installed node with the remove finalizer.
+// reads its node, holding the Machine of an installed node with the remove finalizer. A Machine
+// of a released Cluster loses the remove finalizer and its node is not read.
 func (r *MachineReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var m v1.Machine
 	if err := r.Client.Get(ctx, req.NamespacedName, &m); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if !m.DeletionTimestamp.IsZero() {
+		switch c, err := r.clusterOf(ctx, &m); {
+		case err != nil:
+			return ctrl.Result{}, err
+		case c != nil && released(c):
+			return r.letGo(ctx, &m)
+		}
 		return r.remove(ctx, &m)
 	}
 	if changed, err := r.label(ctx, &m); err != nil || changed {
@@ -303,6 +312,39 @@ func (r *MachineReconciler) remove(ctx context.Context, m *v1.Machine) (ctrl.Res
 	return ctrl.Result{}, removing(ReasonRemoving, fmt.Sprintf("Operation %s removes the node", name))
 }
 
+// clusterOf is the Cluster the Machine's clusterRef names, nil when it does not exist.
+func (r *MachineReconciler) clusterOf(ctx context.Context, m *v1.Machine) (*v1.Cluster, error) {
+	var c v1.Cluster
+	if err := r.Client.Get(ctx, client.ObjectKey{Namespace: m.Namespace, Name: m.Spec.ClusterRef.Name}, &c); err != nil {
+		return nil, client.IgnoreNotFound(err)
+	}
+	return &c, nil
+}
+
+// letGo drops the remove finalizer of a deleted Machine of a released Cluster, so it goes without
+// the remove phase and its name is not retired. A remove Operation that waits, as one created
+// while the cluster was paused, is deleted with it; one that runs ends first.
+func (r *MachineReconciler) letGo(ctx context.Context, m *v1.Machine) (ctrl.Result, error) {
+	if !controllerutil.ContainsFinalizer(m, FinalizerRemove) {
+		return ctrl.Result{}, nil
+	}
+	var op v1.Operation
+	switch err := r.Client.Get(ctx, client.ObjectKey{Namespace: m.Namespace, Name: m.Name + "-remove"}, &op); {
+	case apierrors.IsNotFound(err):
+	case err != nil:
+		return ctrl.Result{}, err
+	case op.Status.Phase == v1.OperationRunning:
+		// The Operation's change runs the reconciler again.
+		return ctrl.Result{}, nil
+	case op.Status.Phase != v1.OperationSucceeded && op.Status.Phase != v1.OperationFailed:
+		if err := r.Client.Delete(ctx, &op); client.IgnoreNotFound(err) != nil {
+			return ctrl.Result{}, err
+		}
+	}
+	controllerutil.RemoveFinalizer(m, FinalizerRemove)
+	return ctrl.Result{}, r.Client.Update(ctx, m)
+}
+
 // label sets the Machine's cluster label to its clusterRef and reports whether it changed it.
 func (r *MachineReconciler) label(ctx context.Context, m *v1.Machine) (bool, error) {
 	cluster := m.Spec.ClusterRef.Name
@@ -349,6 +391,14 @@ func (r *MachineReconciler) observe(ctx context.Context, m *v1.Machine) (ctrl.Re
 		return ctrl.Result{}, notReady(ReasonNoCluster, fmt.Sprintf("the Cluster %s that clusterRef names does not exist", m.Spec.ClusterRef.Name))
 	case err != nil:
 		return ctrl.Result{}, err
+	}
+	if released(&c) {
+		// The controller let go of the cluster: it reads no node of it, and a deleted Machine
+		// removes no node.
+		if controllerutil.RemoveFinalizer(m, FinalizerRemove) {
+			return ctrl.Result{}, r.Client.Update(ctx, m)
+		}
+		return ctrl.Result{}, nil
 	}
 	store, err := secretsourcekube.LoadStore(ctx, r.SecretReader, &c)
 	if err != nil {

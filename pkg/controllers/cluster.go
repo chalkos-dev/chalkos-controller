@@ -20,6 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
@@ -102,6 +103,8 @@ const readRetry = time.Minute
 // the UpToDate condition of its Machines unknown.
 // With Runs, it decides the cluster's runs with runs.Decide, starts and stops them, and says why
 // in the Progressing and Initialized conditions.
+// A paused Cluster with the release annotation is neither pinned nor built: its Released
+// condition says whether every Machine let go.
 type ClusterReconciler struct {
 	Client client.Client
 	// SecretReader reads the Secrets that kubernetes://<secret>/<key> sources name, one Get each,
@@ -135,9 +138,9 @@ type ClusterReconciler struct {
 }
 
 // SetupWithManager registers the reconciler. It runs for a Cluster when its spec or annotations
-// change; when a MachinePool or Machine that names it changes, or a Machine whose node the
-// controller read anew; when any MachineConfig of its namespace changes, since its files may name
-// it; when an Operation of it is created or deleted, or starts or stops wanting its Lease, so a
+// change; when a MachinePool or Machine that names it changes, a Machine whose node the
+// controller read anew, or a Machine's finalizers; when any MachineConfig of its namespace
+// changes, since its files may name it; when an Operation of it is created or deleted, or starts or stops wanting its Lease, so a
 // new Operation stops a run at once; and when its job ended.
 func (r *ClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	r.ended = make(chan event.GenericEvent, 64)
@@ -146,7 +149,7 @@ func (r *ClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		For(&v1.Cluster{}, builder.WithPredicates(specOrAnnotations)).
 		Watches(&v1.MachinePool{}, handler.EnqueueRequestsFromMapFunc(clusterOf), specChanged).
 		Watches(&v1.Machine{}, handler.EnqueueRequestsFromMapFunc(clusterOf),
-			builder.WithPredicates(predicate.Or[client.Object](machinePredicate, observedPredicate))).
+			builder.WithPredicates(predicate.Or[client.Object](machinePredicate, observedPredicate, finalizersChanged))).
 		// An Endpoint object is a document of its cluster's nodes, such as a load balancer's address.
 		Watches(&v1.Endpoint{}, handler.EnqueueRequestsFromMapFunc(clusterOf), specChanged).
 		// A MachineConfig has no status, so each change is one of its documents.
@@ -189,6 +192,12 @@ var observedPredicate = predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bo
 	return runningConfig(o) != runningConfig(n) || rootHashes(o) != rootHashes(n) || reached(o) != reached(n)
 }}
 
+// finalizersChanged passes a change of a Machine's finalizers: a released Cluster is Released once
+// no Machine of it holds the remove finalizer.
+var finalizersChanged = predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool {
+	return !slices.Equal(e.ObjectOld.GetFinalizers(), e.ObjectNew.GetFinalizers())
+}}
+
 // wantsChanged passes an Operation created or deleted, and a change of whether it wants its
 // cluster's Lease.
 var wantsChanged = predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool {
@@ -220,6 +229,32 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	before := cluster.DeepCopy()
+	if releaseAsked(&cluster) {
+		var machines v1.MachineList
+		if err := r.Client.List(ctx, &machines, client.InNamespace(req.Namespace)); err != nil {
+			return ctrl.Result{}, err
+		}
+		var holding []string
+		for _, m := range machines.Items {
+			if m.Spec.ClusterRef.Name == cluster.Name && controllerutil.ContainsFinalizer(&m, FinalizerRemove) {
+				holding = append(holding, m.Name)
+			}
+		}
+		cond, stop := releaseStatus(&cluster, holding)
+		cond.ObservedGeneration = cluster.Generation
+		meta.SetStatusCondition(&cluster.Status.Conditions, *cond)
+		if stop {
+			// A job the cluster ran when it was paused goes on to its end; the controller starts
+			// none until the annotation goes. chalkctl cluster export waits until no job runs
+			// before it asks for the release.
+			return ctrl.Result{}, patchStatus(ctx, r.Client, &cluster, client.MergeFrom(before), before.Status, cluster.Status)
+		}
+	} else if meta.RemoveStatusCondition(&cluster.Status.Conditions, v1.ConditionReleased) {
+		if err := patchStatus(ctx, r.Client, &cluster, client.MergeFrom(before), before.Status, cluster.Status); err != nil {
+			return ctrl.Result{}, err
+		}
+		before = cluster.DeepCopy()
+	}
 	_, resolve := cluster.Annotations[AnnotationResolveImages]
 	images := r.pin(ctx, &cluster, resolve)
 	objs, err := kube.List(ctx, r.Client, req.Namespace, cluster.Name)

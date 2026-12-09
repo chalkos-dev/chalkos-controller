@@ -24,6 +24,7 @@ nav = [
     { "Provisioning" = "concepts/provisioning.md" },
     { "In depth" = [
       { "Pause" = "concepts/pause.md" },
+      { "Release" = "concepts/release.md" },
       { "Lease" = "concepts/lease.md" },
       { "Pinned images" = "concepts/pinned-images.md" },
       { "Maintenance jobs" = "concepts/maintenance-jobs.md" },
