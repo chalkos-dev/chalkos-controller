@@ -2,7 +2,6 @@ package controllers_test
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -92,8 +91,8 @@ func TestInstallWithABootstrapClient(t *testing.T) {
 }
 
 // TestBootstrapRefusedUntilTheSecretChanges reports a node whose Bootstrap CA issued none of the
-// bootstrap clients, naming the CA it asks for, and installs it once the Secret holds a client of
-// that CA.
+// bootstrap clients, naming the CA it asks for, and installs it at the next observe interval once
+// the Secret holds a client of that CA, without a watch of Secrets.
 func TestBootstrapRefusedUntilTheSecretChanges(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
@@ -143,46 +142,4 @@ func TestInvalidBootstrapClients(t *testing.T) {
 		t.Fatalf("%d installs sent with an invalid bootstrap client", n)
 	}
 	eventually(t, func() error { return event(t, ns, "n1", "InstallFailed") })
-}
-
-// TestASecretWakesTheInstallsWaitingOnIt maps a change of a Secret to the Machines of the
-// Clusters whose spec.bootstrapClients name it, and whose install waits on a bootstrap client.
-func TestASecretWakesTheInstallsWaitingOnIt(t *testing.T) {
-	ns := namespace(t)
-	paused := func(name string, clients ...v1.BootstrapClient) *v1.Cluster {
-		c := clusterObj(name)
-		c.Spec.Paused, c.Spec.BootstrapClients = true, clients
-		return c
-	}
-	create(t, ns,
-		paused("c", secretRef("prod-installer")), paused("d", secretRef("other")),
-		machineOf("refused", "p", v1.MachineSettings{}), machineOf("invalid", "p", v1.MachineSettings{}),
-		machineOf("installed", "p", v1.MachineSettings{}),
-	)
-	other := machineOf("elsewhere", "p", v1.MachineSettings{})
-	other.Spec.ClusterRef.Name = "d"
-	create(t, ns, other)
-	for name, reason := range map[string]string{"refused": node.ReasonBootstrapRefused, "invalid": node.ReasonBootstrapClientInvalid,
-		"installed": controllers.ReasonInstalled, "elsewhere": node.ReasonBootstrapRefused} {
-		eventually(t, func() error {
-			var m v1.Machine
-			if err := get(t, ns, name, &m); err != nil {
-				return err
-			}
-			meta.SetStatusCondition(&m.Status.Conditions, metav1.Condition{Type: v1.ConditionInstalled, Status: metav1.ConditionFalse, Reason: reason, Message: "-"})
-			return k8sClient.Status().Update(t.Context(), &m)
-		})
-	}
-	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "prod-installer", Namespace: ns}}
-	eventually(t, func() error {
-		var got []string
-		for _, r := range controllers.WaitingOnBootstrapClients(t.Context(), k8sClient, secret) {
-			got = append(got, r.Name)
-		}
-		slices.Sort(got)
-		if !slices.Equal(got, []string{"invalid", "refused"}) {
-			return fmt.Errorf("requests %v, want invalid and refused", got)
-		}
-		return nil
-	})
 }

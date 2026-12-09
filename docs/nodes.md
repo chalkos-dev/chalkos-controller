@@ -87,17 +87,15 @@ writes the key `secrets.json` alone and leaves the Secret's other keys as they a
 
 The store holds the cluster CA's key. Whoever can read the Secret can install and administer every
 node of the cluster, so grant `get` on it to the controller and the cluster's administrators
-alone. The controller reads it with one `get` per reconcile, and never writes a value from the
-store into a status, an event or a log. It watches Secrets by their metadata alone, to try an
-install again as soon as a [bootstrap client](#presenting-a-bootstrap-client) changes, so its
-cache holds no Secret's data.
+alone. The controller reads it with one `get` per reconcile. It neither lists, watches nor caches
+Secrets, and never writes a value from the store into a status, an event or a log.
 
-The controller's ClusterRole in `config/rbac/` grants `get`, `list`, `watch`, `create` and
-`update` on Secrets. A `list` returns the Secrets' data, so the controller can read every Secret
-that its binding reaches. Bound with a ClusterRoleBinding, that holds in every namespace: a
-rule's `resourceNames` cannot name `<cluster>-secrets` for every cluster, and `create` takes no
-resource name at all. To confine the controller to the namespaces of its clusters, bind the
-ClusterRole with a RoleBinding in each of them instead:
+The controller's ClusterRole in `config/rbac/` grants `get`, `create` and `update` on Secrets.
+With `get`, the controller can read any Secret whose name it knows in a namespace its binding
+reaches. Bound with a ClusterRoleBinding, that holds in every namespace: a rule's `resourceNames`
+cannot name `<cluster>-secrets` for every cluster, and `create` takes no resource name at all. To
+confine the controller to the namespaces of its clusters, bind the ClusterRole with a RoleBinding
+in each of them instead:
 
 ```sh
 kubectl create rolebinding chalkos-controller -n fleet-site \
@@ -463,10 +461,11 @@ kubectl create secret tls prod-installer -n fleet-site \
   --cert=prod-installer.pem --key=prod-installer.pem --dry-run=client -o yaml | kubectl apply -f -
 ```
 
-The controller watches these Secrets. When a Secret that `spec.bootstrapClients` names changes, it
-tries again at once each Machine of that Cluster whose install waits with `BootstrapRefused`,
-`BootstrapClientInvalid` or `BootstrapClientExpired`. A change to `spec.bootstrapClients` itself
-tries every Machine of the Cluster again.
+The controller does not watch these Secrets. An install that fails with `BootstrapRefused`,
+`BootstrapClientInvalid` or `BootstrapClientExpired` stands, so the controller tries it again every
+`--observe-interval` and reads the Secrets anew each time: a fixed Secret is picked up at the next
+observe interval. A change to `spec.bootstrapClients` itself tries every Machine of the Cluster
+again at once.
 
 A node in maintenance mode has no list of revoked certificates. A bootstrap client that leaks
 installs machines until it expires, and only replacing the Bootstrap CA stops it. Grant `get` on

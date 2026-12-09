@@ -36,7 +36,7 @@ import (
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machines;machinepools,verbs=get;list;watch
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machines,verbs=patch
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machines/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=get
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=clusters;machineconfigs,verbs=get;list;watch
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
@@ -139,10 +139,9 @@ func (o *Observations) set(key client.ObjectKey, at time.Time, config, image str
 }
 
 // SetupWithManager registers the reconciler. It runs for a change of a Machine's spec or labels,
-// for each Machine of a pool or a Cluster when its spec changes, for each Machine whose install
-// waits on a bootstrap client when a Secret of its Cluster's spec.bootstrapClients changes, and
-// again after each Timing interval. It watches Secrets by their metadata alone, so their data
-// stays out of its cache.
+// for each Machine of a pool or a Cluster when its spec changes, and again after each Timing
+// interval. It reads Secrets past the cache and does not watch them: an install that waits on a
+// bootstrap client tries again after Timing.Observe and then reads the Secret anew.
 func (r *MachineReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("machine").
@@ -150,7 +149,6 @@ func (r *MachineReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		For(&v1.Machine{}, builder.WithPredicates(predicate.Or[client.Object](predicate.GenerationChangedPredicate{}, predicate.LabelChangedPredicate{}))).
 		Watches(&v1.MachinePool{}, handler.EnqueueRequestsFromMapFunc(r.members), specChanged).
 		Watches(&v1.Cluster{}, handler.EnqueueRequestsFromMapFunc(r.members), specChanged).
-		WatchesMetadata(&corev1.Secret{}, handler.EnqueueRequestsFromMapFunc(r.waitingOnBootstrapClients)).
 		Complete(r)
 }
 
