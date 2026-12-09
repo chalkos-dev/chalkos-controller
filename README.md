@@ -65,3 +65,8 @@ release-please sets, as it sets the image's tag in `config/manager/manager.yaml`
 workflow run then pushes the image to ghcr.io, signs it with cosign, attests its provenance and
 its SBOM, and uploads `install.yaml` and the SBOM to the release. Started by hand, the workflow
 does a dry run by default: it builds the image and the assets and publishes nothing.
+
+GitHub creates the package `ghcr.io/chalkos-dev/chalkos-controller` as private on the first push,
+and the workflow's token cannot change its visibility. After the first published release, a
+maintainer makes the package public once in its package settings and connects it to this
+repository there, so that clusters pull the image without credentials.
