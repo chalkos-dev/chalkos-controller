@@ -137,6 +137,7 @@ type Observations struct {
 type observation struct {
 	at            time.Time
 	config, image string
+	materials     bool
 }
 
 // At is when the node of the Machine key was last read, when that read found the config and
@@ -153,7 +154,19 @@ func (o *Observations) At(key client.ObjectKey, config, image string) time.Time 
 	return time.Time{}
 }
 
-func (o *Observations) set(key client.ObjectKey, at time.Time, config, image string) {
+// Unjoined reports whether the last read of the node of the Machine key found it holding no
+// materials; false before it was read.
+func (o *Observations) Unjoined(key client.ObjectKey) bool {
+	if o == nil {
+		return false
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	ob, ok := o.at[key]
+	return ok && !ob.materials
+}
+
+func (o *Observations) set(key client.ObjectKey, at time.Time, config, image string, materials bool) {
 	if o == nil {
 		return
 	}
@@ -162,7 +175,7 @@ func (o *Observations) set(key client.ObjectKey, at time.Time, config, image str
 	if o.at == nil {
 		o.at = map[client.ObjectKey]observation{}
 	}
-	o.at[key] = observation{at: at, config: config, image: image}
+	o.at[key] = observation{at: at, config: config, image: image, materials: materials}
 }
 
 // SetupWithManager registers the reconciler. It runs for a change of a Machine's spec or labels,
@@ -366,7 +379,7 @@ func (r *MachineReconciler) observe(ctx context.Context, m *v1.Machine) (ctrl.Re
 	switch {
 	case err == nil:
 		// Before the write, so the Cluster reconcile the write starts finds the read.
-		r.Observations.set(key, read, o.Running, o.RootHash)
+		r.Observations.set(key, read, o.Running, o.RootHash, o.Materials)
 		return ctrl.Result{RequeueAfter: r.Timing.Observe}, r.observed(ctx, m, o, store.Secrets.TrustGeneration, c.Status.Run)
 	case errors.Is(err, sdk.ErrOtherNode):
 		return ctrl.Result{RequeueAfter: r.Timing.Observe}, unreached(ReasonOtherNode, err.Error())

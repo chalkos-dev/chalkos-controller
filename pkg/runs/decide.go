@@ -36,6 +36,9 @@ type Member struct {
 	Observed time.Time
 	// RenewAt is from when the node's certificate is due for renewal; zero is unknown, never due.
 	RenewAt time.Time
+	// Unjoined is set when the controller's last read found the node holding no materials, as a
+	// node installed after the cluster's bootstrap until it joins.
+	Unjoined bool
 }
 
 // eligible reports whether a run over the cluster changes the node.
@@ -90,7 +93,7 @@ type State struct {
 	Queued  string
 	Members []Member
 	// BringUp is set while the cluster's images declare a bootstrap the secrets store does not
-	// record.
+	// record, or one that it records and a node that holds no materials has not joined.
 	BringUp bool
 	// Renews is set when the controller renews the cluster's node certificates: its flavor does
 	// not renew them itself.
