@@ -3,15 +3,11 @@ package controllers
 import (
 	"context"
 	"fmt"
-	"slices"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/meta"
-	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 
@@ -44,41 +40,4 @@ func bootstrapClients(ctx context.Context, r client.Reader, c *v1.Cluster, now t
 		out = append(out, bc)
 	}
 	return out, nil
-}
-
-// waitsOnBootstrapClients are the reasons of an install that waits on a bootstrap client.
-var waitsOnBootstrapClients = []string{node.ReasonBootstrapRefused, node.ReasonBootstrapClientInvalid, node.ReasonBootstrapClientExpired}
-
-// waitingOnBootstrapClients maps a Secret to the Machines whose install waits on a bootstrap
-// client, of the Clusters whose spec.bootstrapClients name the Secret.
-func (r *MachineReconciler) waitingOnBootstrapClients(ctx context.Context, secret client.Object) []reconcile.Request {
-	var clusters v1.ClusterList
-	if err := r.Client.List(ctx, &clusters, client.InNamespace(secret.GetNamespace())); err != nil {
-		ctrl.LoggerFrom(ctx).Error(err, "list the Clusters of a namespace")
-		return nil
-	}
-	naming := map[string]bool{}
-	for _, c := range clusters.Items {
-		if slices.ContainsFunc(c.Spec.BootstrapClients, func(b v1.BootstrapClient) bool {
-			return b.SecretRef != nil && b.SecretRef.Name == secret.GetName()
-		}) {
-			naming[c.Name] = true
-		}
-	}
-	if len(naming) == 0 {
-		return nil
-	}
-	var machines v1.MachineList
-	if err := r.Client.List(ctx, &machines, client.InNamespace(secret.GetNamespace())); err != nil {
-		ctrl.LoggerFrom(ctx).Error(err, "list the Machines of a namespace")
-		return nil
-	}
-	var out []reconcile.Request
-	for _, m := range machines.Items {
-		c := meta.FindStatusCondition(m.Status.Conditions, v1.ConditionInstalled)
-		if naming[m.Spec.ClusterRef.Name] && c != nil && slices.Contains(waitsOnBootstrapClients, c.Reason) {
-			out = append(out, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&m)})
-		}
-	}
-	return out
 }

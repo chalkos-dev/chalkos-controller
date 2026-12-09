@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"sync"
@@ -26,6 +27,7 @@ import (
 	"github.com/chalkos-dev/chalkos/pkg/fleet"
 	"github.com/chalkos-dev/chalkos/pkg/fleet/kube"
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
+	"github.com/chalkos-dev/chalkos/pkg/pki"
 	"github.com/chalkos-dev/chalkos/pkg/sdk"
 	"github.com/chalkos-dev/chalkos/pkg/sdk/deliver"
 	secretsourcekube "github.com/chalkos-dev/chalkos/pkg/sdk/secretsource/kube"
@@ -36,7 +38,7 @@ import (
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machines;machinepools,verbs=get;list;watch
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machines,verbs=patch
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machines/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=get
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=clusters;machineconfigs,verbs=get;list;watch
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
@@ -56,6 +58,9 @@ const (
 	ReasonUnreachable = "Unreachable"
 	// ReasonOtherNode: the node at the address is another node of the cluster.
 	ReasonOtherNode = "OtherNode"
+	// ReasonUnknownIdentity: a machine that ran as an installed node answers with a certificate
+	// the cluster CAs did not issue, and spec.fingerprint does not name it.
+	ReasonUnknownIdentity = "UnknownIdentity"
 	// ReasonInstalled: the node runs chalkos in normal mode.
 	ReasonInstalled = "Installed"
 	// ReasonSecretsBehind: the node holds a newer trust generation than the secrets store.
@@ -139,10 +144,9 @@ func (o *Observations) set(key client.ObjectKey, at time.Time, config, image str
 }
 
 // SetupWithManager registers the reconciler. It runs for a change of a Machine's spec or labels,
-// for each Machine of a pool or a Cluster when its spec changes, for each Machine whose install
-// waits on a bootstrap client when a Secret of its Cluster's spec.bootstrapClients changes, and
-// again after each Timing interval. It watches Secrets by their metadata alone, so their data
-// stays out of its cache.
+// for each Machine of a pool or a Cluster when its spec changes, and again after each Timing
+// interval. It reads Secrets past the cache and does not watch them: an install that waits on a
+// bootstrap client tries again after Timing.Observe and then reads the Secret anew.
 func (r *MachineReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("machine").
@@ -150,7 +154,6 @@ func (r *MachineReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		For(&v1.Machine{}, builder.WithPredicates(predicate.Or[client.Object](predicate.GenerationChangedPredicate{}, predicate.LabelChangedPredicate{}))).
 		Watches(&v1.MachinePool{}, handler.EnqueueRequestsFromMapFunc(r.members), specChanged).
 		Watches(&v1.Cluster{}, handler.EnqueueRequestsFromMapFunc(r.members), specChanged).
-		WatchesMetadata(&corev1.Secret{}, handler.EnqueueRequestsFromMapFunc(r.waitingOnBootstrapClients)).
 		Complete(r)
 }
 
@@ -254,15 +257,46 @@ func (r *MachineReconciler) observe(ctx context.Context, m *v1.Machine) (ctrl.Re
 		return ctrl.Result{RequeueAfter: r.Timing.Observe}, r.observed(ctx, m, o, store.Secrets.TrustGeneration, c.Status.Run)
 	case errors.Is(err, sdk.ErrOtherNode):
 		return ctrl.Result{RequeueAfter: r.Timing.Observe}, unreached(ReasonOtherNode, err.Error())
-	case !errors.Is(err, sdk.ErrNotInstalled) && !node.UnknownCertificate(err):
+	}
+	unknown, isUnknown := node.UnknownCertificate(err)
+	switch {
+	case !errors.Is(err, sdk.ErrNotInstalled) && !isUnknown:
 		return ctrl.Result{RequeueAfter: r.backoff(m, v1.ConditionReady, ReasonUnreachable)}, unreached(ReasonUnreachable, err.Error())
+	case isUnknown && ranInstalled(m) && m.Spec.Fingerprint == "":
+		// Another server at the address of an installed node would get the node's credentials.
+		msg := unknownIdentity(m.Spec.Address, unknown)
+		if c := meta.FindStatusCondition(m.Status.Conditions, v1.ConditionReady); c == nil || c.Reason != ReasonUnknownIdentity {
+			r.Recorder.Eventf(m, nil, corev1.EventTypeWarning, ReasonUnknownIdentity, "Observe", "%s", msg)
+		}
+		return ctrl.Result{RequeueAfter: r.Timing.Observe}, unreached(ReasonUnknownIdentity, msg)
 	}
 	// The node said over an unverified connection that it runs in maintenance mode, which anyone
 	// at the address can say, or presented a certificate the cluster CAs did not issue: a node in
 	// maintenance mode whose image carries a Bootstrap CA refuses even that unverified call to the
 	// admin certificate. node.Install tells it from another server: it pins the node's
-	// fingerprint with sdk.DialMaintenance and records it before it sends anything.
+	// fingerprint with sdk.DialMaintenance and records it before it sends anything; a preset
+	// spec.fingerprint pins it before the first call.
 	return r.maintenance(ctx, m, &c, store, cert)
+}
+
+// ranInstalled reports whether the controller ever read m's node as an installed node of its
+// cluster: only that read records the image it runs and its node certificate's expiry. The
+// fingerprint in status.os is the one an install pinned, which a node that has not been
+// installed yet also has.
+func ranInstalled(m *v1.Machine) bool {
+	return m.Status.OS != nil && (m.Status.OS.RootHash != "" || m.Status.OS.CertificateNotAfter != nil)
+}
+
+// unknownIdentity says that the server at addr presents cert, which the cluster CAs did not
+// issue, at the address of a machine that ran as an installed node.
+func unknownIdentity(addr string, cert *x509.Certificate) string {
+	what := "a certificate"
+	if cert != nil {
+		what = fmt.Sprintf("a certificate of fingerprint %s issued by %s", pki.Fingerprint(cert.Raw), cmp.Or(cert.Issuer.CommonName, cert.Issuer.String()))
+	}
+	return fmt.Sprintf("the server at %s, the address of an installed node, presents %s, which the cluster CAs did not issue; "+
+		"the controller sends it no install, since another server would get the node's credentials. "+
+		"If the node was wiped and waits in maintenance mode, set spec.fingerprint to the fingerprint its console shows", addr, what)
 }
 
 // maintenance installs the node that waits in maintenance mode, unless its cluster is paused.

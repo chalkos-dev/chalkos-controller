@@ -87,17 +87,15 @@ writes the key `secrets.json` alone and leaves the Secret's other keys as they a
 
 The store holds the cluster CA's key. Whoever can read the Secret can install and administer every
 node of the cluster, so grant `get` on it to the controller and the cluster's administrators
-alone. The controller reads it with one `get` per reconcile, and never writes a value from the
-store into a status, an event or a log. It watches Secrets by their metadata alone, to try an
-install again as soon as a [bootstrap client](#presenting-a-bootstrap-client) changes, so its
-cache holds no Secret's data.
+alone. The controller reads it with one `get` per reconcile. It neither lists, watches nor caches
+Secrets, and never writes a value from the store into a status, an event or a log.
 
-The controller's ClusterRole in `config/rbac/` grants `get`, `list`, `watch`, `create` and
-`update` on Secrets. A `list` returns the Secrets' data, so the controller can read every Secret
-that its binding reaches. Bound with a ClusterRoleBinding, that holds in every namespace: a
-rule's `resourceNames` cannot name `<cluster>-secrets` for every cluster, and `create` takes no
-resource name at all. To confine the controller to the namespaces of its clusters, bind the
-ClusterRole with a RoleBinding in each of them instead:
+The controller's ClusterRole in `config/rbac/` grants `get`, `create` and `update` on Secrets.
+With `get`, the controller can read any Secret whose name it knows in a namespace its binding
+reaches. Bound with a ClusterRoleBinding, that holds in every namespace: a rule's `resourceNames`
+cannot name `<cluster>-secrets` for every cluster, and `create` takes no resource name at all. To
+confine the controller to the namespaces of its clusters, bind the ClusterRole with a RoleBinding
+in each of them instead:
 
 ```sh
 kubectl create rolebinding chalkos-controller -n fleet-site \
@@ -244,6 +242,7 @@ reasons that leave `desired` unknown.
 | `True` | `Reachable` | The node answers with its node certificate. |
 | `False` | `Unreachable` | The node does not answer. The message gives the error. |
 | `False` | `OtherNode` | The node at the address is another node of the cluster. |
+| `False` | `UnknownIdentity` | The Machine ran as an installed node, and the server at its address now presents a certificate the cluster CA did not issue. The message names the certificate's issuer and fingerprint. The controller sends it no install while `spec.fingerprint` is unset. |
 | `False` | `Installing`, `Rebooting` and the reasons of [an install that did not happen](#installing-a-node-from-maintenance-mode) | The node says it waits in maintenance mode, or presents a certificate the cluster CA did not issue, and the controller installs it. |
 | `False` | `SecretsBehind` | The node holds a newer trust generation than the store, so the store is an older copy. Restore the newer one. |
 | `False` | `NoCluster` | The Cluster the Machine's `clusterRef` names does not exist. |
@@ -253,12 +252,34 @@ A Machine without an address stays `Pending` with `AddressKnown=False`, reason `
 
 A node says it runs in maintenance mode over a connection the controller has not verified:
 whoever answers at the address can say so. A node whose image carries a Bootstrap CA refuses
-even that call to the admin certificate, so the controller tries to install any node that
-presents a certificate the cluster CA did not issue. A server that is no node in maintenance mode
-then fails the install with `Unreachable` or `BootstrapRefused`. `Maintenance` therefore means that the address answers
-as a node in maintenance mode, not that the Machine's node does. Before the install sends
-anything, the controller pins the certificate the node presents and records its fingerprint;
-[Trusting the node](#trusting-the-node) describes how.
+even that call to the admin certificate, so the controller tries to install a node that presents
+a certificate the cluster CA did not issue. A server that is no node in maintenance mode then
+fails the install with `Unreachable` or `BootstrapRefused`. `Maintenance` therefore means that the
+address answers as a node in maintenance mode, not that the Machine's node does. Before the
+install sends anything, the controller pins the certificate the node presents and records its
+fingerprint; [Trusting the node](#trusting-the-node) describes how.
+
+The controller takes that path only for a Machine that never ran as an installed node, one whose
+`status.os` holds no `rootHash` from an earlier read. At the address of an installed node, a
+server that presents a certificate the cluster CA did not issue could be another machine waiting
+for the node's credentials. The controller sends it no install and sets the phase to
+`Unreachable` with `Ready=False`, reason `UnknownIdentity`, and a `Warning` event of that reason:
+
+```text
+$ kubectl get cmach node4 -n fleet-site \
+    -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}'
+the server at 192.168.1.14, the address of an installed node, presents a certificate of fingerprint
+4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce issued by chalkd, which the
+cluster CAs did not issue; the controller sends it no install, since another server would get the
+node's credentials. If the node was wiped and waits in maintenance mode, set spec.fingerprint to
+the fingerprint its console shows
+```
+
+To install a wiped node again, read the fingerprint off its console and set `spec.fingerprint`.
+The controller then pins the first connection to that certificate, as
+[Trusting the node](#trusting-the-node) describes, so a server that presents another one gets
+nothing and fails the install with `FingerprintMismatch`. A node that says it waits in
+maintenance mode, over a connection the cluster CA does not verify, is installed as before.
 
 ## Installing a node from maintenance mode
 
@@ -463,10 +484,11 @@ kubectl create secret tls prod-installer -n fleet-site \
   --cert=prod-installer.pem --key=prod-installer.pem --dry-run=client -o yaml | kubectl apply -f -
 ```
 
-The controller watches these Secrets. When a Secret that `spec.bootstrapClients` names changes, it
-tries again at once each Machine of that Cluster whose install waits with `BootstrapRefused`,
-`BootstrapClientInvalid` or `BootstrapClientExpired`. A change to `spec.bootstrapClients` itself
-tries every Machine of the Cluster again.
+The controller does not watch these Secrets. An install that fails with `BootstrapRefused`,
+`BootstrapClientInvalid` or `BootstrapClientExpired` stands, so the controller tries it again every
+`--observe-interval` and reads the Secrets anew each time: a fixed Secret is picked up at the next
+observe interval. A change to `spec.bootstrapClients` itself tries every Machine of the Cluster
+again at once.
 
 A node in maintenance mode has no list of revoked certificates. A bootstrap client that leaks
 installs machines until it expires, and only replacing the Bootstrap CA stops it. Grant `get` on
