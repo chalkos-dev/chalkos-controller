@@ -233,8 +233,8 @@ jobs:
           cp sbom.cdx.json assets/chalkos-controller.cdx.json
           chmod 0644 assets/*
           (cd assets && sha256sum -- * >SHA256SUMS)
-          mkdir charts
-          cp "chart/chalkos-controller-${TAG#v}.tgz" charts/
+          mkdir chart-package
+          cp "chart/chalkos-controller-${TAG#v}.tgz" chart-package/
           echo "digest=$digest" >>"$GITHUB_OUTPUT"
           {
             echo "- \`$REPOSITORY:$TAG@$digest\`, $(du -h --apparent-size -L image.tar | cut -f1) uncompressed"
@@ -299,7 +299,7 @@ jobs:
         run: |
           helm() { nix run --inputs-from . nixpkgs#kubernetes-helm -- "$@"; }
           helm registry login ghcr.io --username "$ACTOR" --password-stdin <<<"$GH_TOKEN"
-          out=$(helm push "charts/chalkos-controller-${TAG#v}.tgz" "$CHARTS" 2>&1) || {
+          out=$(helm push "chart-package/chalkos-controller-${TAG#v}.tgz" "$CHARTS" 2>&1) || {
             echo "$out"
             exit 1
           }
@@ -345,7 +345,7 @@ jobs:
           name: release-assets
           path: |
             assets/
-            charts/
+            chart-package/
           compression-level: 0
           retention-days: 7
       - name: Write the section on the image
