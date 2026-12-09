@@ -44,11 +44,14 @@
       docs = import ./nix/docs { inherit pkgs chalkos; };
       # nix run .#e2e: the kind + KubeVirt end-to-end test.
       e2e = import ./nix/e2e { inherit pkgs image; };
+      # classes.yaml: the shipped ProvisionClasses and their ClusterRoles.
+      classes = pkgs.callPackage ./nix/packages/classes.nix { };
     in
     {
       packages.${system} = {
         inherit
           chalkos-controller
+          classes
           crd-ref-docs
           docs
           e2e
@@ -76,10 +79,11 @@
         };
       };
 
-      # nix flake check: the Go tests, the lint, the strict docs build, the image, install.yaml, the
-      # SBOM, and the e2e script with the hashes of the manifests it applies.
+      # nix flake check: the Go tests, the lint, the strict docs build, the image, install.yaml,
+      # classes.yaml, the SBOM, and the e2e script with the hashes of the manifests it applies.
       checks.${system} = {
         inherit
+          classes
           docs
           e2e
           image

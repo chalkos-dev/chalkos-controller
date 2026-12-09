@@ -1,0 +1,30 @@
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prod-api
+spec:
+  ports:
+  - name: apiserver
+    port: 6443
+    targetPort: 6443
+  publishNotReadyAddresses: false
+  selector:
+    fleet.chalkos.dev/cluster: prod
+    fleet.chalkos.dev/pool: control-plane
+    kubevirt.io: virt-launcher
+  type: LoadBalancer
+---
+apiVersion: fleet.chalkos.dev/v1alpha1
+kind: Endpoint
+metadata:
+  name: prod-api
+spec:
+  addresses:
+  - 172.18.255.10
+  clusterRef:
+    name: prod
+  name: api
+  ports:
+  - name: apiserver
+    port: 6443
