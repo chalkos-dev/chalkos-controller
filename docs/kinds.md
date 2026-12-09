@@ -25,12 +25,12 @@ The controller creates the Machines of a pool's inline machines, and writes each
 and each machine's desired config version; [How the controller builds a cluster](clusters.md)
 describes how. It keeps each cluster's secrets in a Kubernetes Secret, which
 [How the controller keeps secrets and reaches nodes](nodes.md) describes along with what it reads
-from installed nodes. The CRDs are in `config/crd/`, and `kubectl apply -f config/crd/`
-installs them. The controller's ClusterRole is in `config/rbac/`. `config/policy/` holds a
-ValidatingAdmissionPolicy that lets a user create an Operation only of a kind RBAC grants them as
-the subresource `operations/core.<kind>` or `operations/<flavor>.<operation>`;
-`kubectl apply -f config/policy/` installs it, and
-[Who may run what](operations.md#who-may-run-what) describes it. The [API reference](reference/api.md)
+from installed nodes. The CRDs are in `config/crd/`. The controller's ClusterRole is in
+`config/rbac/`. `config/policy/` holds a ValidatingAdmissionPolicy that lets a user create an
+Operation only of a kind RBAC grants them as the subresource `operations/core.<kind>` or
+`operations/<flavor>.<operation>`, which [Who may run what](operations.md#who-may-run-what)
+describes. A release's `install.yaml` installs them with the controller, and
+[Install the controller](install.md) describes it. The [API reference](reference/api.md)
 lists every field of each kind.
 
 | Kind | Holds | Status |

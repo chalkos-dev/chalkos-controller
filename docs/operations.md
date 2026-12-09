@@ -576,11 +576,8 @@ authorizer whether the user may `create` the virtual subresource of the Operatio
 | `rotate`, `revoke`, `retire`, `unrevoke`, `prune-revoked`, `remove`, `renew` | `operations/core.<kind>` |
 | a flavor operation `<flavor>/<operation>` | `operations/<flavor>.<operation>`, as `operations/k8s.kubeconfig` |
 
-Install the policy with the CRDs:
-
-```sh
-kubectl apply -f config/crd/ -f config/policy/
-```
+A release's `install.yaml` installs the policy with the CRDs and the controller;
+[Install the controller](install.md) describes it.
 
 The API server has no such subresources. A Role names them for the policy to check:
 
