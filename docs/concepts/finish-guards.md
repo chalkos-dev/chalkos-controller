@@ -8,7 +8,7 @@ description: "How a rotation that the chalkos controller runs waits at its finis
 A finish guard is a condition that must hold before a rotation's finish drops the old value, such
 as the expiry of the client certificates the old cluster CA issued. The guards come from chalkos and
 from the cluster's flavor; chalkos's
-[Follow a rotation](https://chalkos.dev/operate/access/#follow-a-rotation) describes them for
+[Follow a rotation](https://chalkos.dev/operate/rotations/#follow-a-rotation) describes them for
 `chalkctl rotate`. The controller asks the guards, waits without holding the cluster, and reports
 each guard on the Operation. [Operations](operations.md#rotations) describes how a rotation starts.
 
