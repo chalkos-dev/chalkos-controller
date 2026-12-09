@@ -1,0 +1,115 @@
+package provision
+
+import (
+	"fmt"
+	"slices"
+	"sync"
+
+	"github.com/kubernetes-sigs/kro/pkg/features"
+	"github.com/kubernetes-sigs/kro/pkg/graphengine/compiler"
+	"github.com/kubernetes-sigs/kro/pkg/graphengine/registry"
+	"github.com/kubernetes-sigs/kro/pkg/graphengine/rgdadapter"
+	krort "github.com/kubernetes-sigs/kro/pkg/graphengine/runtime"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+
+	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
+)
+
+// gate turns on KRO's omit(), once per process: KRO keeps its feature gates in a global.
+var gate sync.Once
+
+// Engine compiles classes and renders them for Provisions. Compiled programs are cached by the
+// class's name, schema and resources, so a class compiles once per change. It is safe for
+// concurrent use.
+type Engine struct {
+	compiler rgdadapter.Compiler
+	cache    *registry.Registry
+}
+
+// NewEngine is an Engine of the compiler, such as compiler.NewCompiler of the manager's config.
+func NewEngine(c rgdadapter.Compiler) *Engine {
+	gate.Do(func() {
+		if err := features.FeatureGate.Set("CELOmitFunction=true"); err != nil {
+			panic(fmt.Sprintf("KRO's feature gate CELOmitFunction: %v", err))
+		}
+	})
+	return &Engine{compiler: c, cache: registry.New()}
+}
+
+// Runtime renders the class for the instance that Instance made. A Runtime is single-use.
+func (e *Engine) Runtime(class *api.ProvisionClass, instance *unstructured.Unstructured) (*krort.Runtime, error) {
+	rgd, err := toRGD(class)
+	if err != nil {
+		return nil, err
+	}
+	rt, _, err := rgdadapter.BuildRuntimeForInstanceCached(rgd, instance, e.compiler, e.cache)
+	if err != nil {
+		return nil, fmt.Errorf("class %s: %w", class.Name, err)
+	}
+	return rt, nil
+}
+
+// Checked is a compiled class: its resources in dependency order and the kinds of
+// fleet.chalkos.dev it makes.
+type Checked struct {
+	Nodes   []CheckedNode
+	Outputs []string
+}
+
+// CheckedNode is a resource of a compiled class.
+type CheckedNode struct {
+	ID       string
+	Template bool
+	GVR      schema.GroupVersionResource
+	Kind     string
+}
+
+// Check compiles the class and checks the controller's rules: namespaced kinds of fixed
+// apiVersion and kind alone, no namespace in a template, templates and externalRefs alone, and
+// Machines named by the members (machineRules).
+func (e *Engine) Check(class *api.ProvisionClass) (Checked, error) {
+	probe := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": api.GroupVersion.String(), "kind": "Provision",
+		"metadata": map[string]any{"name": class.Name, "namespace": "check"}, "spec": map[string]any{},
+	}}
+	rt, err := e.Runtime(class, probe)
+	if err != nil {
+		return Checked{}, err
+	}
+	prog := rt.Program()
+	var c Checked
+	var machines []string
+	for _, id := range prog.TopologicalOrder {
+		n := prog.Nodes[id]
+		switch n.Kind {
+		case compiler.NodeKindDef:
+			continue
+		case compiler.NodeKindTemplate, compiler.NodeKindRef:
+		default:
+			return Checked{}, fmt.Errorf("resource %s: a class has templates and externalRefs alone", id)
+		}
+		if n.DynamicGVK {
+			return Checked{}, fmt.Errorf("resource %s: its apiVersion and kind must be fixed", id)
+		}
+		if !n.Namespaced {
+			return Checked{}, fmt.Errorf("resource %s: %s is cluster-scoped; a class makes and reads namespaced objects alone", id, n.GVR.Resource)
+		}
+		kind := n.Object.GetKind()
+		cn := CheckedNode{ID: id, Template: n.Kind == compiler.NodeKindTemplate, GVR: n.GVR, Kind: kind}
+		c.Nodes = append(c.Nodes, cn)
+		if cn.Template && n.GVR.Group == api.GroupVersion.Group {
+			if !slices.Contains(c.Outputs, kind) {
+				c.Outputs = append(c.Outputs, kind)
+			}
+			if kind == "Machine" {
+				machines = append(machines, id)
+			}
+		}
+	}
+	slices.Sort(c.Outputs)
+	if err := machineRules(class, machines); err != nil {
+		return Checked{}, err
+	}
+	return c, nil
+}
