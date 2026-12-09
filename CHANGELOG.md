@@ -1,0 +1,48 @@
+# Changelog
+
+## 0.1.0 (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* manage each Cluster on its own, without the Fleet ([#25](https://github.com/chalkos-dev/chalkos-controller/issues/25))
+
+### Features
+
+* API types and CRDs for fleets, clusters, pools and machines ([#1](https://github.com/chalkos-dev/chalkos-controller/issues/1)) ([dbbf4ed](https://github.com/chalkos-dev/chalkos-controller/commit/dbbf4ed9579692b3d5c1341ba488905f38f34e1a))
+* build the fleet from objects and create machines from pools ([#3](https://github.com/chalkos-dev/chalkos-controller/issues/3)) ([f36e000](https://github.com/chalkos-dev/chalkos-controller/commit/f36e0000def367f8dae74c0f18188a130a98b054))
+* compare the image a node runs with its pool's ([#15](https://github.com/chalkos-dev/chalkos-controller/issues/15)) ([a9d6ebb](https://github.com/chalkos-dev/chalkos-controller/commit/a9d6ebb7eded31e996b15ebc9e0dba658d3a7245))
+* decide when a cluster needs a run ([#16](https://github.com/chalkos-dev/chalkos-controller/issues/16)) ([7029f21](https://github.com/chalkos-dev/chalkos-controller/commit/7029f21ffe983bfa5b35e530722e463d43e1bdde))
+* decide when an Operation runs ([#29](https://github.com/chalkos-dev/chalkos-controller/issues/29)) ([0d2897e](https://github.com/chalkos-dev/chalkos-controller/commit/0d2897e2a6123953bd9c3eda34b4e1e6143983c8))
+* execute a cluster's run through the chalkos SDK ([#17](https://github.com/chalkos-dev/chalkos-controller/issues/17)) ([c059f82](https://github.com/chalkos-dev/chalkos-controller/commit/c059f8258d4b832d2e14d0b526e202724690b219))
+* install nodes from maintenance mode ([#12](https://github.com/chalkos-dev/chalkos-controller/issues/12)) ([15c5770](https://github.com/chalkos-dev/chalkos-controller/commit/15c5770fca311a9322ac5004e0d4ada330257bf7))
+* install with the Cluster's bootstrap client Secrets ([#26](https://github.com/chalkos-dev/chalkos-controller/issues/26)) ([d20141b](https://github.com/chalkos-dev/chalkos-controller/commit/d20141b8a1ac98bbc5274a8052062ad8a035cbda))
+* keep a fleet's secrets in a Kubernetes Secret ([#7](https://github.com/chalkos-dev/chalkos-controller/issues/7)) ([3871190](https://github.com/chalkos-dev/chalkos-controller/commit/3871190f349aac193e57b5dbe0279508e09f8e5d))
+* manage each Cluster on its own, without the Fleet ([#25](https://github.com/chalkos-dev/chalkos-controller/issues/25)) ([cb6d9e1](https://github.com/chalkos-dev/chalkos-controller/commit/cb6d9e1f427d6feec449023b964a339493124576))
+* **ops:** revoke, retire, unrevoke, prune and remove through Operations ([f940ca7](https://github.com/chalkos-dev/chalkos-controller/commit/f940ca7d4de100023b0e7b2b5385e97ebdae138d))
+* **ops:** rotate a cluster's CA, node issuer or materials through Operations ([9355e56](https://github.com/chalkos-dev/chalkos-controller/commit/9355e56591f9f1bf50de784f69f82b2558f6b86f))
+* read installed nodes into their Machines ([#9](https://github.com/chalkos-dev/chalkos-controller/issues/9)) ([6941c0c](https://github.com/chalkos-dev/chalkos-controller/commit/6941c0cfedbbb3e9dce59ab136ee2db8a87d4d22))
+* remove a deleted Machine and retire its name ([#37](https://github.com/chalkos-dev/chalkos-controller/issues/37)) ([81fa827](https://github.com/chalkos-dev/chalkos-controller/commit/81fa8273e8d2bc3b5f7ec22d7cc813292f48657b))
+* renew certificates and run flavor operations through Operations ([#33](https://github.com/chalkos-dev/chalkos-controller/issues/33)) ([b764b5d](https://github.com/chalkos-dev/chalkos-controller/commit/b764b5dbf29eee030eac3cfb79cd96c4edab2949))
+* renew due certificates and retry pending revocations ([#36](https://github.com/chalkos-dev/chalkos-controller/issues/36)) ([eb8b69c](https://github.com/chalkos-dev/chalkos-controller/commit/eb8b69cbeea1fdaf73e069b2d3da76a5d9de7cca))
+* revoke, retire, unrevoke, prune and remove through Operations ([#31](https://github.com/chalkos-dev/chalkos-controller/issues/31)) ([f940ca7](https://github.com/chalkos-dev/chalkos-controller/commit/f940ca7d4de100023b0e7b2b5385e97ebdae138d))
+* rotate through Operations ([#30](https://github.com/chalkos-dev/chalkos-controller/issues/30)) ([9355e56](https://github.com/chalkos-dev/chalkos-controller/commit/9355e56591f9f1bf50de784f69f82b2558f6b86f))
+* run config delivery and upgrades under the cluster's Lease ([#20](https://github.com/chalkos-dev/chalkos-controller/issues/20)) ([e8d75df](https://github.com/chalkos-dev/chalkos-controller/commit/e8d75dfd2ef113eaf00cd3ccd2b8758fe0bad28a))
+* run Operations under their cluster's Lease ([#35](https://github.com/chalkos-dev/chalkos-controller/issues/35)) ([6933854](https://github.com/chalkos-dev/chalkos-controller/commit/6933854e98b475b594572bdb95df358ad878dec5))
+* serve Operations and authorize each kind ([#28](https://github.com/chalkos-dev/chalkos-controller/issues/28)) ([18f5cf5](https://github.com/chalkos-dev/chalkos-controller/commit/18f5cf53312aa0138ea89ba56f4179ac2b41a551))
+* take the fleet API from chalkos and resolve kubernetes:// Secret sources ([#5](https://github.com/chalkos-dev/chalkos-controller/issues/5)) ([52dca91](https://github.com/chalkos-dev/chalkos-controller/commit/52dca91b61b04c1f268b0234281fd3937b0ef285))
+
+
+### Bug Fixes
+
+* bring a cluster up only for a new delivery ([#19](https://github.com/chalkos-dev/chalkos-controller/issues/19)) ([f07dfaf](https://github.com/chalkos-dev/chalkos-controller/commit/f07dfaf57f648afc97dfb9cf50b52e9b0364ca08))
+* follow-ups to running config delivery and upgrades ([#21](https://github.com/chalkos-dev/chalkos-controller/issues/21)) ([43437d4](https://github.com/chalkos-dev/chalkos-controller/commit/43437d4c0232c201dc38840028851bc18fa4c7e1))
+* guard the managed secrets store and retry write conflicts quietly ([#8](https://github.com/chalkos-dev/chalkos-controller/issues/8)) ([e423298](https://github.com/chalkos-dev/chalkos-controller/commit/e4232980a47aabfecf696e29d5768787ad2527bb))
+* keep dead nodes from starving the controller and retry status conflicts ([#11](https://github.com/chalkos-dev/chalkos-controller/issues/11)) ([d716358](https://github.com/chalkos-dev/chalkos-controller/commit/d716358c568b39a08df7686990303d675f78d545))
+* **ops:** end a begun rotation once the store records another target ([#34](https://github.com/chalkos-dev/chalkos-controller/issues/34)) ([09ec538](https://github.com/chalkos-dev/chalkos-controller/commit/09ec538bda8a12966766b6bd5ecd655553d0794a))
+* read bootstrap client Secrets without a watch and install no unknown certificate at an installed machine ([#27](https://github.com/chalkos-dev/chalkos-controller/issues/27)) ([5fd9e4d](https://github.com/chalkos-dev/chalkos-controller/commit/5fd9e4d864b8ceb248c0b29be6c8c75c4a367832))
+* reconcile the whole namespace and keep machine status current ([#4](https://github.com/chalkos-dev/chalkos-controller/issues/4)) ([1d92399](https://github.com/chalkos-dev/chalkos-controller/commit/1d923994a62c93e30e4dbff9564440baddf244ec))
+* return reconcile errors alone, keep generation tidy and bump chalkos ([#6](https://github.com/chalkos-dev/chalkos-controller/issues/6)) ([f4b51bf](https://github.com/chalkos-dev/chalkos-controller/commit/f4b51bf4de345f83a7797130023f7954b1877803))
+* scrub quoted Secret values and verify a preset fingerprint before dialling ([#13](https://github.com/chalkos-dev/chalkos-controller/issues/13)) ([4f77bd2](https://github.com/chalkos-dev/chalkos-controller/commit/4f77bd26f99b50744220b539f98b97d029b7b625))
+* take a stopped run as done when its nodes match; elect a leader by default ([#23](https://github.com/chalkos-dev/chalkos-controller/issues/23)) ([d33bb45](https://github.com/chalkos-dev/chalkos-controller/commit/d33bb45a53c5bd99eeda5c1ae1b83315c3b6be08))
+* wait after a run that failed to start, and after a run that succeeded ([#18](https://github.com/chalkos-dev/chalkos-controller/issues/18)) ([28bf5f0](https://github.com/chalkos-dev/chalkos-controller/commit/28bf5f06915fa55da3ad21b67634bd0e3d2226c9))
