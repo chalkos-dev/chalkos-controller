@@ -24,7 +24,7 @@ func TestSchemeHasTheKinds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []string{"Cluster", "MachinePool", "Machine", "MachineConfig", "Operation"} {
+	for _, kind := range []string{"Cluster", "MachinePool", "Machine", "MachineConfig", "Operation", "Endpoint", "ProvisionClass", "Provision"} {
 		if !s.Recognizes(fleetv1alpha1.GroupVersion.WithKind(kind)) {
 			t.Errorf("the scheme lacks %s", kind)
 		}

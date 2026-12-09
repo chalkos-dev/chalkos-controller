@@ -28,16 +28,16 @@
         "nixpkgs": "nixpkgs"
       },
       "locked": {
-        "lastModified": 1796819296,
-        "narHash": "sha256-But8WbJLRoQUl9xKhAW89pJ+KsoN6PourAj7vyWNI1I=",
+        "lastModified": 1796837078,
+        "narHash": "sha256-3niStT45mwbFmKlOxJ8GsIe9Q5gKEll1ECnNrKRcrW8=",
         "owner": "chalkos-dev",
         "repo": "chalkos",
-        "rev": "269730af796ee30878ab68cd4b46481a0ee02b4c",
+        "rev": "d310c2087548a36a2189fe3808d6646ed58b2e03",
         "type": "github"
       },
       "original": {
         "owner": "chalkos-dev",
-        "ref": "v0.26.1",
+        "ref": "v0.28.0",
         "repo": "chalkos",
         "type": "github"
       }

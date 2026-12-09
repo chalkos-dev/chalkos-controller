@@ -3,7 +3,10 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - fleet.chalkos.dev_clusters.yaml
+  - fleet.chalkos.dev_endpoints.yaml
   - fleet.chalkos.dev_machineconfigs.yaml
   - fleet.chalkos.dev_machinepools.yaml
   - fleet.chalkos.dev_machines.yaml
   - fleet.chalkos.dev_operations.yaml
+  - fleet.chalkos.dev_provisionclasses.yaml
+  - fleet.chalkos.dev_provisions.yaml

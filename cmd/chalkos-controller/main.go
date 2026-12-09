@@ -4,6 +4,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -17,6 +18,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
+	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
 	"github.com/chalkos-dev/chalkos-controller/pkg/controllers"
 	"github.com/chalkos-dev/chalkos-controller/pkg/ops"
 	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
@@ -37,13 +39,11 @@ func main() {
 	}
 }
 
-// newScheme is the scheme of the manager's client: the built-in kinds and fleet.chalkos.dev.
+// newScheme is the scheme of the manager's client: the built-in kinds and fleet.chalkos.dev, whose
+// kinds come from chalkos and from the controller's own API package.
 func newScheme() (*runtime.Scheme, error) {
 	s := runtime.NewScheme()
-	if err := clientgoscheme.AddToScheme(s); err != nil {
-		return nil, err
-	}
-	if err := fleetv1alpha1.AddToScheme(s); err != nil {
+	if err := errors.Join(clientgoscheme.AddToScheme(s), fleetv1alpha1.AddToScheme(s), api.AddToScheme(s)); err != nil {
 		return nil, err
 	}
 	return s, nil

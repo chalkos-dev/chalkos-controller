@@ -52,10 +52,18 @@ the Actions tab. It is no required check.
 
 ## Change the API
 
-The Go types of the `fleet.chalkos.dev` kinds live in chalkos, in
-[`pkg/fleet/v1alpha1`](https://github.com/chalkos-dev/chalkos/tree/main/pkg/fleet/v1alpha1), so
-that chalkctl and the controller read the same objects. The controller generates its CRDs and the
-API reference from the version of that package `go.mod` requires. An API change takes three steps:
+The Go types of the `fleet.chalkos.dev` kinds live in two packages:
+
+- The kinds a cluster's config is built from, such as `Cluster`, `MachinePool`, `Machine` and
+  `Endpoint`, live in chalkos, in
+  [`pkg/fleet/v1alpha1`](https://github.com/chalkos-dev/chalkos/tree/main/pkg/fleet/v1alpha1), so
+  that chalkctl and the controller read the same objects.
+- The kinds only the controller reads, `ProvisionClass` and `Provision`, live here, in
+  `pkg/api/v1alpha1`. Change their types and kubebuilder markers, then run `nix run .#generate`,
+  which writes their deepcopy code, the CRDs and the API reference.
+
+The controller generates its CRDs and the API reference from both packages, chalkos's at the
+version `go.mod` requires. A change to chalkos's kinds takes three steps:
 
 1. In chalkos, change the types and their kubebuilder markers, run `nix run .#generate` there to
    write the deepcopy code, and merge the change.

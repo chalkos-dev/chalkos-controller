@@ -1,5 +1,5 @@
 # crd-ref-docs, which writes the API reference (docs/reference/api.md) from the Go API types of
-# the fleet.chalkos.dev kinds; nixpkgs does not package it.
+# the fleet.chalkos.dev kinds, chalkos's and the controller's; nixpkgs does not package it.
 {
   lib,
   buildGoModule,
