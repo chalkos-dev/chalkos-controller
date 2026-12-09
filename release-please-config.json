@@ -13,6 +13,10 @@
       "changelog-path": "CHANGELOG.md",
       "extra-files": [
         "version.nix",
+        {
+          "type": "generic",
+          "path": "README.md"
+        },
         "config/manager/manager.yaml",
         {
           "type": "generic",
