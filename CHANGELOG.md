@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.3.0](https://github.com/chalkos-dev/chalkos-controller/compare/v0.2.0...v0.3.0) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* keep the KubeVirt classes as examples, not release assets ([#51](https://github.com/chalkos-dev/chalkos-controller/issues/51))
+
+### Features
+
+* **chart:** add a Helm chart of the controller ([#53](https://github.com/chalkos-dev/chalkos-controller/issues/53)) ([621afe8](https://github.com/chalkos-dev/chalkos-controller/commit/621afe852e384d8f8c187b768e189d94020ed42e))
+
+
+### Code Refactoring
+
+* keep the KubeVirt classes as examples, not release assets ([#51](https://github.com/chalkos-dev/chalkos-controller/issues/51)) ([74e07fe](https://github.com/chalkos-dev/chalkos-controller/commit/74e07fe553c2f6ccdfeeab44085ee31d25ac7b34))
+
 ## [0.2.0](https://github.com/chalkos-dev/chalkos-controller/compare/v0.1.0...v0.2.0) (2026-12-09)
 
 
