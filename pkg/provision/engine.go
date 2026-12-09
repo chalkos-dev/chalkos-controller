@@ -113,5 +113,3 @@ func (e *Engine) Check(class *api.ProvisionClass) (Checked, error) {
 	}
 	return c, nil
 }
-
-func machineRules(*api.ProvisionClass, []string) error { return nil }
