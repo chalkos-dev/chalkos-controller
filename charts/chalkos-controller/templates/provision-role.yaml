@@ -1,0 +1,28 @@
+# What ProvisionClasses make and read. The controller's ServiceAccount gets every rule of a
+# ClusterRole labelled fleet.chalkos.dev/aggregate-to-controller=true.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: chalkos-controller-provision
+  labels:
+    {{- include "chalkos-controller.labels" . | nindent 4 }}
+aggregationRule:
+  clusterRoleSelectors:
+    - matchLabels:
+        fleet.chalkos.dev/aggregate-to-controller: "true"
+rules: []
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: chalkos-controller-provision
+  labels:
+    {{- include "chalkos-controller.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: chalkos-controller-provision
+subjects:
+  - kind: ServiceAccount
+    name: chalkos-controller
+    namespace: {{ .Release.Namespace }}

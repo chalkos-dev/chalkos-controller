@@ -3,7 +3,8 @@
 # the controller's own package pkg/api/v1alpha1 of the same group, and the RBAC markers of the Go
 # code. It writes the deepcopy code of the controller's package, the CRDs and their kustomization
 # (config/crd/), the controller's ClusterRole (config/rbac/role.yaml) and the API reference of the
-# docs (docs/reference/api.md). The deepcopy code of chalkos's package is generated in chalkos.
+# docs (docs/reference/api.md), and copies the CRDs and the ClusterRole into the Helm chart
+# (charts/chalkos-controller/crds/ and files/role.yaml), so the chart installs what config/ does. The deepcopy code of chalkos's package is generated in chalkos.
 # nix run .#generate runs it in the repository's root, and the check generated runs it on the
 # source and fails when the tracked files differ.
 { pkgs, crd-ref-docs }:
@@ -52,6 +53,14 @@ pkgs.writeShellApplication {
     # written by hand.
     rm -f config/rbac/role.yaml
     controller-gen rbac:roleName=chalkos-controller paths=./... output:rbac:artifacts:config=config/rbac
+
+    # The chart's copies: its crds/, which helm install applies, and the ClusterRole whose rules
+    # its template clusterrole.yaml reads.
+    chart=charts/chalkos-controller
+    rm -rf "$chart/crds"
+    mkdir -p "$chart/crds" "$chart/files"
+    cp "''${crds[@]}" "$chart/crds/"
+    cp config/rbac/role.yaml "$chart/files/role.yaml"
 
     # crd-ref-docs reads the packages of a directory of the main module, so it reads copies of
     # the two API packages, chalkos's from the module cache or from vendor/ in a Nix build, in

@@ -1,0 +1,308 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: provisions.fleet.chalkos.dev
+spec:
+  group: fleet.chalkos.dev
+  names:
+    categories:
+    - chalkos
+    kind: Provision
+    listKind: ProvisionList
+    plural: provisions
+    singular: provision
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.classRef.name
+      name: Class
+      type: string
+    - jsonPath: .spec.poolRef.name
+      name: Pool
+      type: string
+    - jsonPath: .spec.clusterRef.name
+      name: Cluster
+      priority: 1
+      type: string
+    - jsonPath: .spec.replicas
+      name: Replicas
+      type: integer
+    - jsonPath: .status.readyReplicas
+      name: Running
+      type: integer
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          Provision asks a ProvisionClass for something: members of a MachinePool, as virtual
+          machines, or objects of a Cluster, as a load balancer and its Endpoint.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: ProvisionSpec is a Provision's spec.
+            properties:
+              classRef:
+                description: ClassRef names the ProvisionClass.
+                properties:
+                  name:
+                    description: Name of the object.
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+                x-kubernetes-validations:
+                - message: classRef is immutable
+                  rule: self == oldSelf
+              clusterRef:
+                description: |-
+                  ClusterRef names the Cluster of a Provision whose class makes no Machines, such as a load
+                  balancer's.
+                properties:
+                  name:
+                    description: Name of the object.
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+              paused:
+                description: Paused stops the controller from changing the Provision's
+                  members and objects.
+                type: boolean
+              poolRef:
+                description: PoolRef names the MachinePool the Machines join; it gives
+                  the cluster too.
+                properties:
+                  name:
+                    description: Name of the object.
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+              replicas:
+                description: |-
+                  Replicas is how many members the Provision keeps; kubectl scale sets it. A Provision of a
+                  pool needs it, and one of a cluster has none.
+                format: int32
+                minimum: 0
+                type: integer
+              values:
+                description: Values are the class's values for this Provision; the
+                  class's defaults fill in the rest.
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+            required:
+            - classRef
+            type: object
+            x-kubernetes-validations:
+            - message: a Provision names exactly one of poolRef and clusterRef
+              rule: has(self.poolRef) != has(self.clusterRef)
+            - message: 'replicas needs a poolRef: a Provision of a cluster makes no
+                Machines'
+              rule: has(self.poolRef) || !has(self.replicas)
+            - message: a Provision of a pool needs replicas, which /scale reads
+              rule: '!has(self.poolRef) || has(self.replicas)'
+            - message: poolRef and clusterRef are immutable
+              rule: has(self.poolRef) == has(oldSelf.poolRef) && (!has(self.poolRef)
+                || self.poolRef == oldSelf.poolRef) && (!has(self.clusterRef) || self.clusterRef
+                == oldSelf.clusterRef)
+          status:
+            description: ProvisionStatus is a Provision's status.
+            properties:
+              conditions:
+                description: Conditions are the Provision's conditions, such as Ready.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              inventory:
+                description: |-
+                  Inventory are the objects the graph made, which removal and deletion work from without
+                  evaluating the graph.
+                items:
+                  description: ProvisionObject is an object the Provision's graph
+                    made, as the controller last applied it.
+                  properties:
+                    apiVersion:
+                      description: APIVersion of the object.
+                      type: string
+                    generation:
+                      description: |-
+                        Generation is the object's generation after the controller applied it; another one means
+                        someone changed it, and the controller applies it again.
+                      format: int64
+                      type: integer
+                    hash:
+                      description: Hash is the SHA-256 of the object as the controller
+                        last applied it.
+                      type: string
+                    kind:
+                      description: Kind of the object.
+                      type: string
+                    name:
+                      description: Name of the object, in the Provision's namespace.
+                      type: string
+                    node:
+                      description: Node is the id of the class resource that rendered
+                        the object.
+                      type: string
+                    removing:
+                      description: Removing is set once the object left the graph
+                        and the controller removes it.
+                      type: boolean
+                    wave:
+                      description: Wave is the resource's layer in the graph; removal
+                        goes from the highest wave down.
+                      format: int32
+                      type: integer
+                  required:
+                  - apiVersion
+                  - kind
+                  - name
+                  - node
+                  - wave
+                  type: object
+                type: array
+              members:
+                description: Members are the Provision's members, oldest first.
+                items:
+                  description: 'ProvisionMember is a member of a Provision: a machine
+                    name the class''s graph renders.'
+                  properties:
+                    name:
+                      description: Name is the member's name, which its Machine takes.
+                        It is never reused.
+                      type: string
+                    replaces:
+                      description: Replaces names the member this one replaces, which
+                        is removed once this one runs.
+                      type: string
+                    state:
+                      description: State is where the member is.
+                      enum:
+                      - Pending
+                      - Joining
+                      - Running
+                      - Removing
+                      type: string
+                  required:
+                  - name
+                  - state
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              observedGeneration:
+                description: ObservedGeneration is the generation of the spec the
+                  status describes.
+                format: int64
+                type: integer
+              pending:
+                description: |-
+                  Pending are the class resources the last evaluation could not render yet, because a value
+                  they read is not there yet; their objects stay as they are.
+                items:
+                  type: string
+                type: array
+              readyReplicas:
+                description: ReadyReplicas is how many members are Running.
+                format: int32
+                type: integer
+              replicas:
+                description: Replicas is how many members are not being removed; kubectl
+                  scale reads it.
+                format: int32
+                type: integer
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      scale:
+        specReplicasPath: .spec.replicas
+        statusReplicasPath: .status.replicas
+      status: {}
