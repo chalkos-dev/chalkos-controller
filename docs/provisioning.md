@@ -1,6 +1,6 @@
 ---
 title: "Provisioning machines and load balancers"
-description: "How the chalkos controller makes the infrastructure of a cluster from ProvisionClasses and Provisions, and the shipped classes kubevirt-node and service-lb"
+description: "How the chalkos controller makes the infrastructure of a cluster from ProvisionClasses and Provisions, and the example classes kubevirt-node and service-lb"
 ---
 
 # Provisioning machines and load balancers
@@ -12,7 +12,10 @@ renders, and keeps them in step with the Provision's members. The graph also emi
 and Endpoints that stand for what it made, and the controller installs and runs those as it does
 hand-written ones.
 
-Two classes ship with the controller:
+The controller comes with no classes. A platform admin writes them, or copies and adapts the two
+example classes in
+[`examples/classes`](https://github.com/chalkos-dev/chalkos-controller/tree/main/examples/classes)
+of the repository:
 
 - `kubevirt-node` makes a KubeVirt virtual machine per member, booted from a chalkos KVM image, and
   the Machine of each.
@@ -70,14 +73,13 @@ The controller applies each object with server-side apply, as field manager
 Machines and Endpoints also get the label `fleet.chalkos.dev/cluster=<cluster>`. An object whose
 resource is pending, because a value it reads is not there yet, stays as it is.
 
-## How to install the shipped classes
+## How to apply the example classes
 
-The shipped classes are in `config/classes/` of the repository, and each release attaches them
-as `classes.yaml`. They are not part of the controller's install, because `kubevirt-node` names
-KubeVirt's kinds, which a management cluster without KubeVirt lacks.
+The example classes are a kustomization in `examples/classes` of the repository. A checkout
+applies them as they are:
 
 ```console
-$ kubectl apply -k config/classes
+$ kubectl apply -k examples/classes
 clusterrole.rbac.authorization.k8s.io/chalkos-controller-class-kubevirt-node created
 clusterrole.rbac.authorization.k8s.io/chalkos-controller-class-service-lb created
 provisionclass.fleet.chalkos.dev/kubevirt-node created
@@ -88,12 +90,21 @@ kubevirt-node   True    True        ["Machine"]    12s
 service-lb      True    True        ["Endpoint"]   12s
 ```
 
-`OUTPUTS` lists the kinds of `fleet.chalkos.dev` the class makes. `nix build .#classes` builds
-`classes.yaml` from the repository.
+`OUTPUTS` lists the kinds of `fleet.chalkos.dev` the class makes. Without a checkout, kubectl
+reads the kustomization from GitHub at a release's tag; pin the tag of the controller you run:
 
-Each class comes with a ClusterRole labelled `fleet.chalkos.dev/aggregate-to-controller: "true"`
-that grants the controller the class's kinds other than its own, such as KubeVirt's VMs and
-Services; [How to write a class](#how-to-write-a-class) describes these roles.
+```console
+$ kubectl apply -k 'https://github.com/chalkos-dev/chalkos-controller//examples/classes?ref=vX.Y.Z'
+```
+
+To adapt a class, copy its file, change it, and apply the copy with `kubectl apply -f`. A class
+under a new name needs a new ClusterRole name too, so that the copy does not replace the
+example's role.
+
+Each example class comes with a ClusterRole labelled
+`fleet.chalkos.dev/aggregate-to-controller: "true"` that grants the controller the class's kinds
+other than its own, such as KubeVirt's VMs and Services. A class you write needs such a role as
+well; [How to write a class](#how-to-write-a-class) describes these roles.
 
 A class applied before the API server serves its kinds, such as `kubevirt-node` before KubeVirt
 is installed, is `Ready=False` with reason `KindNotServed`. The controller compiles it again every
@@ -329,8 +340,8 @@ message says so.
 
 ## How to write a class
 
-A class is YAML in the same shape as the shipped ones, which are a starting point. The controller
-needs permission to make and read every kind a class names. Its ServiceAccount gets the rules of
+A class is YAML in the same shape as the example classes, which are a starting point. The
+controller needs permission to make and read every kind a class names. Its ServiceAccount gets the rules of
 every ClusterRole labelled `fleet.chalkos.dev/aggregate-to-controller=true`, so a platform admin
 grants a class's kinds with such a role next to the class:
 

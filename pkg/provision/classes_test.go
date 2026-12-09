@@ -18,12 +18,12 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/provision"
 )
 
-var update = flag.Bool("update", false, "write the golden files of TestShippedClasses")
+var update = flag.Bool("update", false, "write the golden files of TestExampleClasses")
 
-// shippedClass reads the ProvisionClass of config/classes/<name>.yaml, its first document.
-func shippedClass(t *testing.T, name string) *api.ProvisionClass {
+// exampleClass reads the ProvisionClass of examples/classes/<name>.yaml, its first document.
+func exampleClass(t *testing.T, name string) *api.ProvisionClass {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "config", "classes", name+".yaml"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "examples", "classes", name+".yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func golden(t *testing.T, name string, got []byte) {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(got, want) {
-		t.Errorf("%s differs from %s; run go test ./pkg/provision -run TestShippedClasses -update and review the diff\n%s", name, path, got)
+		t.Errorf("%s differs from %s; run go test ./pkg/provision -run TestExampleClasses -update and review the diff\n%s", name, path, got)
 	}
 }
 
@@ -120,22 +120,22 @@ func launcher() *unstructured.Unstructured {
 		"status": map[string]any{"phase": "Running", "podIP": "10.244.0.17"}}}
 }
 
-// The shipped classes compile against the API server and render as their golden files.
-func TestShippedClasses(t *testing.T) {
+// The example classes compile against the API server and render as their golden files.
+func TestExampleClasses(t *testing.T) {
 	workers := provision.Chalkos{Cluster: "prod", Pool: "workers", Members: []provision.Member{{Name: "w-abcde"}}}
 	t.Run("kubevirt-node", func(t *testing.T) {
-		got := render(t, shippedClass(t, "kubevirt-node"), map[string]any{"memory": "2Gi", "bootDisk": bootDisk},
+		got := render(t, exampleClass(t, "kubevirt-node"), map[string]any{"memory": "2Gi", "bootDisk": bootDisk},
 			workers, map[string][]*unstructured.Unstructured{"launchers": {launcher()}}, nil)
 		golden(t, "kubevirt-node", got)
 	})
 	t.Run("kubevirt-node-secure-boot", func(t *testing.T) {
-		got := render(t, shippedClass(t, "kubevirt-node"),
+		got := render(t, exampleClass(t, "kubevirt-node"),
 			map[string]any{"bootDisk": bootDisk, "secureBoot": true, "storageClass": "ceph-block", "diskSize": "40Gi", "cpu": 4},
 			workers, map[string][]*unstructured.Unstructured{"launchers": {launcher()}}, nil)
 		golden(t, "kubevirt-node-secure-boot", got)
 	})
 	t.Run("service-lb", func(t *testing.T) {
-		got := render(t, shippedClass(t, "service-lb"),
+		got := render(t, exampleClass(t, "service-lb"),
 			map[string]any{"endpoint": "api", "pool": "control-plane", "ports": []any{map[string]any{"name": "apiserver", "port": 6443}}},
 			provision.Chalkos{Cluster: "prod"}, nil,
 			map[string]map[string]any{"svc": {"loadBalancer": map[string]any{"ingress": []any{map[string]any{"ip": "172.18.255.10"}}}}})
@@ -145,7 +145,7 @@ func TestShippedClasses(t *testing.T) {
 
 // A member whose launcher pod has no address yet leaves its Machine pending, and the VM is made.
 func TestKubevirtNodeWaitsForTheAddress(t *testing.T) {
-	class := shippedClass(t, "kubevirt-node")
+	class := exampleClass(t, "kubevirt-node")
 	p := &api.Provision{ObjectMeta: metav1.ObjectMeta{Name: "workers", Namespace: "e2e"},
 		Spec: api.ProvisionSpec{Values: js(t, map[string]any{"bootDisk": bootDisk})}}
 	u, err := provision.Instance(class, p, provision.Chalkos{Cluster: "prod", Pool: "workers", Members: []provision.Member{{Name: "w-abcde"}}})
@@ -174,7 +174,7 @@ func TestKubevirtNodeWaitsForTheAddress(t *testing.T) {
 
 // service-lb's Endpoint waits for the load balancer's address.
 func TestServiceLBWaitsForTheAddress(t *testing.T) {
-	class := shippedClass(t, "service-lb")
+	class := exampleClass(t, "service-lb")
 	p := &api.Provision{ObjectMeta: metav1.ObjectMeta{Name: "prod-api", Namespace: "e2e"},
 		Spec: api.ProvisionSpec{Values: js(t, map[string]any{"endpoint": "api", "pool": "control-plane",
 			"ports": []any{map[string]any{"name": "apiserver", "port": 6443}}})}}
