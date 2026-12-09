@@ -236,12 +236,14 @@ func TestDeletingAMachineRetiresItsName(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
 	tag, _ := nodetest.Image(t, nodetest.RootHash)
-	n1 := nodetest.Installed(t, secrets, "n1")
-	w3 := nodetest.Installed(t, secrets, "w3")
-	installCluster(t, ns, tag, secrets, v1.MachineSettings{Address: n1.Addr}, true)
+	// Both nodes run the config and the image they are given: no run starts.
+	n1 := nodetest.Delivered(t, secrets, "n1", version(t, restingDocs), tag, restingDocs)
+	w3 := nodetest.Delivered(t, secrets, "w3", version(t, restingDocs), tag, restingDocs)
+	installCluster(t, ns, tag, secrets, v1.MachineSettings{Address: n1.Addr}, false)
 	// A Machine of the pool written by hand: the pool does not list it.
 	create(t, ns, machineOf("w3", "p", v1.MachineSettings{Address: w3.Addr}))
 	eventually(t, finalized(t, ns, "w3"))
+	atRest(t, ns)
 	if err := k8sClient.Delete(t.Context(), &v1.Machine{ObjectMeta: metav1.ObjectMeta{Name: "w3", Namespace: ns}}); err != nil {
 		t.Fatal(err)
 	}

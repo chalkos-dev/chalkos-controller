@@ -72,9 +72,9 @@ alice-kubeconfig           site      run k8s/kubeconfig on site   Succeeded   Fa
 
 | Phase | Meaning |
 |---|---|
-| `Pending` | It waits to start: for the cluster's Lease, for an older Operation of the cluster, or for a rotation the store records to end. |
+| `Pending` | It waits to start: for the cluster's Lease, for an older Operation of the cluster, for a rotation the store records to end, or for its paused cluster to be unpaused. |
 | `Running` | It holds the cluster's Lease and acts on the cluster's nodes. |
-| `Paused` | It holds nothing: a rotation waits at its finish guards, or a failed attempt waits to be tried again. |
+| `Paused` | It holds nothing: a rotation waits at its finish guards, or a failed attempt waits to be tried again. On a paused cluster it stays `Paused` until the cluster is unpaused. |
 | `Succeeded` | It is done. A flavor operation's outputs may still be refreshed. |
 | `Failed` | It was refused, as a rotation of a target the cluster's images do not declare, and is not tried again. |
 
@@ -309,8 +309,9 @@ status:
 | `True` | `NotRefreshable` | The cluster's images no longer declare the operation, its outputs as the spec maps them, or its `derivesFrom`. The controller does not try again. |
 
 The Operation stays `Succeeded` throughout. A refresh wants the cluster's Lease like any
-Operation, so it queues ahead of the cluster's runs. It runs on a paused cluster too, because it
-changes no node, and a rotation on a paused cluster waits for it. A failed refresh is tried again,
+Operation, so it queues ahead of the cluster's runs. While the cluster is paused, the refresh
+waits, and the `Stale` condition's message says `the refresh waits: the cluster site is paused`.
+It runs once the cluster is unpaused. A failed refresh is tried again,
 because an operation with `derivesFrom` only reads. A refresh that succeeds writes the new versions,
 the new expiry and `status.refreshed`.
 
@@ -632,9 +633,20 @@ runs take, and holds the Lease only while it acts. Operations go before runs:
 - An Operation at its finish guards, or waiting to retry, is `Paused` and holds nothing, so the
   cluster's runs go on. The run the Operation stopped resumes after it.
 
-Operations run on a paused cluster: each one is an explicit request, and a revocation should not
-wait for an unpause. Pausing stops the cluster's runs and its automatic upkeep, the maintenance
-jobs.
+An Operation starts nothing while its Cluster is paused. It stays `Pending`, or `Paused` at a
+rotation's guards or while it waits to retry, with the reason `ClusterPaused`:
+
+```text
+$ kubectl get cop site-ca-2026 -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="Progressing")].message}'
+the cluster site is paused, so the controller starts nothing of the Operation; unpause it to go on
+```
+
+A job that runs when the Cluster is paused goes on to its end. Deleting a Machine of a paused
+Cluster waits too: its `<machine>-remove` Operation starts once the Cluster is unpaused. Once it is
+unpaused, the Operations that waited go before the cluster's runs, oldest first.
+
+While a cluster is paused, the controller starts nothing on it: no run, no maintenance job and no
+Operation.
 
 An Operation whose `clusterRef` names no Cluster of the namespace waits `Pending` with reason
 `ClusterUnknown`, and one whose cluster's store cannot be read with reason `NoSecrets`.
@@ -660,6 +672,7 @@ The reasons of an Operation's `Progressing` condition:
 | `LeaseHeld` | `Pending` | Another executor holds the cluster's Lease; the message names it. |
 | `RotationRuns` | `Pending` | An older Operation rotates the same target, or the store records a rotation of another target. |
 | `ClusterUnknown` | `Pending` | The namespace holds no Cluster of its `clusterRef`. |
+| `ClusterPaused` | `Pending` or `Paused` | Its Cluster is paused; it starts once the Cluster is unpaused. |
 | `NoSecrets` | `Pending` | The cluster's secrets store cannot be read; the controller reads it again after `--retry-interval`. |
 | `Running` | `Running` | It holds the cluster's Lease and acts. |
 | `Guard` | `Paused` | A rotation's finish waits at the guards the message names. |

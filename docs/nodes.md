@@ -119,8 +119,9 @@ unreachable. Delete the Secret yourself once the cluster's nodes are gone.
 ### Pausing a cluster
 
 The controller does not sync a paused cluster's store. A paused cluster without a store gets none
-until it is unpaused. The cluster's [Operations](operations.md) still run, and a rotation or a
-change of the revocation lists writes the store.
+until it is unpaused. The cluster's [Operations](operations.md#how-operations-and-runs-share-a-cluster)
+wait for the unpause too, so no rotation or revocation the controller starts writes the store while
+the pause lasts. An Operation that was running when the pause began goes on to its end.
 
 ### The SecretsReady condition
 

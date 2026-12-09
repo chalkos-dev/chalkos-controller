@@ -63,6 +63,11 @@ func TestDecide(t *testing.T) {
 		{"a younger Operation waits", ops.State{Op: opOf("r", 0, "", ""), Others: []ops.Op{opOf("younger", 1, v1.OperationPending, ops.ReasonQueued)}}, ops.Start, v1.OperationPending, ops.ReasonQueued, "", false},
 		{"running", ops.State{Op: begun(rotateOp("r", 0, "ca"), "accept"), Active: true}, ops.Nothing, v1.OperationRunning, ops.ReasonRunning, "", false},
 		{"ended", ops.State{Op: opOf("r", 0, v1.OperationFailed, ops.ReasonFailed)}, ops.Nothing, v1.OperationFailed, ops.ReasonFailed, "", false},
+		{"paused, new", ops.State{Op: rotateOp("r", 0, "ca"), Paused: true}, ops.Nothing, v1.OperationPending, ops.ReasonClusterPaused, "the cluster prod is paused", false},
+		{"paused, at its guards", ops.State{Op: atGuards(rotateOp("r", 0, "ca")), Recorded: recorded, Paused: true}, ops.Nothing, v1.OperationPaused, ops.ReasonClusterPaused, "unpause it", false},
+		{"paused, waits to retry", ops.State{Op: failed, RetryAfter: time.Second, Paused: true}, ops.Nothing, v1.OperationPaused, ops.ReasonClusterPaused, "", false},
+		{"paused, running goes on", ops.State{Op: begun(rotateOp("r", 0, "ca"), "accept"), Active: true, Paused: true}, ops.Nothing, v1.OperationRunning, ops.ReasonRunning, "", false},
+		{"paused, ended", ops.State{Op: opOf("r", 0, v1.OperationFailed, ops.ReasonFailed), Paused: true}, ops.Nothing, v1.OperationFailed, ops.ReasonFailed, "", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			c.s.Now = at
@@ -145,5 +150,15 @@ func TestDecideRefresh(t *testing.T) {
 				t.Fatalf("Decide = %+v", d)
 			}
 		})
+	}
+}
+
+// A run Operation whose outputs went stale is not refreshed while its cluster is paused.
+func TestNoRefreshWhilePaused(t *testing.T) {
+	for _, reason := range []string{ops.ReasonMaterialsChanged, ops.ReasonRefreshing} {
+		d := ops.Decide(ops.State{Op: staleRun("alice-kubeconfig", -600, reason), Now: at, Paused: true})
+		if d.Action != ops.Nothing || d.Phase != v1.OperationSucceeded || d.Stale != ops.ReasonMaterialsChanged || !strings.Contains(d.StaleMessage, "paused") {
+			t.Fatalf("Decide of %s = %+v", reason, d)
+		}
 	}
 }

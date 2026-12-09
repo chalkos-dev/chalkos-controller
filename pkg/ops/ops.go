@@ -113,6 +113,9 @@ const (
 	ReasonEnded = "Ended"
 	// ReasonClusterUnknown is an Operation whose clusterRef names no Cluster of the namespace.
 	ReasonClusterUnknown = "ClusterUnknown"
+	// ReasonClusterPaused is an Operation whose cluster is paused: the controller starts no job of
+	// it until the cluster is unpaused; one that runs goes on.
+	ReasonClusterPaused = "ClusterPaused"
 )
 
 // The reasons of a run Operation's Stale condition: False with ReasonCurrent, True with the
@@ -171,7 +174,7 @@ func (o Op) Ended() bool {
 }
 
 // Wants reports whether the Operation waits for its cluster's Lease or holds it: new, Pending in
-// the queue or for the Lease, Running, or a run Operation that succeeded whose stale outputs wait
+// the queue, for the Lease or for its paused cluster, Running, or a run Operation that succeeded whose stale outputs wait
 // for their refresh or are being refreshed. One at its guards, one waiting for a recorded
 // rotation, one waiting to retry and one that ended otherwise hold nothing back.
 func Wants(o Op) bool {
@@ -179,7 +182,7 @@ func Wants(o Op) bool {
 	case "", v1.OperationRunning:
 		return true
 	case v1.OperationPending:
-		return o.Reason == ReasonQueued || o.Reason == ReasonLeaseHeld || o.Reason == ""
+		return o.Reason == ReasonQueued || o.Reason == ReasonLeaseHeld || o.Reason == ReasonClusterPaused || o.Reason == ""
 	case v1.OperationSucceeded:
 		return o.Spec.Run != nil && (o.Stale == ReasonMaterialsChanged || o.Stale == ReasonRefreshing)
 	}

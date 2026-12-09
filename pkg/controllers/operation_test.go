@@ -26,11 +26,29 @@ import (
 // onC names the cluster c, which installCluster creates.
 var onC = v1.LocalRef{Name: "c"}
 
-// pausedCluster creates in ns the paused cluster c of one installed node n1 with a config: no run
-// starts, so only the Operation acts.
-func pausedCluster(t *testing.T, ns string) {
+// restingCluster creates in ns the cluster c of one installed node n1 that runs the config and the
+// image its objects give it: no run starts, so only the Operation acts.
+func restingCluster(t *testing.T, ns string) {
 	t.Helper()
-	driftingCluster(t, ns, true)
+	secrets := nodetest.Secrets(t, "c")
+	tag, _ := nodetest.Image(t, nodetest.RootHash)
+	n := nodetest.Delivered(t, secrets, "n1", version(t, restingDocs), tag, restingDocs)
+	installCluster(t, ns, tag, secrets, v1.MachineSettings{Address: n.Addr}, false)
+	atRest(t, ns)
+}
+
+// restingDocs are the documents installCluster gives its node.
+const restingDocs = nodetest.SystemDisk + "---\n" + nodetest.Network
+
+// atRest waits until the cluster c is up to date without having run: a run would race the
+// Operation of the test for the Lease.
+func atRest(t *testing.T, ns string) {
+	t.Helper()
+	eventually(t, progressing(t, ns, metav1.ConditionFalse, runs.ReasonUpToDate, ""))
+	var cl v1.Cluster
+	if err := get(t, ns, "c", &cl); err != nil || cl.Status.Run != nil {
+		t.Fatalf("the cluster ran: %+v, %v", cl.Status.Run, err)
+	}
 }
 
 // phaseOf checks the Operation name's phase and the reason of its Progressing condition.
@@ -73,11 +91,11 @@ func holdLease(t *testing.T, ns, cluster string) func() {
 	}
 }
 
-// A node issuer rotation runs from its begin to its end on a paused cluster and takes a token in
+// A node issuer rotation runs from its begin to its end and takes a token in
 // the cluster's run record.
 func TestRotateTheNodeIssuerThroughAnOperation(t *testing.T) {
 	ns := namespace(t)
-	pausedCluster(t, ns)
+	restingCluster(t, ns)
 	before := storeOf(t, ns).NodeIssuer.Current.Certificate
 	create(t, ns, op(ns, "c-node-issuer", v1.OperationSpec{ClusterRef: onC, Rotate: &v1.RotateOperation{Target: "node-issuer"}}))
 	eventually(t, phaseOf(t, ns, "c-node-issuer", v1.OperationSucceeded, ops.ReasonSucceeded))
@@ -100,7 +118,7 @@ func TestRotateTheNodeIssuerThroughAnOperation(t *testing.T) {
 // finishes once finishNow is set.
 func TestTheCAWaitsAtItsGuardUntilFinishNow(t *testing.T) {
 	ns := namespace(t)
-	pausedCluster(t, ns)
+	restingCluster(t, ns)
 	create(t, ns, op(ns, "c-ca", v1.OperationSpec{ClusterRef: onC, Rotate: &v1.RotateOperation{Target: "ca"}}))
 	eventually(t, phaseOf(t, ns, "c-ca", v1.OperationPaused, ops.ReasonGuard))
 	var o v1.Operation
@@ -122,7 +140,7 @@ func TestTheCAWaitsAtItsGuardUntilFinishNow(t *testing.T) {
 // A revoke writes the cutoff it recorded in the Operation, and the Cluster's trust shows it.
 func TestRevokeThroughAnOperation(t *testing.T) {
 	ns := namespace(t)
-	pausedCluster(t, ns)
+	restingCluster(t, ns)
 	create(t, ns, op(ns, "revoke-n9", v1.OperationSpec{ClusterRef: onC, Revoke: &v1.RevokeOperation{Name: "n9", Reason: "test"}}))
 	eventually(t, phaseOf(t, ns, "revoke-n9", v1.OperationSucceeded, ops.ReasonSucceeded))
 	var o v1.Operation
@@ -147,15 +165,35 @@ func TestRevokeThroughAnOperation(t *testing.T) {
 	})
 }
 
+// An Operation waits while its cluster is paused and runs once it is unpaused, before the run the
+// drifting node wants.
+func TestAnOperationWaitsWhileTheClusterIsPaused(t *testing.T) {
+	ns := namespace(t)
+	driftingCluster(t, ns, true)
+	before := storeOf(t, ns).NodeIssuer.Current.Certificate
+	create(t, ns, op(ns, "c-node-issuer", v1.OperationSpec{ClusterRef: onC, Rotate: &v1.RotateOperation{Target: "node-issuer"}}))
+	eventually(t, phaseOf(t, ns, "c-node-issuer", v1.OperationPending, ops.ReasonClusterPaused))
+	if s := storeOf(t, ns); s.Rotation != nil || s.NodeIssuer.Current.Certificate != before {
+		t.Fatal("the rotation began on a paused cluster")
+	}
+	update(t, ns, "c", &v1.Cluster{}, func(c *v1.Cluster) { c.Spec.Paused = false })
+	eventually(t, phaseOf(t, ns, "c-node-issuer", v1.OperationSucceeded, ops.ReasonSucceeded))
+	if s := storeOf(t, ns); s.NodeIssuer.Current.Certificate == before {
+		t.Fatal("the node issuer did not rotate")
+	}
+}
+
 // An Operation whose Lease chalkctl holds waits, and the cluster's run waits for it: a drifting
-// cluster starts no run before the Operation ran.
+// cluster starts no run before the Operation ran. While the cluster is paused, the Operation
+// waits for it.
 func TestAQueuedOperationHoldsTheRunBack(t *testing.T) {
 	ns := namespace(t)
 	release := holdLease(t, ns, "c")
 	driftingCluster(t, ns, true)
 	create(t, ns, op(ns, "revoke-n9", v1.OperationSpec{ClusterRef: onC, Revoke: &v1.RevokeOperation{Name: "n9"}}))
-	eventually(t, phaseOf(t, ns, "revoke-n9", v1.OperationPending, ops.ReasonLeaseHeld))
+	eventually(t, phaseOf(t, ns, "revoke-n9", v1.OperationPending, ops.ReasonClusterPaused))
 	update(t, ns, "c", &v1.Cluster{}, func(cl *v1.Cluster) { cl.Spec.Paused = false })
+	eventually(t, phaseOf(t, ns, "revoke-n9", v1.OperationPending, ops.ReasonLeaseHeld))
 	eventually(t, progressing(t, ns, metav1.ConditionFalse, runs.ReasonOperationQueued, "revoke-n9"))
 	var cl v1.Cluster
 	if err := get(t, ns, "c", &cl); err != nil || cl.Status.Run != nil {
@@ -176,7 +214,7 @@ func TestAQueuedOperationHoldsTheRunBack(t *testing.T) {
 func TestAnOperationGoesOnWithTheRecordedRotation(t *testing.T) {
 	ns := namespace(t)
 	release := holdLease(t, ns, "c")
-	pausedCluster(t, ns)
+	restingCluster(t, ns)
 	create(t, ns, op(ns, "c-node-issuer", v1.OperationSpec{ClusterRef: onC, Rotate: &v1.RotateOperation{Target: "node-issuer"}}))
 	eventually(t, phaseOf(t, ns, "c-node-issuer", v1.OperationPending, ops.ReasonLeaseHeld))
 	// What a controller that crashed after the begin's save leaves: the rotation in the store, and
@@ -235,8 +273,8 @@ func TestTheControllersOperationsExpire(t *testing.T) {
 	}
 }
 
-// flavoredCluster creates in ns the paused cluster c of one installed node n1 with a config, on
-// the image of the flavor fixture, whose store holds fixtureCA.
+// flavoredCluster creates in ns the cluster c of one installed node n1 at rest, on the image of
+// the flavor fixture, whose store holds fixtureCA.
 func flavoredCluster(t *testing.T, ns string) {
 	t.Helper()
 	secrets, err := clustersecrets.Generate("c", "fixture", time.Now())
@@ -247,8 +285,9 @@ func flavoredCluster(t *testing.T, ns string) {
 		t.Fatal(err)
 	}
 	tag, _ := nodetest.FlavoredImage(t, nodetest.RootHash)
-	n := nodetest.Delivered(t, secrets, "n1", "sha256:old", tag, nodetest.SystemDisk+"---\n"+nodetest.Network)
-	installCluster(t, ns, tag, secrets, v1.MachineSettings{Address: n.Addr}, true)
+	n := nodetest.Delivered(t, secrets, "n1", version(t, restingDocs), tag, restingDocs)
+	installCluster(t, ns, tag, secrets, v1.MachineSettings{Address: n.Addr}, false)
+	atRest(t, ns)
 }
 
 // staleOf checks the Operation name's Stale condition.
