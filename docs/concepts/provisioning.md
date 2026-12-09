@@ -22,7 +22,7 @@ of the repository:
 - `service-lb` makes a Service of type LoadBalancer in front of a pool, and the Endpoint of the
   cluster's config with the address the load balancer got.
 
-The KubeVirt guide applies both, lists their values, and runs a cluster
+The [KubeVirt guide](../guides/kubevirt.md) applies both, lists their values, and runs a cluster
 with them. The [API reference](../reference/api.md) lists the fields of ProvisionClass, Provision
 and Endpoint.
 

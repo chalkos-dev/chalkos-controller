@@ -32,6 +32,9 @@ nav = [
       { "Access" = "concepts/access.md" },
     ] },
   ] },
+  { "Guides" = [
+    { "KubeVirt" = "guides/kubevirt.md" },
+  ] },
   { "Reference" = [
     { "API" = "reference/api.md" },
     { "Flags" = "reference/flags.md" },

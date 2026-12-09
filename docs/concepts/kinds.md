@@ -249,4 +249,4 @@ spec:
 ```
 
 [Provisioning](provisioning.md) describes classes, Provisions and their members, and the
-KubeVirt guide the example classes `kubevirt-node` and `service-lb`.
+[KubeVirt guide](../guides/kubevirt.md) the example classes `kubevirt-node` and `service-lb`.

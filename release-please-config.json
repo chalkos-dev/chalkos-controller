@@ -25,6 +25,10 @@
         {
           "type": "generic",
           "path": "docs/reference/helm-values.md"
+        },
+        {
+          "type": "generic",
+          "path": "docs/guides/kubevirt.md"
         }
       ],
       "changelog-sections": [
