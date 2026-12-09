@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.4.0](https://github.com/chalkos-dev/chalkos-controller/compare/v0.3.2...v0.4.0) (2026-12-09)
+
+
+### Features
+
+* **release:** release a paused cluster on request ([#63](https://github.com/chalkos-dev/chalkos-controller/issues/63)) ([0e07a87](https://github.com/chalkos-dev/chalkos-controller/commit/0e07a87092c665c6413eb991606680daa8a579fb))
+
+
+### Bug Fixes
+
+* start no Operation on a paused cluster ([#60](https://github.com/chalkos-dev/chalkos-controller/issues/60)) ([db233bf](https://github.com/chalkos-dev/chalkos-controller/commit/db233bf807a03bea42f19d1fb4b846cf1eea8260))
+
 ## [0.3.2](https://github.com/chalkos-dev/chalkos-controller/compare/v0.3.1...v0.3.2) (2026-12-09)
 
 
