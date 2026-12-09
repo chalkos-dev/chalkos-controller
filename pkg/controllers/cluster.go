@@ -37,6 +37,7 @@ import (
 	secretsourcekube "github.com/chalkos-dev/chalkos/pkg/sdk/secretsource/kube"
 	"github.com/chalkos-dev/chalkos/pkg/strs"
 
+	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
 	"github.com/chalkos-dev/chalkos-controller/pkg/ops"
 	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
 )
@@ -85,6 +86,7 @@ const readRetry = time.Minute
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=clusters/status;machines/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machinepools;machines;machineconfigs,verbs=get;list;watch
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=operations,verbs=get;list;watch
+// +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=endpoints,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;create;update
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
@@ -92,9 +94,11 @@ const readRetry = time.Minute
 // images pinned to digests in the Cluster's status.images, which the controller reads the images
 // by; the cluster's secrets store, which it creates as <cluster>-secrets for a Cluster without
 // spec.secrets and keeps in step with the materials its images declare, as chalkctl secrets sync
-// does; the trust the store records in status.trust; the members in status.members; and each
-// member's desired config version and the root hash of its pool's image in its Machine's status.
-// A Cluster that does not build is not ready, and the UpToDate condition of its Machines unknown.
+// does; the trust the store records in status.trust; the members in status.members, each with
+// the Provision that made its Machine; and each member's desired config version and the root hash
+// of its pool's image in its Machine's status. The objects include the Endpoint objects that name
+// the Cluster, whose documents every node gets. A Cluster that does not build is not ready, and
+// the UpToDate condition of its Machines unknown.
 // With Runs, it decides the cluster's runs with runs.Decide, starts and stops them, and says why
 // in the Progressing and Initialized conditions.
 type ClusterReconciler struct {
@@ -142,6 +146,8 @@ func (r *ClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&v1.MachinePool{}, handler.EnqueueRequestsFromMapFunc(clusterOf), specChanged).
 		Watches(&v1.Machine{}, handler.EnqueueRequestsFromMapFunc(clusterOf),
 			builder.WithPredicates(predicate.Or[client.Object](machinePredicate, observedPredicate))).
+		// An Endpoint object is a document of its cluster's nodes, such as a load balancer's address.
+		Watches(&v1.Endpoint{}, handler.EnqueueRequestsFromMapFunc(clusterOf), specChanged).
 		// A MachineConfig has no status, so each change is one of its documents.
 		Watches(&v1.MachineConfig{}, inNamespace(r.Client, func() client.ObjectList { return &v1.ClusterList{} })).
 		Watches(&v1.Operation{}, handler.EnqueueRequestsFromMapFunc(clusterOf), builder.WithPredicates(wantsChanged)).
@@ -262,7 +268,11 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	secrets := secretsourcekube.New(ctx, r.SecretReader, req.Namespace)
 	for _, name := range fc.NodeNames() {
 		p := fc.Pool(name)
-		members = append(members, v1.ClusterMember{Name: name, Pool: p.Name, Address: p.Spec.Machines[name].Address})
+		member := v1.ClusterMember{Name: name, Pool: p.Name, Address: p.Spec.Machines[name].Address}
+		if m, ok := machines[name]; ok {
+			member.Provision = m.Labels[api.LabelProvision]
+		}
+		members = append(members, member)
 		var version, reason, msg, rootHash string
 		if nc, err := fc.Node(name); err != nil {
 			reason, msg = ReasonNodeConfigFailed, err.Error()
