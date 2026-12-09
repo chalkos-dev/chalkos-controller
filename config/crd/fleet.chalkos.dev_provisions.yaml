@@ -107,8 +107,9 @@ spec:
                 - name
                 type: object
               replicas:
-                description: Replicas is how many members the Provision keeps; kubectl
-                  scale sets it.
+                description: |-
+                  Replicas is how many members the Provision keeps; kubectl scale sets it. A Provision of a
+                  pool needs it, and one of a cluster has none.
                 format: int32
                 minimum: 0
                 type: integer
@@ -126,6 +127,8 @@ spec:
             - message: 'replicas needs a poolRef: a Provision of a cluster makes no
                 Machines'
               rule: has(self.poolRef) || !has(self.replicas)
+            - message: a Provision of a pool needs replicas, which /scale reads
+              rule: '!has(self.poolRef) || has(self.replicas)'
             - message: poolRef and clusterRef are immutable
               rule: has(self.poolRef) == has(oldSelf.poolRef) && (!has(self.poolRef)
                 || self.poolRef == oldSelf.poolRef) && (!has(self.clusterRef) || self.clusterRef

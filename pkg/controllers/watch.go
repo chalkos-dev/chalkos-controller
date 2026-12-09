@@ -49,7 +49,7 @@ func inNamespace(c client.Client, newList func() client.ObjectList) handler.Even
 	})
 }
 
-// clusterOf maps a MachinePool, a Machine or an Operation to a request for the Cluster its
+// clusterOf maps a MachinePool, a Machine, an Endpoint or an Operation to a request for the Cluster its
 // spec.clusterRef names. An update maps the object before and after it, so a pool moved to another cluster
 // reconciles both.
 func clusterOf(_ context.Context, o client.Object) []reconcile.Request {
@@ -58,6 +58,8 @@ func clusterOf(_ context.Context, o client.Object) []reconcile.Request {
 	case *v1.MachinePool:
 		name = o.Spec.ClusterRef.Name
 	case *v1.Machine:
+		name = o.Spec.ClusterRef.Name
+	case *v1.Endpoint:
 		name = o.Spec.ClusterRef.Name
 	case *v1.Operation:
 		name = o.Spec.ClusterRef.Name

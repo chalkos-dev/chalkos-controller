@@ -214,13 +214,24 @@ func lbClass(t *testing.T, name string) *api.ProvisionClass {
 		}}}
 }
 
+// endpointDoc is the Endpoint document lbClass's Endpoint object gives its cluster's nodes.
+const endpointDoc = "apiVersion: chalkos.dev/v1alpha1\nkind: Endpoint\nmetadata: {name: api}\n" +
+	"spec: {addresses: [172.18.255.10], ports: [{name: apiserver, port: 6443}]}\n"
+
 // A Provision of a cluster waits for its load balancer's address, then makes the Endpoint with
-// it; deleted, it keeps the Endpoint while the Cluster exists.
+// it, which the cluster's nodes get as a document; deleted, it keeps the Endpoint while the
+// Cluster exists. A member names the Provision that made its Machine.
 func TestProvisionOfAnEndpoint(t *testing.T) {
 	ns := namespace(t)
 	class := lbClass(t, "lb-"+ns)
 	create(t, "", class)
-	create(t, ns, clusterObj("c"), &api.Provision{ObjectMeta: metav1.ObjectMeta{Name: "c-api"}, Spec: api.ProvisionSpec{
+	m := machineOf("n1", "p", v1.MachineSettings{Address: "10.0.0.1"})
+	m.Labels = map[string]string{api.LabelProvision: "workers"}
+	create(t, ns, clusterObj("c"), machineConfig("a", secretDoc("a")), machineConfig("c", secretDoc("c")), pool("p", nil), m)
+	eventually(t, func() error {
+		return desired(t, ns, "n1", version(t, secretDoc("a"), secretDoc("c")), controllers.ReasonNotObserved, "")
+	})
+	create(t, ns, &api.Provision{ObjectMeta: metav1.ObjectMeta{Name: "c-api"}, Spec: api.ProvisionSpec{
 		ClassRef: v1.LocalRef{Name: class.Name}, ClusterRef: &v1.LocalRef{Name: "c"},
 		Values: jsonOf(t, map[string]any{"endpoint": "api"})}})
 	var svc corev1.Service
@@ -252,6 +263,20 @@ func TestProvisionOfAnEndpoint(t *testing.T) {
 			return err
 		}
 		return ready(p.Status.Conditions, metav1.ConditionTrue, controllers.ReasonProvisioned, "")
+	})
+	eventually(t, func() error {
+		return desired(t, ns, "n1", version(t, endpointDoc, secretDoc("a"), secretDoc("c")), controllers.ReasonNotObserved, "")
+	})
+	eventually(t, func() error {
+		var c v1.Cluster
+		if err := get(t, ns, "c", &c); err != nil {
+			return err
+		}
+		want := []v1.ClusterMember{{Name: "n1", Pool: "p", Provision: "workers", Address: "10.0.0.1"}}
+		if !slices.Equal(c.Status.Members, want) {
+			return fmt.Errorf("members = %+v", c.Status.Members)
+		}
+		return nil
 	})
 
 	if err := k8sClient.Delete(t.Context(), &api.Provision{ObjectMeta: metav1.ObjectMeta{Name: "c-api", Namespace: ns}}); err != nil {

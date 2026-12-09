@@ -6,12 +6,14 @@ package crd_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	autoscalingv1 "k8s.io/api/autoscaling/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -21,6 +23,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
+
+	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
 )
 
 const ns = "default"
@@ -51,7 +55,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	scheme := runtime.NewScheme()
-	if err := v1.AddToScheme(scheme); err == nil {
+	if err := errors.Join(v1.AddToScheme(scheme), api.AddToScheme(scheme), autoscalingv1.AddToScheme(scheme)); err == nil {
 		k8sClient, err = client.New(cfg, client.Options{Scheme: scheme})
 	}
 	if err != nil {
@@ -283,4 +287,77 @@ func TestMachineClusterRefIsImmutable(t *testing.T) {
 	if err := k8sClient.Update(ctx, m); !apierrors.IsInvalid(err) || !strings.Contains(err.Error(), "clusterRef is immutable") {
 		t.Fatalf("update = %v, want clusterRef is immutable", err)
 	}
+}
+
+// create creates obj and deletes it when the test ends.
+func create(t *testing.T, obj client.Object) {
+	t.Helper()
+	if err := k8sClient.Create(context.Background(), obj); err != nil {
+		t.Fatalf("create %s: %v", obj.GetName(), err)
+	}
+	t.Cleanup(func() { _ = k8sClient.Delete(context.Background(), obj) })
+}
+
+// refused checks that the API server refused obj as invalid with an error that names want.
+func refused(t *testing.T, obj client.Object, want string) {
+	t.Helper()
+	err := k8sClient.Create(context.Background(), obj)
+	if err == nil {
+		_ = k8sClient.Delete(context.Background(), obj)
+	}
+	if !apierrors.IsInvalid(err) || !strings.Contains(err.Error(), want) {
+		t.Fatalf("create %s = %v, want an invalid error that names %q", obj.GetName(), err, want)
+	}
+}
+
+// The API server refuses a Provision of both a pool and a cluster, one of a cluster with
+// replicas, one of a pool without them and a changed poolRef; /scale reads and sets replicas.
+func TestProvisionRules(t *testing.T) {
+	ctx := context.Background()
+	three := int32(3)
+	provision := func(name string, spec api.ProvisionSpec) *api.Provision {
+		spec.ClassRef = v1.LocalRef{Name: "c"}
+		return &api.Provision{ObjectMeta: meta(name), Spec: spec}
+	}
+	refused(t, provision("both", api.ProvisionSpec{PoolRef: &v1.LocalRef{Name: "p"}, ClusterRef: &v1.LocalRef{Name: "k"}}),
+		"exactly one of poolRef and clusterRef")
+	refused(t, provision("lb", api.ProvisionSpec{ClusterRef: &v1.LocalRef{Name: "k"}, Replicas: &three}),
+		"replicas needs a poolRef")
+	refused(t, provision("unscaled", api.ProvisionSpec{PoolRef: &v1.LocalRef{Name: "p"}}),
+		"a Provision of a pool needs replicas")
+	create(t, provision("api", api.ProvisionSpec{ClusterRef: &v1.LocalRef{Name: "k"}}))
+
+	p := provision("workers", api.ProvisionSpec{PoolRef: &v1.LocalRef{Name: "p"}, Replicas: &three})
+	create(t, p)
+	moved := p.DeepCopy()
+	moved.Spec.PoolRef = &v1.LocalRef{Name: "other"}
+	if err := k8sClient.Update(ctx, moved); !apierrors.IsInvalid(err) || !strings.Contains(err.Error(), "immutable") {
+		t.Fatalf("move the pool = %v", err)
+	}
+	scale := &autoscalingv1.Scale{}
+	if err := k8sClient.SubResource("scale").Get(ctx, p, scale); err != nil || scale.Spec.Replicas != 3 {
+		t.Fatalf("get scale = %+v, %v", scale, err)
+	}
+	scale.Spec.Replicas = 1
+	if err := k8sClient.SubResource("scale").Update(ctx, p, client.WithSubResourceBody(scale)); err != nil {
+		t.Fatal(err)
+	}
+	if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(p), p); err != nil || *p.Spec.Replicas != 1 {
+		t.Fatalf("replicas after scale = %v, %v", p.Spec.Replicas, err)
+	}
+}
+
+// The API server refuses an Endpoint whose address is no IP address, and takes IPv4 and IPv6.
+func TestEndpointAddressesAreIPs(t *testing.T) {
+	e := &v1.Endpoint{ObjectMeta: meta("api"), Spec: v1.EndpointSpec{
+		ClusterRef: v1.LocalRef{Name: "k"}, Name: "api", Addresses: []string{"api.example"}}}
+	refused(t, e, "addresses are IP addresses")
+	e.Spec.Addresses = []string{"172.18.255.10", "fd00::10"}
+	create(t, e)
+}
+
+// A ProvisionClass resource has exactly one of template and externalRef.
+func TestProvisionClassRules(t *testing.T) {
+	refused(t, &api.ProvisionClass{ObjectMeta: metav1.ObjectMeta{Name: "bad"}, Spec: api.ProvisionClassSpec{
+		Resources: []api.ProvisionResource{{ID: "a"}}}}, "exactly one of template and externalRef")
 }

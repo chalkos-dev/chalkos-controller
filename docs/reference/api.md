@@ -1098,7 +1098,7 @@ _Appears in:_
 | `classRef` _[LocalRef](#localref)_ | ClassRef names the ProvisionClass. |  |  |
 | `poolRef` _[LocalRef](#localref)_ | PoolRef names the MachinePool the Machines join; it gives the cluster too. |  | Optional: \{\} <br /> |
 | `clusterRef` _[LocalRef](#localref)_ | ClusterRef names the Cluster of a Provision whose class makes no Machines, such as a load<br />balancer's. |  | Optional: \{\} <br /> |
-| `replicas` _integer_ | Replicas is how many members the Provision keeps; kubectl scale sets it. |  | Minimum: 0 <br />Optional: \{\} <br /> |
+| `replicas` _integer_ | Replicas is how many members the Provision keeps; kubectl scale sets it. A Provision of a<br />pool needs it, and one of a cluster has none. |  | Minimum: 0 <br />Optional: \{\} <br /> |
 | `values` _[JSON](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#json-v1-apiextensions-k8s-io)_ | Values are the class's values for this Provision; the class's defaults fill in the rest. |  | Type: object <br />Optional: \{\} <br /> |
 | `paused` _boolean_ | Paused stops the controller from changing the Provision's members and objects. |  | Optional: \{\} <br /> |
 

@@ -273,10 +273,10 @@ spec:
   values: {cpu: 4, memory: 8Gi}
 ```
 
-A Provision names exactly one of `poolRef` and `clusterRef`. With `poolRef`, it keeps `replicas`
-members, and `kubectl scale` changes the count. With `clusterRef`, it makes objects of a cluster
-that are no machines, such as a load balancer and its Endpoint. `paused: true` stops the controller
-from changing the Provision's members and objects.
+A Provision names exactly one of `poolRef` and `clusterRef`. With `poolRef`, it needs `replicas` and
+keeps that many members, and `kubectl scale` changes the count. With `clusterRef`, it has no
+`replicas` and makes objects of a cluster that are no machines, such as a load balancer and its
+Endpoint. `paused: true` stops the controller from changing the Provision's members and objects.
 
 ### Class conditions
 
@@ -300,9 +300,9 @@ its next check.
 
 ```text
 $ kubectl get provisionclasses
-NAME            READY   PERMITTED   OUTPUTS       AGE
-kubevirt-node   True    True        ["Machine"]   3d
-service-lb      True    True        ["Endpoint"]  3d
+NAME            READY   PERMITTED   OUTPUTS        AGE
+kubevirt-node   True    True        ["Machine"]    3d
+service-lb      True    True        ["Endpoint"]   3d
 ```
 
 ### Members
