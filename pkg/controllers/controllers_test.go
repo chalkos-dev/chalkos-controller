@@ -104,7 +104,7 @@ func start(ctx context.Context, cfg *rest.Config, done chan<- error) error {
 	rec := mgr.GetEventRecorder("chalkos-controller")
 	runner := &controllers.Runner{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: rec,
 		Executor: runs.ExecutorPrefix + "test", LeaseDuration: 10 * time.Second, Poll: 100 * time.Millisecond}
-	jobs := &runs.Manager{Execute: runner.Execute}
+	jobs := &runs.Manager[runs.Job]{Execute: runner.Execute}
 	if err := mgr.Add(jobs); err != nil {
 		return err
 	}
