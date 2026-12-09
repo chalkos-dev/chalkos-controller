@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.2.0](https://github.com/chalkos-dev/chalkos-controller/compare/v0.1.0...v0.2.0) (2026-12-09)
+
+
+### Features
+
+* build a cluster with its Endpoint objects and require replicas on pool Provisions ([#46](https://github.com/chalkos-dev/chalkos-controller/issues/46)) ([5bd2eb6](https://github.com/chalkos-dev/chalkos-controller/commit/5bd2eb66620193d7d5914a9286dd083a80479e90))
+* build a container image and install manifests ([#39](https://github.com/chalkos-dev/chalkos-controller/issues/39)) ([92624d0](https://github.com/chalkos-dev/chalkos-controller/commit/92624d0a4cce2337b794029a38b5a8db57efbc49))
+* **provision:** add the provision kinds and decide a Provision's members ([#40](https://github.com/chalkos-dev/chalkos-controller/issues/40)) ([c6efa79](https://github.com/chalkos-dev/chalkos-controller/commit/c6efa79be921c9c3c055129453baf17896b633df))
+* **provision:** apply a graph's objects and remove them in order ([#43](https://github.com/chalkos-dev/chalkos-controller/issues/43)) ([2d74a32](https://github.com/chalkos-dev/chalkos-controller/commit/2d74a32c6b53798b28edea64193964bc7589f39b))
+* **provision:** evaluate a class's graph with KRO ([#42](https://github.com/chalkos-dev/chalkos-controller/issues/42)) ([228e5c4](https://github.com/chalkos-dev/chalkos-controller/commit/228e5c4d3e8c6cd5465fab7df42c9c928e973ed7))
+* reconcile ProvisionClasses and Provisions ([#45](https://github.com/chalkos-dev/chalkos-controller/issues/45)) ([d643ff1](https://github.com/chalkos-dev/chalkos-controller/commit/d643ff181cf32ec4766886cfaec8881191b26285))
+* ship the kubevirt-node and service-lb classes ([#44](https://github.com/chalkos-dev/chalkos-controller/issues/44)) ([ab2ef90](https://github.com/chalkos-dev/chalkos-controller/commit/ab2ef90f6a1a3461c19ced4a2382d87f2c87599e))
+
+
+### Bug Fixes
+
+* **nix:** match the image reference of install.yaml exactly ([#48](https://github.com/chalkos-dev/chalkos-controller/issues/48)) ([2bd5ae8](https://github.com/chalkos-dev/chalkos-controller/commit/2bd5ae80196a423e7b5771b0eece6800b04b22ac))
+
 ## 0.1.0 (2026-12-09)
 
 
