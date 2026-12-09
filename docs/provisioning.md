@@ -46,8 +46,10 @@ under `schema`: its name under `schema.metadata.name`, its values with the class
 
 The key `chalkos` of `schema` and type names starting with `chalkos` are reserved.
 
-The controller holds a class to these rules, and reports a class that breaks one as `Ready=False`
-with the reason in the condition's message:
+The controller compiles each class against the API server's discovery and holds it to these
+rules. A class whose graph compiles and keeps them is `Ready=True` with reason `Compiled` and the
+message "the graph compiles". A class that breaks one is `Ready=False` with reason
+`CompileFailed`, and the condition's message names the rule:
 
 - Every object is namespaced and lives in the Provision's namespace, so a template names no
   namespace, and an `externalRef` reads in the Provision's namespace alone.
@@ -81,13 +83,26 @@ clusterrole.rbac.authorization.k8s.io/chalkos-controller-class-service-lb create
 provisionclass.fleet.chalkos.dev/kubevirt-node created
 provisionclass.fleet.chalkos.dev/service-lb created
 $ kubectl get provisionclasses
-NAME            READY   PERMITTED   OUTPUTS       AGE
-kubevirt-node   True    True        ["Machine"]   12s
-service-lb      True    True        ["Endpoint"]  12s
+NAME            READY   PERMITTED   OUTPUTS        AGE
+kubevirt-node   True    True        ["Machine"]    12s
+service-lb      True    True        ["Endpoint"]   12s
 ```
 
 `OUTPUTS` lists the kinds of `fleet.chalkos.dev` the class makes. `nix build .#classes` builds
 `classes.yaml` from the repository.
+
+Each class comes with a ClusterRole labelled `fleet.chalkos.dev/aggregate-to-controller: "true"`
+that grants the controller the class's kinds other than its own, such as KubeVirt's VMs and
+Services; [How to write a class](#how-to-write-a-class) describes these roles.
+
+A class applied before the API server serves its kinds, such as `kubevirt-node` before KubeVirt
+is installed, is `Ready=False` with reason `KindNotServed`. The controller compiles it again every
+`--retry-interval`, so the class turns `Ready` once KubeVirt's CRDs are installed:
+
+```console
+$ kubectl get provisionclass kubevirt-node -o jsonpath='{.status.conditions[?(@.type=="Ready")].reason}'
+KindNotServed
+```
 
 ## kubevirt-node
 
@@ -240,9 +255,11 @@ NAME       CLUSTER   ENDPOINT   ADDRESSES           AGE
 prod-api   prod      api        ["172.18.255.10"]   2m
 ```
 
-The Endpoint exists once the load balancer has an address, before any backend runs. A node's
-config that names the Endpoint does not build without it, so the first control plane node waits
-for the address, and its API server certificate carries it. The Service publishes no pod that is
+The Endpoint exists once the load balancer has an address, before any backend runs. Until then
+the Provision's `Ready` condition is `False` with reason `Pending` and the message
+`waiting for endpoint`, the id of the resource that waits. A node's config that names the
+Endpoint does not build without it, so the first control plane node waits for the address, and
+its API server certificate carries it. The Service publishes no pod that is
 not ready, so traffic goes to the control plane nodes whose pods are ready.
 
 ## Provisions
@@ -257,6 +274,17 @@ NAME                 CLASS           POOL            REPLICAS   RUNNING   READY 
 prod-api             service-lb                                           True    6m
 prod-control-plane   kubevirt-node   control-plane   1          1         True    6m
 prod-workers         kubevirt-node   workers         2          2         True    6m
+```
+
+`-o wide` adds the `CLUSTER` column, which a Provision of a cluster fills. `READY` is the `Ready`
+condition. Its reason says where a Provision is: `ClassNotReady`, `NoPool`, `ValuesInvalid`,
+`GraphFailed`, `Conflict`, `Pending`, `Removing`, `Joining` and, once every object is applied and
+every member runs, `Provisioned`. [Kinds](kinds.md) describes each. While members join, the
+message counts them:
+
+```console
+$ kubectl -n fleet-prod get provision prod-workers -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}'
+1 of 2 members run
 ```
 
 ### Members and scaling
@@ -292,8 +320,10 @@ under its old name.
 A member that leaves, and every object of a deleted Provision, is removed in order. Machines go
 first, because a Machine's finalizer runs its cluster's remove phase, which needs the machine's
 VM. The other objects follow by their place in the graph, the objects that read others before the
-objects they read. An Endpoint stays while its Cluster exists and is not being deleted, because
-the Cluster's nodes' config holds it, so deleting a `service-lb` Provision waits for its Cluster.
+objects they read. While objects are removed, the Provision's `Ready` reason is `Removing`. An
+Endpoint stays while its Cluster exists and is not being deleted, because the Cluster's nodes'
+config holds it, so deleting a `service-lb` Provision waits for its Cluster, and the `Removing`
+message says so.
 
 `paused: true` stops the controller from changing the Provision's members and objects.
 
@@ -317,15 +347,25 @@ rules:
     verbs: [get, list, watch, create, update, patch, delete]
 ```
 
-The kind of a template needs `get`, `list`, `create`, `update`, `patch` and `delete`, and the
-kind of an externalRef needs `get` and `list`. Until the controller has them, the class's
-`Permitted` condition is `False`, its message names what is missing, and its Provisions wait:
+The controller checks with access reviews that it holds every verb it needs: `get`, `create`,
+`patch`, `update` and `delete` on a template's resource, and `get` and `list` on an externalRef's.
+With all of them, the class's `Permitted` condition is `True` with reason `Permitted` and the
+message "the controller may make and read every object the class names". Until then it is `False`
+with reason `NotPermitted`, and its message lists each missing verb as
+`<verb> <group>/<resource>`, with `core` for the core group:
 
 ```console
 $ kubectl get provisionclass metal-node
 NAME         READY   PERMITTED   OUTPUTS       AGE
 metal-node   True    False       ["Machine"]   30s
+$ kubectl get provisionclass metal-node -o jsonpath='{.status.conditions[?(@.type=="Permitted")].message}'
+missing: get metal3.io/baremetalhosts, create metal3.io/baremetalhosts, patch metal3.io/baremetalhosts, update metal3.io/baremetalhosts, delete metal3.io/baremetalhosts (grant them with a ClusterRole labelled fleet.chalkos.dev/aggregate-to-controller=true)
 ```
+
+The controller checks a class that is not permitted again every `--retry-interval`, so the class
+turns `Permitted` soon after the ClusterRole is applied. `Permitted` does not hold the class's
+Provisions back: until then, the API server refuses what the controller may not make, and those
+Provisions report `GraphFailed`.
 
 A class may be edited. The controller renders its Provisions again and applies the objects that
 changed. KubeVirt marks a running VM whose spec changed as `RestartRequired` and does not restart
