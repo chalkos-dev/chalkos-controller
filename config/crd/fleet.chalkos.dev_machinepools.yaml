@@ -54,8 +54,9 @@ spec:
             description: MachinePoolSpec is a MachinePool's spec.
             properties:
               clusterRef:
-                description: ClusterRef names the cluster the pool's machines belong
-                  to.
+                description: |-
+                  ClusterRef names the cluster the pool's machines belong to. It is immutable, as the
+                  clusterRef of the pool's Machines is.
                 properties:
                   name:
                     description: Name of the object.
@@ -64,6 +65,9 @@ spec:
                 required:
                 - name
                 type: object
+                x-kubernetes-validations:
+                - message: clusterRef is immutable
+                  rule: self == oldSelf
               files:
                 description: |-
                   Files are config documents every machine of the pool gets, after its cluster's and before

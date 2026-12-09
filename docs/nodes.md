@@ -87,14 +87,17 @@ writes the key `secrets.json` alone and leaves the Secret's other keys as they a
 
 The store holds the cluster CA's key. Whoever can read the Secret can install and administer every
 node of the cluster, so grant `get` on it to the controller and the cluster's administrators
-alone. The controller reads it with one `get` per reconcile. It neither lists, watches nor caches
-Secrets, and never writes a value from the store into a status, an event or a log.
+alone. The controller reads it with one `get` per reconcile, and never writes a value from the
+store into a status, an event or a log. It watches Secrets by their metadata alone, to try an
+install again as soon as a [bootstrap client](#presenting-a-bootstrap-client) changes, so its
+cache holds no Secret's data.
 
-The controller's ClusterRole in `config/rbac/` grants `get`, `create` and `update` on Secrets.
-Bound with a ClusterRoleBinding, that holds in every namespace: a rule's `resourceNames` cannot
-name `<cluster>-secrets` for every cluster, and `create` takes no resource name at all. To confine
-the controller to the namespaces of its clusters, bind the ClusterRole with a RoleBinding in each
-of them instead:
+The controller's ClusterRole in `config/rbac/` grants `get`, `list`, `watch`, `create` and
+`update` on Secrets. A `list` returns the Secrets' data, so the controller can read every Secret
+that its binding reaches. Bound with a ClusterRoleBinding, that holds in every namespace: a
+rule's `resourceNames` cannot name `<cluster>-secrets` for every cluster, and `create` takes no
+resource name at all. To confine the controller to the namespaces of its clusters, bind the
+ClusterRole with a RoleBinding in each of them instead:
 
 ```sh
 kubectl create rolebinding chalkos-controller -n fleet-site \
@@ -239,9 +242,9 @@ reasons that leave `desired` unknown.
 | Status | Reason | Meaning |
 |---|---|---|
 | `True` | `Reachable` | The node answers with its node certificate. |
-| `False` | `Unreachable` | The node does not answer, or presents a certificate the cluster's CA did not issue. The message gives the error. |
+| `False` | `Unreachable` | The node does not answer. The message gives the error. |
 | `False` | `OtherNode` | The node at the address is another node of the cluster. |
-| `False` | `Installing`, `Rebooting` and the reasons of [an install that did not happen](#installing-a-node-from-maintenance-mode) | The node says it waits in maintenance mode, and the controller installs it. |
+| `False` | `Installing`, `Rebooting` and the reasons of [an install that did not happen](#installing-a-node-from-maintenance-mode) | The node says it waits in maintenance mode, or presents a certificate the cluster CA did not issue, and the controller installs it. |
 | `False` | `SecretsBehind` | The node holds a newer trust generation than the store, so the store is an older copy. Restore the newer one. |
 | `False` | `NoCluster` | The Cluster the Machine's `clusterRef` names does not exist. |
 | `False` | `NoSecrets` | The cluster's secrets store cannot be read. The message gives the error. |
@@ -249,7 +252,10 @@ reasons that leave `desired` unknown.
 A Machine without an address stays `Pending` with `AddressKnown=False`, reason `NoAddress`.
 
 A node says it runs in maintenance mode over a connection the controller has not verified:
-whoever answers at the address can say so. `Maintenance` therefore means that the address answers
+whoever answers at the address can say so. A node whose image carries a Bootstrap CA refuses
+even that call to the admin certificate, so the controller tries to install any node that
+presents a certificate the cluster CA did not issue. A server that is no node in maintenance mode
+then fails the install with `Unreachable` or `BootstrapRefused`. `Maintenance` therefore means that the address answers
 as a node in maintenance mode, not that the Machine's node does. Before the install sends
 anything, the controller pins the certificate the node presents and records its fingerprint;
 [Trusting the node](#trusting-the-node) describes how.
@@ -312,7 +318,9 @@ is picked up without touching the Machine:
 | `Unreachable` | no | The node does not answer. The phase turns `Unreachable`. |
 | `NormalMode` | no | The node answered in normal mode, as right after it rebooted into an install. The phase stays as it was; the next read observes the node. |
 | `FingerprintMismatch` | yes | The node presents another certificate than `spec.fingerprint` names. Nothing was sent. |
-| `BootstrapRefused` | yes | The node's image, or the pool's, carries a Bootstrap CA that issued none of the client certificates the controller presents. The message names the CAs the node accepts. |
+| `BootstrapRefused` | yes | The node's image, or the pool's, carries a Bootstrap CA that issued none of the client certificates the controller presents. The message names the CAs the node accepts. Add a client of one of them to the Cluster's `spec.bootstrapClients`, as [Presenting a bootstrap client](#presenting-a-bootstrap-client) shows. A node of another cluster at the address fails this way too. |
+| `BootstrapClientInvalid` | yes | A Secret that the Cluster's `spec.bootstrapClients` names does not exist, or its `tls.crt` and `tls.key` hold no certificate and key of one pair. Nothing was sent. |
+| `BootstrapClientExpired` | yes | The certificate of a Secret that `spec.bootstrapClients` names has expired. Issue a new one with `chalkbuild bootstrap-ca client` and replace the Secret. Nothing was sent. |
 | `NameNotIssuable` | yes | The machine's name is retired, or its cutoff lies ahead. Give the machine a new name. |
 | `ConfigFailed` | yes | The node's config does not build. |
 | `ImageUnreadable` | no | The pool's image cannot be read from its registry. |
@@ -372,12 +380,94 @@ a reboot, read the new fingerprint off the console. A match records a `Fingerpri
 event.
 
 An image built with a Bootstrap CA (`bootstrapCA` of `mkImages`) adds the other direction: in
-maintenance mode it accepts only installers whose client certificate that CA issued. The
-controller presents the admin certificate of the cluster's store, so it installs such an image
-only when the image's Bootstrap CA is the cluster CA; any other turns the Machine `Failed` with
-reason `BootstrapRefused`. A Bootstrap CA does not make the node's own certificate verifiable, so
-the controller pins and records the fingerprint for such an image too.
+maintenance mode it accepts only installers whose client certificate that CA issued.
+[Presenting a bootstrap client](#presenting-a-bootstrap-client) describes what the controller
+presents to it. A Bootstrap CA does not make the node's own certificate verifiable, so the
+controller pins and records the fingerprint for such an image too.
 
 The admin certificate the controller presents is issued from the store for one reconcile, lives
 an hour and stays in the controller's memory. The install, with the node's certificate, key and
 materials, goes only over the connection pinned to the recorded fingerprint.
+
+## Presenting a bootstrap client
+
+A node in maintenance mode whose image carries a Bootstrap CA asks the installer for a client
+certificate of that CA. When the Bootstrap CA is the cluster CA, the controller's admin
+certificate serves. When the image builder keeps a Bootstrap CA of its own, the cluster needs a
+bootstrap client: a client certificate of that CA, with its key.
+
+The image builder issues one with `chalkbuild bootstrap-ca client`, which writes the certificate
+and its key to one file:
+
+```console
+$ chalkbuild bootstrap-ca client --ca bootstrap/bootstrap-ca.pem --ca-key bootstrap/bootstrap-ca.key.age \
+    --name prod-installer --out prod-installer.pem
+wrote prod-installer.pem: bootstrap client prod-installer of acme bootstrap 2027, expires 2027-12-08
+```
+
+Store it in a `kubernetes.io/tls` Secret in the Cluster's namespace. The file holds both halves,
+so it serves as `--cert` and as `--key`:
+
+```sh
+kubectl create secret tls prod-installer -n fleet-site \
+  --cert=prod-installer.pem --key=prod-installer.pem
+```
+
+Name the Secret in the Cluster's `spec.bootstrapClients`:
+
+```yaml
+apiVersion: fleet.chalkos.dev/v1alpha1
+kind: Cluster
+metadata: {name: site, namespace: fleet-site}
+spec:
+  bootstrapClients:
+    - secretRef: {name: prod-installer}
+    - file: {path: bootstrap/prod-installer.pem}   # read by chalkctl; the controller skips it
+```
+
+Before each install, the controller reads every Secret that a `secretRef` entry names and offers
+their certificates in the order of the list, with its admin certificate last. The node gets the
+first certificate that one of its Bootstrap CAs issued, and any node that names no Bootstrap CA
+gets the admin certificate. The controller skips `file` entries, which chalkctl reads.
+
+The controller records which Secret the node accepted in a `BootstrapClientAccepted` event:
+
+```text
+$ kubectl events -n fleet-site --for machine.fleet.chalkos.dev/node4
+LAST SEEN   TYPE     REASON                    OBJECT          MESSAGE
+2m          Normal   FingerprintPinned         Machine/node4   trusted the node's certificate fingerprint 9f86d081… on first use; compare it with the node's console
+2m          Normal   BootstrapClientAccepted   Machine/node4   the node accepts installers of the Bootstrap CA acme bootstrap 2027: presented the bootstrap client prod-installer of the Secret prod-installer
+2m          Normal   InstallSent               Machine/node4   the node accepted the install and reboots into the installed image
+```
+
+When the node accepts none of the certificates, the Machine turns `Failed` with reason
+`BootstrapRefused`, and the message names the Bootstrap CA that the node asks for:
+
+```text
+$ kubectl get cmach node5 -n fleet-site \
+    -o jsonpath='{.status.conditions[?(@.type=="Installed")].message}'
+the node at 192.168.1.15 refuses the controller's client certificates: the node accepts installers
+of another Bootstrap CA: it accepts installers of the Bootstrap CA acme bootstrap 2037 alone, and
+none of the client certificates comes from it: …; add a client of that Bootstrap CA, which
+chalkbuild bootstrap-ca client issues, to the Cluster's spec.bootstrapClients as a
+kubernetes.io/tls Secret
+```
+
+A Secret that is missing or holds no key pair turns the Machine `Failed` with reason
+`BootstrapClientInvalid`, and one whose certificate has expired with `BootstrapClientExpired`. The
+controller sends the node nothing in either case. A bootstrap client lives a year by default, so
+replace it before then:
+
+```sh
+kubectl create secret tls prod-installer -n fleet-site \
+  --cert=prod-installer.pem --key=prod-installer.pem --dry-run=client -o yaml | kubectl apply -f -
+```
+
+The controller watches these Secrets. When a Secret that `spec.bootstrapClients` names changes, it
+tries again at once each Machine of that Cluster whose install waits with `BootstrapRefused`,
+`BootstrapClientInvalid` or `BootstrapClientExpired`. A change to `spec.bootstrapClients` itself
+tries every Machine of the Cluster again.
+
+A node in maintenance mode has no list of revoked certificates. A bootstrap client that leaks
+installs machines until it expires, and only replacing the Bootstrap CA stops it. Grant `get` on
+the Secret to the controller and the image builders alone, as for the secrets store.

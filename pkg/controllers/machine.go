@@ -36,7 +36,7 @@ import (
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machines;machinepools,verbs=get;list;watch
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machines,verbs=patch
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machines/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups="",resources=secrets,verbs=get
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=clusters;machineconfigs,verbs=get;list;watch
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
@@ -139,8 +139,10 @@ func (o *Observations) set(key client.ObjectKey, at time.Time, config, image str
 }
 
 // SetupWithManager registers the reconciler. It runs for a change of a Machine's spec or labels,
-// for each Machine of a pool or a Cluster when its spec changes, and again after each Timing
-// interval.
+// for each Machine of a pool or a Cluster when its spec changes, for each Machine whose install
+// waits on a bootstrap client when a Secret of its Cluster's spec.bootstrapClients changes, and
+// again after each Timing interval. It watches Secrets by their metadata alone, so their data
+// stays out of its cache.
 func (r *MachineReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("machine").
@@ -148,6 +150,7 @@ func (r *MachineReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		For(&v1.Machine{}, builder.WithPredicates(predicate.Or[client.Object](predicate.GenerationChangedPredicate{}, predicate.LabelChangedPredicate{}))).
 		Watches(&v1.MachinePool{}, handler.EnqueueRequestsFromMapFunc(r.members), specChanged).
 		Watches(&v1.Cluster{}, handler.EnqueueRequestsFromMapFunc(r.members), specChanged).
+		WatchesMetadata(&corev1.Secret{}, handler.EnqueueRequestsFromMapFunc(r.waitingOnBootstrapClients)).
 		Complete(r)
 }
 
@@ -251,12 +254,14 @@ func (r *MachineReconciler) observe(ctx context.Context, m *v1.Machine) (ctrl.Re
 		return ctrl.Result{RequeueAfter: r.Timing.Observe}, r.observed(ctx, m, o, store.Secrets.TrustGeneration, c.Status.Run)
 	case errors.Is(err, sdk.ErrOtherNode):
 		return ctrl.Result{RequeueAfter: r.Timing.Observe}, unreached(ReasonOtherNode, err.Error())
-	case !errors.Is(err, sdk.ErrNotInstalled):
+	case !errors.Is(err, sdk.ErrNotInstalled) && !node.UnknownCertificate(err):
 		return ctrl.Result{RequeueAfter: r.backoff(m, v1.ConditionReady, ReasonUnreachable)}, unreached(ReasonUnreachable, err.Error())
 	}
 	// The node said over an unverified connection that it runs in maintenance mode, which anyone
-	// at the address can say. node.Install pins the node's fingerprint with sdk.DialMaintenance
-	// and records it before it sends anything.
+	// at the address can say, or presented a certificate the cluster CAs did not issue: a node in
+	// maintenance mode whose image carries a Bootstrap CA refuses even that unverified call to the
+	// admin certificate. node.Install tells it from another server: it pins the node's
+	// fingerprint with sdk.DialMaintenance and records it before it sends anything.
 	return r.maintenance(ctx, m, &c, store, cert)
 }
 
@@ -288,12 +293,21 @@ func (r *MachineReconciler) maintenance(ctx context.Context, m *v1.Machine, c *v
 		return ctrl.Result{RequeueAfter: r.Timing.Observe}, r.installFailed(ctx, m, &node.Error{Reason: ReasonNotInCluster, Permanent: true,
 			Message: fmt.Sprintf("the machine is no node of cluster %s", c.Name)})
 	}
+	clients, err := bootstrapClients(ctx, r.SecretReader, c, time.Now())
+	if err != nil {
+		return r.failed(ctx, m, err)
+	}
 	ictx, cancel := context.WithTimeout(ctx, r.Timing.Install)
 	defer cancel()
 	err = node.Install(ictx, node.InstallRequest{
 		Address: m.Spec.Address, Node: m.Name,
 		Cluster: deliver.NewCluster(fc, nil, secretsourcekube.New(ctx, r.SecretReader, m.Namespace)),
-		Secrets: store.Secrets, Certificate: cert,
+		Secrets: store.Secrets, Certificate: cert, BootstrapClients: clients,
+		Presented: func(b node.BootstrapClient) {
+			r.Recorder.Eventf(m, nil, corev1.EventTypeNormal, "BootstrapClientAccepted", "Install",
+				"the node accepts installers of the Bootstrap CA %s: presented the bootstrap client %s of the Secret %s",
+				b.Certificate.Leaf.Issuer.CommonName, b.Certificate.Leaf.Subject.CommonName, b.Secret)
+		},
 		Fingerprint: m.Spec.Fingerprint, DialTimeout: r.Timing.Call,
 		Pinned:  func(ctx context.Context, fp string) error { return r.pinned(ctx, m, fp) },
 		Recheck: func(ctx context.Context) error { return store.Unchanged(ctx, r.SecretReader, c) },
@@ -301,9 +315,7 @@ func (r *MachineReconciler) maintenance(ctx context.Context, m *v1.Machine, c *v
 			r.Recorder.Eventf(m, nil, corev1.EventTypeWarning, "InstallWarning", "Install", "%s", w)
 		},
 	})
-	var e *node.Error
-	switch {
-	case err == nil:
+	if err == nil {
 		const msg = "the node accepted the install and reboots into the installed image"
 		r.Recorder.Eventf(m, nil, corev1.EventTypeNormal, "InstallSent", "Install", msg)
 		return again, r.setStatus(ctx, key, func(m *v1.Machine) {
@@ -311,6 +323,16 @@ func (r *MachineReconciler) maintenance(ctx context.Context, m *v1.Machine, c *v
 			condition(m, v1.ConditionInstalled, metav1.ConditionFalse, ReasonRebooting, msg)
 			condition(m, v1.ConditionReady, metav1.ConditionFalse, ReasonRebooting, msg)
 		})
+	}
+	return r.failed(ctx, m, err)
+}
+
+// failed writes the install of m that failed with err, with an event when its reason is new, and
+// says when to try again: after Timing.Observe for a permanent *node.Error, with backoff for
+// another. Any other error is the API server's.
+func (r *MachineReconciler) failed(ctx context.Context, m *v1.Machine, err error) (ctrl.Result, error) {
+	var e *node.Error
+	switch {
 	case errors.As(err, &e):
 		// One event per failure, not one per attempt: m holds the condition its last attempt wrote.
 		if c := meta.FindStatusCondition(m.Status.Conditions, v1.ConditionInstalled); c == nil || c.Reason != e.Reason {
@@ -321,7 +343,7 @@ func (r *MachineReconciler) maintenance(ctx context.Context, m *v1.Machine, c *v
 		}
 		return ctrl.Result{RequeueAfter: r.backoff(m, v1.ConditionInstalled, e.Reason)}, r.installFailed(ctx, m, e)
 	default:
-		// An error of the API server, from writing the pinned fingerprint.
+		// An error of the API server, as from writing the pinned fingerprint.
 		return ctrl.Result{}, err
 	}
 }

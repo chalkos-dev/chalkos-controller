@@ -21,11 +21,13 @@ import (
 var otherRootHash = strings.Repeat("cd", 32)
 
 // installCluster creates in ns the cluster c whose pool p runs the image tag and lists n1 with
-// settings, whose secrets are secrets, and which is paused when paused.
-func installCluster(t *testing.T, ns, tag string, secrets clustersecrets.Secrets, settings v1.MachineSettings, paused bool) {
+// settings, whose secrets are secrets, which is paused when paused, and whose bootstrap clients
+// are clients.
+func installCluster(t *testing.T, ns, tag string, secrets clustersecrets.Secrets, settings v1.MachineSettings, paused bool, clients ...v1.BootstrapClient) {
 	t.Helper()
 	c := withStore(&v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "c"}, Spec: v1.ClusterSpec{
 		Images: map[string]v1.Image{"img": {Source: v1.ImageSource{OCI: tag}}}, Files: ref("sys"), Paused: paused,
+		BootstrapClients: clients,
 	}}, "site-secrets")
 	create(t, ns,
 		storeSecret(t, "site-secrets", secrets), c,

@@ -5,7 +5,9 @@ package node
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
+	"errors"
 	"time"
 
 	nodev1 "github.com/chalkos-dev/chalkos/pkg/api/node/v1"
@@ -54,4 +56,13 @@ func Observe(ctx context.Context, addr string, s clustersecrets.Secrets, name st
 		o.CertificateNotAfter = peer[0].NotAfter
 	}
 	return o, nil
+}
+
+// UnknownCertificate reports whether Observe's error is a node that presents a certificate the
+// cluster CAs did not issue, without saying it waits in maintenance mode: a node in maintenance
+// mode whose image carries a Bootstrap CA refuses the call that would say so, and so does a node
+// of another cluster.
+func UnknownCertificate(err error) bool {
+	_, ok := errors.AsType[x509.UnknownAuthorityError](err)
+	return ok && !errors.Is(err, sdk.ErrNotInstalled)
 }

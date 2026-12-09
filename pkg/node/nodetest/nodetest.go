@@ -251,7 +251,35 @@ func (installHandler) Info(context.Context, *nodev1.InfoRequest) (*nodev1.InfoRe
 // has the headers it received.
 func Maintenance(t testing.TB, secrets clustersecrets.Secrets) (sdktest.Node, *Installs) {
 	t.Helper()
-	return serveMaintenance(t, secrets, sdktest.Maintenance())
+	return serveMaintenance(t, secrets.CA.Current.CertKey(), sdktest.Maintenance())
+}
+
+// Bootstrap is Maintenance of a node whose image carries ca as its Bootstrap CA: it accepts no
+// client without a certificate of ca.
+func Bootstrap(t testing.TB, ca pki.CertKey) (sdktest.Node, *Installs) {
+	t.Helper()
+	return serveMaintenance(t, ca, sdktest.Maintenance())
+}
+
+// BootstrapCA is a new Bootstrap CA of the name.
+func BootstrapCA(t testing.TB, name string) pki.CertKey {
+	t.Helper()
+	ca, err := pki.NewCA(name, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ca
+}
+
+// BootstrapClient is a bootstrap client of ca, of the name, issued at issued for an hour, as
+// chalkbuild bootstrap-ca client issues it.
+func BootstrapClient(t testing.TB, ca pki.CertKey, name string, issued time.Time) pki.CertKey {
+	t.Helper()
+	ck, err := pki.IssueClient(ca, name, pki.RoleAdmin, time.Hour, issued)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ck
 }
 
 // Installer is Maintenance of a node that runs the installer, which installs onto a disk.
@@ -259,13 +287,14 @@ func Installer(t testing.TB, secrets clustersecrets.Secrets) (sdktest.Node, *Ins
 	t.Helper()
 	s := sdktest.Maintenance()
 	s.Installer = true
-	return serveMaintenance(t, secrets, s)
+	return serveMaintenance(t, secrets.CA.Current.CertKey(), s)
 }
 
-func serveMaintenance(t testing.TB, secrets clustersecrets.Secrets, s *chalkd.Server) (sdktest.Node, *Installs) {
+// serveMaintenance serves s in maintenance mode, accepting clients of ca alone.
+func serveMaintenance(t testing.TB, ca pki.CertKey, s *chalkd.Server) (sdktest.Node, *Installs) {
 	t.Helper()
 	installs := &Installs{}
-	node := sdktest.Serve(t, s, secrets.CA.Current.CertKey(), pki.CertKey{}, "", func(h http.Handler) http.Handler {
+	node := sdktest.Serve(t, s, ca, pki.CertKey{}, "", func(h http.Handler) http.Handler {
 		server := connect.NewServer()
 		nodev1connect.RegisterNodeServiceHandler(server, installHandler{got: installs})
 		in := http.NewServeMux()
