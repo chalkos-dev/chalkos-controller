@@ -28,6 +28,14 @@ status:
       message: each image is pinned to the digest its reference names
 ```
 
+## Where a tag is read
+
+The controller reads a tag as the nodes pull it: through the `Mirror` and `Registry` documents of
+the first node, by name, whose pool runs the image, as
+[Images in an air gap](clusters.md#images-in-an-air-gap) describes. A Cluster in an air gap can
+name its images by tag, and the mirror's answer is the digest the controller pins. With no node
+that runs the image, the controller reads the tag from its registry alone, over HTTPS only.
+
 ## When a tag moves
 
 The controller reads each tag again every `--observe-interval`. A tag that names another digest

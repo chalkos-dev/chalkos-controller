@@ -175,9 +175,9 @@ reasons.
 ### Images in an air gap
 
 A Cluster whose nodes reach no public registry keeps its images in a registry inside the air gap,
-such as the chalkos-k8s cluster registry. The Cluster names each image by its canonical reference
-and digest, `ghcr.io/example/node-metal@sha256:9c0e…`, and the nodes' config holds a `Mirror` for
-the image's registry and a `Registry` for the mirror's host:
+such as the chalkos-k8s cluster registry. The Cluster names each image by its canonical reference,
+by tag or by digest, such as `ghcr.io/example/node-metal:v1`, and the nodes' config holds a
+`Mirror` for the image's registry and a `Registry` for the mirror's host:
 
 ```yaml
 apiVersion: oci.chalkos.dev/v1alpha1
@@ -209,10 +209,10 @@ config. A host that serves plain HTTP needs `insecure: true` in its `Registry`, 
 as for chalkd.
 
 The controller reads an image with the documents of the node it installs or compares. To learn
-what an image declares for the [secrets store](#the-secrets-store), it reads with the documents of
-the first node whose pool runs the image; with no such node it reads from the registry alone. It
-looks up [tags](pinned-images.md) at the registry itself, never through a mirror, so a Cluster in
-an air gap names its images by digest.
+what an image declares for the [secrets store](#the-secrets-store), and to
+[pin a tag](pinned-images.md#where-a-tag-is-read) to a digest, it reads with the documents of the
+first node, by name, whose pool runs the image. With no such node it reads from the registry
+alone, and over HTTPS only, because no node's `Registry` allows plain HTTP for it.
 
 When every source fails, the error names each endpoint it passed over:
 

@@ -10,9 +10,11 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
-	"github.com/google/go-containerregistry/pkg/v1/remote"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/chalkos-dev/chalkos/pkg/config"
+	"github.com/chalkos-dev/chalkos/pkg/fleet"
 	"github.com/chalkos-dev/chalkos/pkg/fleet/kube"
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 	"github.com/chalkos-dev/chalkos/pkg/ociimage"
@@ -36,22 +38,22 @@ const (
 	ReasonImagesNotPinned = "ImagesNotPinned"
 )
 
-// headTimeout bounds a registry's answer to the digest of a tag.
-const headTimeout = 30 * time.Second
+// tagTimeout bounds the read of the digest a tag names.
+const tagTimeout = 30 * time.Second
 
 // pinImages pins each image of c's spec in c's status.images and returns the ImagesPinned
 // condition. A reference by digest pins that digest. A tag pins the digest it names when the
 // controller first reads it, again when the spec gives another reference, and when resolve is
 // set; a tag that names another digest later is reported, and the pin stays. A registry that
 // does not answer keeps the pin as it was.
-func pinImages(ctx context.Context, c *v1.Cluster, resolve bool, now time.Time) metav1.Condition {
+func pinImages(ctx context.Context, c *v1.Cluster, resolve bool, now time.Time, digestOf func(ref string) (string, error)) metav1.Condition {
 	pins := map[string]v1.ResolvedImage{}
 	var moved, unread []string
 	for _, n := range slices.Sorted(maps.Keys(c.Spec.Images)) {
 		ref := c.Spec.Images[n].Source.OCI
 		pin, ok := c.Status.Images[n]
 		ok = ok && pin.Reference == ref
-		digest, err := digestOf(ctx, ref)
+		digest, err := digestOf(ref)
 		switch {
 		case err != nil:
 			unread = append(unread, fmt.Sprintf("the image %s cannot be read: %v", n, err))
@@ -85,8 +87,12 @@ func pinImages(ctx context.Context, c *v1.Cluster, resolve bool, now time.Time) 
 }
 
 // digestOf is the digest of the image manifest ref names: the one a reference by digest gives,
-// else the one the registry serves for the tag.
-func digestOf(ctx context.Context, ref string) (string, error) {
+// else the one the tag names, read as Cluster.Artifact reads an image: through the Mirror and
+// Registry documents of the first node by name of objs that runs ref, or from ref's registry alone,
+// over HTTPS unless a Registry allows plain HTTP, when none does or the objects do not build.
+// objs.Cluster names its images by the references of its spec. It reads the manifest and the small
+// contract layer: the sources of a read have no HEAD of their own.
+func digestOf(ctx context.Context, sr client.Reader, objs kube.Objects, ref string) (string, error) {
 	r, err := ociimage.ParseReference(ref)
 	if err != nil {
 		return "", err
@@ -96,14 +102,26 @@ func digestOf(ctx context.Context, ref string) (string, error) {
 	}
 	// One attempt, bounded: the Cluster reconciler tries again after its Retry, and a registry that
 	// does not answer holds no worker meanwhile.
-	ctx, cancel := context.WithTimeout(ctx, headTimeout)
+	ctx, cancel := context.WithTimeout(ctx, tagTimeout)
 	defer cancel()
-	desc, err := remote.Head(r, remote.WithContext(ctx), remote.WithAuthFromKeychain(authn.DefaultKeychain),
-		remote.WithRetryBackoff(remote.Backoff{Steps: 1}))
+	var a *ociimage.Artifact
+	fc, buildErr := objs.Build(ctx, fleet.Options{Registry: registryReader(ctx, sr, &objs.Cluster)})
+	if buildErr == nil {
+		a, err = fc.Artifact(ref)
+	} else {
+		var sources []ociimage.Source
+		sources, err = ociimage.RegistrySources(ref, config.Registries{}, ociimage.Reader{Keychain: authn.DefaultKeychain})
+		if err == nil {
+			a, err = ociimage.Read(ctx, ref, sources)
+		}
+		if err != nil {
+			err = fmt.Errorf("%w (read from its registry alone, as the cluster's objects do not build: %v)", err, buildErr)
+		}
+	}
 	if err != nil {
 		return "", err
 	}
-	return desc.Digest.String(), nil
+	return a.Reference[strings.LastIndex(a.Reference, "@")+1:], nil
 }
 
 // pinned has the Cluster of objs name each image by the digest its status.images pins, while the
