@@ -1,6 +1,9 @@
-# The kind + KubeVirt end-to-end test: on a ready pull request labelled e2e, nightly on main and by
-# hand. GitHub's ubuntu-latest runners have /dev/kvm. It is no required check: the label asks for
-# it where a change touches installs or the e2e itself.
+# The kind + KubeVirt end-to-end test, in two paths that run side by side: current runs the
+# cluster on the chalkos-k8s release the test pins, and upgrade starts it on the release before and
+# upgrades it (E2E_UPGRADE=1). A ready pull request runs current with the label e2e and upgrade
+# with the label e2e:upgrade; nightly on main and by hand run both. Adding a label runs its path
+# alone. GitHub's ubuntu-latest runners have /dev/kvm. It is no required check: the labels ask for
+# it where a change touches installs, upgrades or the e2e itself.
 name: e2e
 
 on:
@@ -10,17 +13,49 @@ on:
     - cron: "17 3 * * *"
   workflow_dispatch: {}
 
-concurrency:
-  group: e2e-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
-
 permissions: {}
 
 jobs:
-  kind-kubevirt:
+  paths:
     if: >-
       github.event_name != 'pull_request' ||
-      (!github.event.pull_request.draft && contains(github.event.pull_request.labels.*.name, 'e2e'))
+      (!github.event.pull_request.draft &&
+      (contains(github.event.pull_request.labels.*.name, 'e2e') ||
+      contains(github.event.pull_request.labels.*.name, 'e2e:upgrade')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      paths: ${{ steps.paths.outputs.paths }}
+    steps:
+      - id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+          ACTION: ${{ github.event.action }}
+          LABEL: ${{ github.event.label.name }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            labels='["e2e", "e2e:upgrade"]'
+          elif [ "$ACTION" = labeled ]; then
+            labels=$(jq -cn --arg l "$LABEL" '[$l]')
+          else
+            labels=$LABELS
+          fi
+          paths=$(jq -c '[(select(any(.[]; . == "e2e")) | "current"), (select(any(.[]; . == "e2e:upgrade")) | "upgrade")]' <<<"$labels")
+          echo "paths=$paths" | tee -a "$GITHUB_OUTPUT"
+
+  kind-kubevirt:
+    needs: paths
+    if: needs.paths.outputs.paths != '[]'
+    name: kind-kubevirt (${{ matrix.path }})
+    strategy:
+      fail-fast: false
+      matrix:
+        path: ${{ fromJSON(needs.paths.outputs.paths) }}
+    # A newer run of a path cancels the older one; the other path runs on.
+    concurrency:
+      group: e2e-${{ github.event.pull_request.number || github.ref }}-${{ matrix.path }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 150
     permissions:
@@ -57,6 +92,7 @@ jobs:
       - name: nix run .#e2e
         env:
           E2E_ARTIFACTS: ${{ runner.temp }}/e2e-artifacts
+          E2E_UPGRADE: ${{ matrix.path == 'upgrade' && '1' || '' }}
         run: nix run .#e2e
       - name: Keep the kernel's AppArmor denials
         if: failure()
@@ -67,6 +103,6 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-artifacts
+          name: e2e-artifacts-${{ matrix.path }}
           path: ${{ runner.temp }}/e2e-artifacts
           retention-days: 7

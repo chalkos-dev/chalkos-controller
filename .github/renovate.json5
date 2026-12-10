@@ -59,6 +59,18 @@
       datasourceTemplate: 'github-releases',
     },
     {
+      // The chalkos-k8s release the e2e runs, by tag and digest. renovate-fixup.yml then sets its
+      // boot disk and the release before it, which the upgrade path starts on.
+      customType: 'regex',
+      description: "The e2e's chalkos-k8s release",
+      managerFilePatterns: ['/^test/e2e/e2e_test\\.go$/'],
+      matchStrings: [
+        '\\simage\\s+= "(?<depName>ghcr\\.io/chalkos-dev/chalkos-k8s/[a-z0-9-]+):(?<currentValue>v[^@"]+)@(?<currentDigest>sha256:[0-9a-f]{64})"',
+      ],
+      datasourceTemplate: 'docker',
+      versioningTemplate: 'semver',
+    },
+    {
       // kind and cloud-provider-kind, which the KubeVirt guide installs with go install.
       customType: 'regex',
       description: 'go install in the KubeVirt guide',
@@ -143,6 +155,18 @@
       groupSlug: 'kubevirt-guide',
       addLabels: ['e2e'],
       minimumReleaseAge: '7 days',
+      automerge: false,
+    },
+    {
+      // The e2e's chalkos-k8s release, in one pull request of type test, which releases nothing.
+      // Its labels run the e2e on it and the upgrade from the release before; a maintainer
+      // merges it.
+      matchDepNames: ['/^ghcr\\.io/chalkos-dev/chalkos-k8s//'],
+      semanticCommitType: 'test',
+      semanticCommitScope: 'deps',
+      groupName: "the e2e's chalkos-k8s",
+      groupSlug: 'e2e-chalkos-k8s',
+      addLabels: ['e2e', 'e2e:upgrade'],
       automerge: false,
     },
     {

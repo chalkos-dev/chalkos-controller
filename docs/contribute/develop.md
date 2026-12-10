@@ -52,6 +52,7 @@ needs Docker, `/dev/kvm`, about 10 GiB of free memory and 20 GB of free disk, an
 nix run .#e2e                                # every test
 nix run .#e2e -- -run TestProvisionedCluster # one test; the arguments go to go test
 E2E_KEEP=1 nix run .#e2e                     # keep the kind cluster chalkos-e2e afterwards
+E2E_UPGRADE=1 nix run .#e2e                  # start on the release before and upgrade
 ```
 
 `nix run .#e2e` creates the kind cluster, installs KubeVirt, CDI and cloud-provider-kind, loads the
@@ -63,8 +64,16 @@ controller's log and the VMs' serial consoles to `e2e-artifacts/`, or to the dir
 kubeconfig and `virtctl console -n e2e <vm>` a VM's console. When other VM tests share the
 machine, run one at a time, for example under `flock`.
 
-CI runs the test on a ready pull request with the label `e2e`, nightly on `main`, and by hand from
-the Actions tab. It is no required check.
+`TestProvisionedCluster` has two paths. By default the cluster runs the chalkos-k8s release that
+`image` in `test/e2e/e2e_test.go` pins, and the test scales the workers, replaces one, rolls a
+config change and deletes the cluster. With `E2E_UPGRADE=1` the cluster starts on the release
+before, `startImage`, and the test upgrades it to `image` instead; that takes 10 to 20 minutes
+more. Renovate moves `image`, and `renovate-fixup.yml` sets the boot disk and the start release to
+match it with `.github/scripts/e2e-images.sh`.
+
+CI runs the default path on a ready pull request with the label `e2e`, and the upgrade path with
+the label `e2e:upgrade`; give a pull request both to run both side by side. Nightly on `main` and
+by hand from the Actions tab, both paths run. It is no required check.
 
 ## Run a local build in kind
 
