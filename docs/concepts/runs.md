@@ -106,6 +106,17 @@ A cluster whose nodes drift can still wait, for one of these reasons:
   the run failed to start: the images node-metal are pinned to no digest; the controller tries again at 2026-12-08T10:20:02Z, or once the Cluster's spec changes
   ```
 
+- A gate of the flavor refuses to disrupt the cluster, as when the only router of a cluster would
+  reboot. The run fails to start, and the message says how to allow it:
+
+  ```text
+  the run failed to start: no other router carries the routes while router reboots; set spec.rollout.allowDisruption on the Cluster, and on a MachinePool of the nodes that sets a rollout, to go ahead; the controller tries again at 2026-12-10T17:21:57Z, or once the Cluster's spec changes
+  ```
+
+  Set `spec.rollout.allowDisruption: true` on the Cluster. A MachinePool with a `rollout` of its
+  own allows disruption only where it sets `allowDisruption` too. The change of the Cluster's spec
+  starts the run at once.
+
 - The cluster's health is not OK. The controller does not start a run on a degraded cluster, as
   `chalkctl` does not without `--allow-degraded`, and it has no way to give that flag. It sets
   `Degraded` and tries again after `--run-retry`. A run that becomes degraded part way pauses at its
