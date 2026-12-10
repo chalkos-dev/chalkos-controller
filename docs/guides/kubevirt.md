@@ -110,6 +110,13 @@ as chalkos-k8s's flannel does with VXLAN; IPIP, GRE and routed pod ranges do not
 address other than the pod's own reaches the VM, so VIPs announced by ARP or BGP do not work
 either. [Production networking](#production-networking) describes networks without these limits.
 
+On a host with AppArmor and Ubuntu's or Debian's `passt` package installed, often through podman,
+the package's profile for `/usr/bin/passt` also confines KubeVirt's passt and denies it the paths
+KubeVirt gives it. Every VM then fails to start with `Couldn't open log file
+/var/run/kubevirt/passt.log: Permission denied` in the virt-launcher log. Remove that profile, for
+example with `echo -n passt | sudo tee /sys/kernel/security/apparmor/.remove`, or put it in complain
+mode on the nodes that run VMs.
+
 ### Why kind's pod and service subnets move
 
 The VMs run Kubernetes themselves, with the chalkos-k8s defaults: pods in `10.244.0.0/16` and
