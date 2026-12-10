@@ -175,7 +175,7 @@ _Appears in:_
 | `bootstrapClients` _[BootstrapClient](#bootstrapclient) array_ | BootstrapClients are what an install presents to a machine whose image carries a Bootstrap<br />CA: the first of them that CA issued, else the cluster's admin certificate. The controller<br />reads the Secrets; chalkctl reads the files of the same documents. |  | Optional: \{\} <br /> |
 | `rollout` _[Rollout](#rollout)_ | Rollout are the defaults of the cluster's runs, which a pool narrows. |  | Optional: \{\} <br /> |
 | `rotationPolicy` _[RotationPolicy](#rotationpolicy)_ | RotationPolicy says whether the controller rotates the cluster's CAs and materials in their<br />renewal window. |  | Optional: \{\} <br /> |
-| `paused` _boolean_ | Paused stops the controller from acting on the cluster. |  | Optional: \{\} <br /> |
+| `paused` _boolean_ | Paused stops the controller from acting on the cluster. | false | Optional: \{\} <br /> |
 
 
 #### ClusterStatus
@@ -468,7 +468,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `documents` _[ConfigDocument](#configdocument) array_ | Documents are config documents. Secret documents name their values as kubernetes://<br />sources here; chalkctl also reads inline values and local sources. |  | Optional: \{\} <br /> |
+| `documents` _[ConfigDocument](#configdocument) array_ | Documents are config documents. Secret documents name their values as kubernetes://<br />sources here; chalkctl also reads inline values and local sources. A MachineConfig<br />needs one document at least: the API server refuses an omitted or empty list. |  | Optional: \{\} <br /> |
 
 
 #### MachineConfigVersions
