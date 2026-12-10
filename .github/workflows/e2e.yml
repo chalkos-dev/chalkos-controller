@@ -48,6 +48,9 @@ jobs:
           if sudo grep -q '^passt ' /sys/kernel/security/apparmor/profiles 2>/dev/null; then
             echo -n passt | sudo tee /sys/kernel/security/apparmor/.remove
           fi
+          # passt sandboxes itself in user namespaces, which Ubuntu's AppArmor restricts for
+          # unconfined processes.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - uses: ./.github/actions/nix
         with:
           read-only: ${{ github.event_name == 'pull_request' }}
@@ -55,6 +58,11 @@ jobs:
         env:
           E2E_ARTIFACTS: ${{ runner.temp }}/e2e-artifacts
         run: nix run .#e2e
+      - name: Keep the kernel's AppArmor denials
+        if: failure()
+        run: |
+          mkdir -p "$RUNNER_TEMP/e2e-artifacts"
+          sudo dmesg | grep -i 'apparmor="DENIED"' > "$RUNNER_TEMP/e2e-artifacts/apparmor-denied.log" || true
       - name: Keep the logs of a failed run
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
