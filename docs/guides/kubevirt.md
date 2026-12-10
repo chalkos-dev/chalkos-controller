@@ -115,7 +115,9 @@ the package's profile for `/usr/bin/passt` also confines KubeVirt's passt and de
 KubeVirt gives it. Every VM then fails to start with `Couldn't open log file
 /var/run/kubevirt/passt.log: Permission denied` in the virt-launcher log. Remove that profile, for
 example with `echo -n passt | sudo tee /sys/kernel/security/apparmor/.remove`, or put it in complain
-mode on the nodes that run VMs.
+mode on the nodes that run VMs. Ubuntu also restricts unprivileged user namespaces, which passt
+sandboxes itself in; allow them with `sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`.
+The e2e does both on its runners.
 
 ### Why kind's pod and service subnets move
 
