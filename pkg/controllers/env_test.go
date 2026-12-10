@@ -29,7 +29,7 @@ func TestRotationStoreKeepsItsPart(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1.AddToScheme(scheme)
-	cl := &v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "ns"}, Spec: v1.ClusterSpec{Secrets: &v1.SecretsSource{SecretRef: v1.LocalRef{Name: "st"}}}}
+	cl := &v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "ns"}, Spec: v1.ClusterSpec{Secrets: &v1.SecretsSource{SecretRef: &v1.LocalRef{Name: "st"}}}}
 	sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "st", Namespace: "ns"}, Data: map[string][]byte{secretsourcekube.StoreKey: data}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cl, sec).Build()
 	rs := &rotationStore{client: c, reader: c, cluster: cl}

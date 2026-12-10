@@ -38,7 +38,7 @@ func storeSecret(t *testing.T, name string, s clustersecrets.Secrets) *corev1.Se
 
 // withStore is c with its secrets in the Secret of the name.
 func withStore(c *v1.Cluster, name string) *v1.Cluster {
-	c.Spec.Secrets = &v1.SecretsSource{SecretRef: v1.LocalRef{Name: name}}
+	c.Spec.Secrets = &v1.SecretsSource{SecretRef: &v1.LocalRef{Name: name}}
 	return c
 }
 

@@ -116,9 +116,9 @@ func lab(t *testing.T, ref, addr, docs string) *deliver.Cluster {
 		Cluster: v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "c"}, Spec: v1.ClusterSpec{Images: map[string]v1.Image{"img": {Source: v1.ImageSource{OCI: ref}}}}},
 		MachinePools: []v1.MachinePool{{ObjectMeta: metav1.ObjectMeta{Name: "p"}, Spec: v1.MachinePoolSpec{
 			ClusterRef: v1.LocalRef{Name: "c"}, ImageName: "img",
-			Machines: map[string]v1.MachineSettings{"n1": {Address: addr, Files: []v1.File{{MachineConfigRef: v1.LocalRef{Name: "n1"}}}}},
+			Machines: map[string]v1.MachineSettings{"n1": {Address: addr, Configs: []v1.ConfigRef{{Name: "n1"}}}},
 		}}},
-		MachineConfigs: []v1.MachineConfig{{ObjectMeta: metav1.ObjectMeta{Name: "n1"}, Spec: v1.MachineConfigSpec{Documents: docs}}},
+		MachineConfigs: []v1.MachineConfig{{ObjectMeta: metav1.ObjectMeta{Name: "n1"}, Spec: v1.MachineConfigSpec{Documents: nodetest.Documents(docs)}}},
 	}
 	fc, err := objs.Build(t.Context(), fleet.Options{})
 	if err != nil {

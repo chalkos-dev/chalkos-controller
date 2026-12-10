@@ -35,6 +35,7 @@ import (
 
 	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
 	"github.com/chalkos-dev/chalkos-controller/pkg/controllers"
+	"github.com/chalkos-dev/chalkos-controller/pkg/node/nodetest"
 	"github.com/chalkos-dev/chalkos-controller/pkg/ops"
 	"github.com/chalkos-dev/chalkos-controller/pkg/provision"
 	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
@@ -296,12 +297,12 @@ func ready(conditions []metav1.Condition, status metav1.ConditionStatus, reason,
 	return nil
 }
 
-func ref(name string) []v1.File { return []v1.File{{MachineConfigRef: v1.LocalRef{Name: name}}} }
+func ref(name string) []v1.ConfigRef { return []v1.ConfigRef{{Name: name}} }
 
 func pool(name string, machines map[string]v1.MachineSettings) *v1.MachinePool {
 	return &v1.MachinePool{
 		ObjectMeta: metav1.ObjectMeta{Name: name},
-		Spec:       v1.MachinePoolSpec{ClusterRef: v1.LocalRef{Name: "c"}, ImageName: "img", Files: ref("c"), Machines: machines},
+		Spec:       v1.MachinePoolSpec{ClusterRef: v1.LocalRef{Name: "c"}, ImageName: "img", Configs: ref("c"), Machines: machines},
 	}
 }
 
@@ -311,15 +312,15 @@ func secretDoc(name string) string {
 }
 
 func machineConfig(name, documents string) *v1.MachineConfig {
-	return &v1.MachineConfig{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: v1.MachineConfigSpec{Documents: documents}}
+	return &v1.MachineConfig{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: v1.MachineConfigSpec{Documents: nodetest.Documents(documents)}}
 }
 
 // clusterObj is a Cluster of the name whose image img is in a registry nobody reads, and whose
 // nodes get the MachineConfig a.
 func clusterObj(name string) *v1.Cluster {
 	return &v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: v1.ClusterSpec{
-		Images: map[string]v1.Image{"img": {Source: v1.ImageSource{OCI: "registry.example/img:v1"}}},
-		Files:  ref("a"),
+		Images:  map[string]v1.Image{"img": {Source: v1.ImageSource{OCI: "registry.example/img:v1"}}},
+		Configs: ref("a"),
 	}}
 }
 
@@ -349,7 +350,7 @@ func version(t *testing.T, documents ...string) string {
 func TestPoolCreatesAndDeletesMachines(t *testing.T) {
 	ns := namespace(t)
 	p := pool("p", map[string]v1.MachineSettings{
-		"n1": {Address: "10.0.0.1", Files: ref("d"), Facts: &apiextensionsv1.JSON{Raw: []byte(`{"slots": 12345678901234567}`)}},
+		"n1": {Address: "10.0.0.1", Configs: ref("d"), Facts: &apiextensionsv1.JSON{Raw: []byte(`{"slots": 12345678901234567}`)}},
 		"n2": {Address: "10.0.0.2", Locked: true},
 	})
 	create(t, ns, p)
@@ -364,7 +365,7 @@ func TestPoolCreatesAndDeletesMachines(t *testing.T) {
 		for _, m := range l.Items {
 			want := p.Spec.Machines[m.Name]
 			if !metav1.IsControlledBy(&m, p) || m.Labels[v1.LabelCluster] != "c" || m.Spec.ClusterRef.Name != "c" || m.Spec.PoolRef.Name != "p" ||
-				m.Spec.Address != want.Address || m.Spec.Locked != want.Locked || !slices.Equal(m.Spec.Files, want.Files) {
+				m.Spec.Address != want.Address || m.Spec.Locked != want.Locked || !slices.Equal(m.Spec.Configs, want.Configs) {
 				return fmt.Errorf("Machine %s: %+v %+v", m.Name, m.ObjectMeta, m.Spec)
 			}
 		}
@@ -392,7 +393,7 @@ func TestPoolCreatesAndDeletesMachines(t *testing.T) {
 		if err := get(t, ns, "n1", &m); err != nil {
 			return err
 		}
-		if m.Spec.Address != "10.0.0.11" || m.Spec.Files != nil || m.Spec.Facts != nil {
+		if m.Spec.Address != "10.0.0.11" || m.Spec.Configs != nil || m.Spec.Facts != nil {
 			return fmt.Errorf("Machine n1: %+v", m.Spec)
 		}
 		return nil
@@ -443,16 +444,16 @@ func TestPoolRefusesAMachineItDoesNotOwn(t *testing.T) {
 // own, and writes each Machine's desired config version, which follows its MachineConfigs.
 func TestClusterStatus(t *testing.T) {
 	ns := namespace(t)
-	n2 := machineOf("n2", "p", v1.MachineSettings{Address: "10.0.0.2", Files: ref("e")})
+	n2 := machineOf("n2", "p", v1.MachineSettings{Address: "10.0.0.2", Configs: ref("e")})
 	c := clusterObj("c")
-	c.Spec.Files = append(c.Spec.Files, ref("b")...)
+	c.Spec.Configs = append(c.Spec.Configs, ref("b")...)
 	create(t, ns,
 		c,
 		machineConfig("a", secretDoc("a")), machineConfig("b", secretDoc("b")),
 		machineConfig("c", secretDoc("c")), machineConfig("d", secretDoc("d")),
 		machineConfig("e", sourceDoc("e", "kubernetes://site/k")),
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "site"}, Data: map[string][]byte{"k": []byte("s3cret")}},
-		pool("p", map[string]v1.MachineSettings{"n1": {Address: "10.0.0.1", Files: ref("d")}}),
+		pool("p", map[string]v1.MachineSettings{"n1": {Address: "10.0.0.1", Configs: ref("d")}}),
 		n2,
 	)
 	want := version(t, secretDoc("a"), secretDoc("b"), secretDoc("c"), secretDoc("d"))
@@ -477,7 +478,7 @@ func TestClusterStatus(t *testing.T) {
 		return desired(t, ns, "n2", wantN2, controllers.ReasonNotObserved, "")
 	})
 
-	update(t, ns, "d", &v1.MachineConfig{}, func(mc *v1.MachineConfig) { mc.Spec.Documents = secretDoc("d2") })
+	update(t, ns, "d", &v1.MachineConfig{}, func(mc *v1.MachineConfig) { mc.Spec.Documents = nodetest.Documents(secretDoc("d2")) })
 	want = version(t, secretDoc("a"), secretDoc("b"), secretDoc("c"), secretDoc("d2"))
 	eventually(t, func() error { return desired(t, ns, "n1", want, controllers.ReasonNotObserved, "") })
 }
@@ -500,7 +501,7 @@ func TestSecretSourcesThatDoNotResolve(t *testing.T) {
 		machineConfig("nokey", sourceDoc("s", "kubernetes://site/other")),
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "site"}, Data: map[string][]byte{"k": []byte("s3cret")}},
 		pool("p", map[string]v1.MachineSettings{
-			"n1": {Files: ref("file")}, "n2": {Files: ref("missing")}, "n3": {Files: ref("nokey")},
+			"n1": {Configs: ref("file")}, "n2": {Configs: ref("missing")}, "n3": {Configs: ref("nokey")},
 		}),
 	)
 	eventually(t, func() error {
@@ -553,6 +554,20 @@ func TestClusterNotReady(t *testing.T) {
 
 	update(t, ns, "p", &v1.MachinePool{}, func(p *v1.MachinePool) { p.Spec.ImageName = "img" })
 	eventually(t, func() error { return clusterReady(t, ns, metav1.ConditionTrue, controllers.ReasonBuilt, "", "c", "d") })
+}
+
+// TestAMissingMachineConfig makes the Cluster not ready while a MachineConfig its configs name does
+// not exist, and ready once it is created.
+func TestAMissingMachineConfig(t *testing.T) {
+	const missing = "Cluster/c: Cluster c: configs[0] names the MachineConfig a, which does not exist"
+	ns := namespace(t)
+	create(t, ns, clusterObj("c"), machineConfig("c", secretDoc("c")), pool("p", nil))
+	eventually(t, func() error {
+		return clusterReady(t, ns, metav1.ConditionFalse, controllers.ReasonBuildFailed, missing, "c")
+	})
+
+	create(t, ns, machineConfig("a", secretDoc("a")))
+	eventually(t, func() error { return clusterReady(t, ns, metav1.ConditionTrue, controllers.ReasonBuilt, "", "c") })
 }
 
 // clusterReady checks the Ready condition of each Cluster of ns.

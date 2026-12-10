@@ -78,7 +78,8 @@ spec:
                     file:
                       description: |-
                         File is a PEM file of the certificate and its key, relative to the file that declares the
-                        Cluster, as chalkbuild bootstrap-ca client writes it.
+                        Cluster, as chalkbuild bootstrap-ca client writes it. chalkctl reads it; the API server
+                        refuses it.
                       properties:
                         path:
                           description: Path of the file, relative to the file that
@@ -88,6 +89,10 @@ spec:
                       required:
                       - path
                       type: object
+                      x-kubernetes-validations:
+                      - message: file is read by chalkctl; use chalkctl cluster import,
+                          which moves it into a kubernetes.io/tls Secret
+                        rule: "false"
                     secretRef:
                       description: |-
                         SecretRef names a kubernetes.io/tls Secret of the namespace that holds the certificate and
@@ -105,29 +110,33 @@ spec:
                   - message: a bootstrap client names exactly one of file and secretRef
                     rule: has(self.file) != has(self.secretRef)
                 type: array
-              files:
-                description: Files are config documents every node of the cluster
+              configs:
+                description: Configs are MachineConfigs every node of the cluster
                   gets, before its pool's and its own.
                 items:
                   description: |-
-                    File is a source of config documents. chalkctl takes a path or glob there; the controller takes
-                    a MachineConfig.
+                    ConfigRef names a MachineConfig of the namespace, or of the cluster files, whose documents a
+                    cluster, pool or machine gets.
                   properties:
-                    machineConfigRef:
-                      description: MachineConfigRef names the MachineConfig that holds
-                        the documents.
-                      properties:
-                        name:
-                          description: Name of the object.
-                          minLength: 1
-                          type: string
-                      required:
-                      - name
-                      type: object
+                    name:
+                      description: Name of the MachineConfig.
+                      minLength: 1
+                      type: string
                   required:
-                  - machineConfigRef
+                  - name
                   type: object
                 type: array
+              files:
+                description: |-
+                  Files are config files every node of the cluster gets after Configs: paths and globs
+                  relative to the file that declares the Cluster. chalkctl reads them; the API server refuses
+                  them, and chalkctl cluster import turns each into a MachineConfig.
+                items:
+                  type: string
+                type: array
+                x-kubernetes-validations:
+                - message: files is resolved by chalkctl; use chalkctl cluster import
+                  rule: "false"
               flavor:
                 description: Flavor is the flavor every image of the cluster carries;
                   left out for images without one.
@@ -140,15 +149,25 @@ spec:
                     source:
                       description: Source is where the image comes from.
                       properties:
+                        directory:
+                          description: |-
+                            Directory is an image build's directory, relative to the file that declares the Cluster.
+                            chalkctl reads it; the API server refuses it.
+                          type: string
+                          x-kubernetes-validations:
+                          - message: directory is read by chalkctl; push the image
+                              with chalkbuild push and name its oci reference
+                            rule: "false"
                         oci:
                           description: |-
                             OCI is the image's reference in an OCI registry, with a tag or a digest, such as
                             ghcr.io/example/node-metal:v1.
                           minLength: 1
                           type: string
-                      required:
-                      - oci
                       type: object
+                      x-kubernetes-validations:
+                      - message: oci names the image's reference in a registry
+                        rule: has(self.oci) || has(self.directory)
                   required:
                   - source
                   type: object
@@ -202,6 +221,23 @@ spec:
                   Secrets is where the cluster's secrets are. Without it the controller keeps them in a Secret
                   it creates, named <cluster>-secrets.
                 properties:
+                  file:
+                    description: |-
+                      File is a secrets file, relative to the file that declares the Cluster. chalkctl reads it;
+                      the API server refuses it.
+                    properties:
+                      path:
+                        description: Path of the file, relative to the file that declares
+                          the Cluster.
+                        minLength: 1
+                        type: string
+                    required:
+                    - path
+                    type: object
+                    x-kubernetes-validations:
+                    - message: file is read by chalkctl; use chalkctl cluster import,
+                        which moves the secrets file into a Secret
+                      rule: "false"
                   secretRef:
                     description: SecretRef names a Kubernetes Secret that holds the
                       secrets.
@@ -213,8 +249,6 @@ spec:
                     required:
                     - name
                     type: object
-                required:
-                - secretRef
                 type: object
             type: object
           status:

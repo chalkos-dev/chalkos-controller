@@ -64,8 +64,8 @@ func eventSays(t *testing.T, ns, regarding, reason, says string) error {
 }
 
 // TestInstallWithABootstrapClient installs a node whose image carries a Bootstrap CA of its own
-// with the client of that CA from the Cluster's spec.bootstrapClients, ignores the entries that
-// name files, and records which Secret the node accepted.
+// with the client of that CA from the Cluster's spec.bootstrapClients and records which Secret the
+// node accepted.
 func TestInstallWithABootstrapClient(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
@@ -76,7 +76,6 @@ func TestInstallWithABootstrapClient(t *testing.T) {
 		tlsSecret("next-installer", nodetest.BootstrapClient(t, nodetest.BootstrapCA(t, "acme bootstrap 2037"), "next-installer", time.Now())),
 		tlsSecret("prod-installer", nodetest.BootstrapClient(t, ca, "prod-installer", time.Now())))
 	installCluster(t, ns, tag, secrets, v1.MachineSettings{Address: maint.Addr}, false,
-		v1.BootstrapClient{File: &v1.BootstrapClientFile{Path: "bootstrap/prod-installer.pem"}},
 		secretRef("next-installer"), secretRef("prod-installer"))
 	eventually(t, func() error {
 		if len(installs.Headers()) == 0 {

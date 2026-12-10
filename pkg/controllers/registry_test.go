@@ -43,7 +43,7 @@ spec: {host: "%[1]s", ca: cluster, clientCertificate: cluster}
 	create(t, ns,
 		storeSecret(t, "site-secrets", secrets),
 		withStore(&v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "c"}, Spec: v1.ClusterSpec{
-			Images: map[string]v1.Image{"img": {Source: v1.ImageSource{OCI: canonical}}}, Files: ref("sys"), Paused: true,
+			Images: map[string]v1.Image{"img": {Source: v1.ImageSource{OCI: canonical}}}, Configs: ref("sys"), Paused: true,
 		}}, "site-secrets"),
 		machineConfig("sys", docs),
 		&v1.MachinePool{ObjectMeta: metav1.ObjectMeta{Name: "p"}, Spec: v1.MachinePoolSpec{
@@ -89,7 +89,7 @@ spec: {host: "%[1]s", ca: cluster, clientCertificate: cluster}
 	create(t, ns,
 		storeSecret(t, "site-secrets", secrets),
 		withStore(&v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "c"}, Spec: v1.ClusterSpec{
-			Images: map[string]v1.Image{"img": {Source: v1.ImageSource{OCI: tag}}}, Files: ref("sys"), Paused: true,
+			Images: map[string]v1.Image{"img": {Source: v1.ImageSource{OCI: tag}}}, Configs: ref("sys"), Paused: true,
 		}}, "site-secrets"),
 		machineConfig("sys", docs),
 		&v1.MachinePool{ObjectMeta: metav1.ObjectMeta{Name: "p"}, Spec: v1.MachinePoolSpec{

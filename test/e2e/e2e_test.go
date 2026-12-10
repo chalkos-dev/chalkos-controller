@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"net"
@@ -24,14 +25,14 @@ import (
 )
 
 // timeSync is the document the config change adds to every node's config.
-const timeSync = `
----
-apiVersion: time.chalkos.dev/v1alpha1
-kind: TimeSync
-metadata: {name: default}
-spec:
-  servers: [{host: ptbtime1.ptb.de}, {host: ptbtime2.ptb.de}]
-`
+var timeSync = func() v1.ConfigDocument {
+	var d v1.ConfigDocument
+	if err := json.Unmarshal([]byte(`{"apiVersion": "time.chalkos.dev/v1alpha1", "kind": "TimeSync", "metadata": {"name": "default"},
+		"spec": {"servers": [{"host": "ptbtime1.ptb.de"}, {"host": "ptbtime2.ptb.de"}]}}`), &d); err != nil {
+		panic(err)
+	}
+	return d
+}()
 
 // TestProvisionedCluster applies a Cluster, its two pools and three Provisions of the example
 // classes, and checks that the controller makes a Kubernetes cluster whose API answers through
@@ -133,7 +134,7 @@ func TestProvisionedCluster(t *testing.T) {
 			t.Fatal(err)
 		}
 		patch := client.MergeFrom(mc.DeepCopy())
-		mc.Spec.Documents += timeSync
+		mc.Spec.Documents = append(mc.Spec.Documents, timeSync)
 		if err := k8s.Patch(t.Context(), &mc, patch); err != nil {
 			t.Fatal(err)
 		}

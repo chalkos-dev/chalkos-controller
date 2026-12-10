@@ -50,54 +50,53 @@ spec:
   flavor: k8s
   images:
     k8s: {source: {oci: "ghcr.io/chalkos-dev/chalkos-k8s/k8s-1-37-metal:<tag>@sha256:<digest>"}}
-  files: [{machineConfigRef: {name: cluster}}]
+  configs: [{name: cluster}]
 ---
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: MachineConfig
 metadata: {name: cluster, namespace: prod}
 spec:
-  documents: |
-    apiVersion: chalkos.dev/v1alpha1
-    kind: Endpoint
-    metadata: {name: api}
-    spec:
-      addresses: [192.168.1.11]
-      ports: [{name: apiserver, port: 6443}]
-    ---
-    apiVersion: k8s.chalkos.dev/v1alpha1
-    kind: Cluster
-    metadata: {name: default}
-    spec:
-      endpoint: {endpointRef: {name: api, port: apiserver}}
-      images:
-        apiServer: registry.k8s.io/kube-apiserver:v1.37.3@sha256:1a00343a748fe98faed757d719c4836465dfc63c96a6d3d07f2fc20397971773
-        controllerManager: registry.k8s.io/kube-controller-manager:v1.37.3@sha256:93a91189c9d78dff3143362a1e475a3edd04e8f01b91e621f23fdac3dea7cf8d
-        scheduler: registry.k8s.io/kube-scheduler:v1.37.3@sha256:baff652412202ea98dddc5caa2070800afb267374b3527b344105ae16689f933
-        proxy: registry.k8s.io/kube-proxy:v1.37.3@sha256:bc290f252d4d1dbfd92dbfc66acf2d1f5a83855a0f3e2656e2acb0128dcfcea2
-        etcd: registry.k8s.io/etcd:3.7.0-0@sha256:6ecefbe2510c4a30573a62a4d6dd175acf881ca67003fcd91849a16df7a724d5
-        coredns: registry.k8s.io/coredns/coredns:v1.14.6@sha256:900f9c109f7a33545d3c811516e8376df9019147b750f5ce3e254468769176ea
-        pause: registry.k8s.io/pause:3.10.2@sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4
-        flannel: ghcr.io/flannel-io/flannel:v0.28.9@sha256:708a2c9c1cfbfe529d1dbb249cb7113af117f3ed26b5e3e4c8ee015e10555204
+  documents:
+    - apiVersion: chalkos.dev/v1alpha1
+      kind: Endpoint
+      metadata: {name: api}
+      spec:
+        addresses: [192.168.1.11]
+        ports: [{name: apiserver, port: 6443}]
+    - apiVersion: k8s.chalkos.dev/v1alpha1
+      kind: Cluster
+      metadata: {name: default}
+      spec:
+        endpoint: {endpointRef: {name: api, port: apiserver}}
+        images:
+          apiServer: registry.k8s.io/kube-apiserver:v1.37.3@sha256:1a00343a748fe98faed757d719c4836465dfc63c96a6d3d07f2fc20397971773
+          controllerManager: registry.k8s.io/kube-controller-manager:v1.37.3@sha256:93a91189c9d78dff3143362a1e475a3edd04e8f01b91e621f23fdac3dea7cf8d
+          scheduler: registry.k8s.io/kube-scheduler:v1.37.3@sha256:baff652412202ea98dddc5caa2070800afb267374b3527b344105ae16689f933
+          proxy: registry.k8s.io/kube-proxy:v1.37.3@sha256:bc290f252d4d1dbfd92dbfc66acf2d1f5a83855a0f3e2656e2acb0128dcfcea2
+          etcd: registry.k8s.io/etcd:3.7.0-0@sha256:6ecefbe2510c4a30573a62a4d6dd175acf881ca67003fcd91849a16df7a724d5
+          coredns: registry.k8s.io/coredns/coredns:v1.14.6@sha256:900f9c109f7a33545d3c811516e8376df9019147b750f5ce3e254468769176ea
+          pause: registry.k8s.io/pause:3.10.2@sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4
+          flannel: ghcr.io/flannel-io/flannel:v0.28.9@sha256:708a2c9c1cfbfe529d1dbb249cb7113af117f3ed26b5e3e4c8ee015e10555204
 ---
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: MachineConfig
 metadata: {name: cp, namespace: prod}
 spec:
-  documents: |
-    apiVersion: k8s.chalkos.dev/v1alpha1
-    kind: Node
-    metadata: {name: default}
-    spec: {type: controlplane}
+  documents:
+    - apiVersion: k8s.chalkos.dev/v1alpha1
+      kind: Node
+      metadata: {name: default}
+      spec: {type: controlplane}
 ---
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: MachineConfig
 metadata: {name: worker, namespace: prod}
 spec:
-  documents: |
-    apiVersion: k8s.chalkos.dev/v1alpha1
-    kind: Node
-    metadata: {name: default}
-    spec: {type: worker}
+  documents:
+    - apiVersion: k8s.chalkos.dev/v1alpha1
+      kind: Node
+      metadata: {name: default}
+      spec: {type: worker}
 ---
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: MachinePool
@@ -114,11 +113,11 @@ spec:
     cp1:
       address: 192.168.1.11
       facts: {rootDisk: /dev/disk/by-id/nvme-EXAMPLE_SSD_cp1}
-      files: [{machineConfigRef: {name: cp}}]
+      configs: [{name: cp}]
     w1:
       address: 192.168.1.12
       facts: {rootDisk: /dev/disk/by-id/nvme-EXAMPLE_SSD_w1}
-      files: [{machineConfigRef: {name: worker}}]
+      configs: [{name: worker}]
 ```
 
 Replace the image reference, the addresses and the disks with yours, then apply the file:
