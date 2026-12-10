@@ -69,11 +69,6 @@ pkgs.writeShellApplication {
 
     mkdir -p "$artifacts"
     kind create cluster --name "$cluster" --config test/e2e/kind.yaml --kubeconfig "$kubeconfig" --wait 3m
-    # kindnet gives each pod a /24 address behind a point-to-point veth and routes even the node's
-    # own pods through the gateway. The bridge binding hands a VM that /24 by DHCP, so the VM looks
-    # up the node's other pods, such as the controller, by ARP on the link. Proxy ARP on the veths
-    # made from now on answers for them, as Calico does on its veths.
-    docker exec "$cluster-control-plane" sysctl -w net.ipv4.conf.default.proxy_arp=1
     # LoadBalancer addresses on the kind network, reachable from this host.
     cloud-provider-kind >"$artifacts/cloud-provider-kind.log" 2>&1 &
     lb_pid=$!
