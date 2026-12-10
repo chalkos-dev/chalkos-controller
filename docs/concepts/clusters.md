@@ -156,9 +156,10 @@ without another change.
 
 The controller also reads the metadata of each pool's image, by the digest the Cluster's
 `status.images` [pins](pinned-images.md), and writes the image's root hash to the Machine's
-`status.os.desiredRootHash`. It reads the image as the node pulls it, through the `Mirror` and
-`Registry` documents of the node's config, as [Images in an air gap](#images-in-an-air-gap)
-describes. It reads each image once per reconcile, and works on up to
+`status.os.desiredRootHash`. It reads the image as a node pulls it, through the `Mirror` and
+`Registry` documents of a node's config, as [Images in an air gap](#images-in-an-air-gap)
+describes. It reads each image once per reconcile, and the nodes that run it share that read, so
+the documents of one node serve them all. It works on up to
 `--machine-concurrency` Clusters at once, so a registry that does not answer holds up one Cluster.
 An image that cannot be read leaves `desiredRootHash` as it was, and the controller tries again
 every minute:
@@ -208,11 +209,14 @@ A host whose `Registry` gives no password gets the credentials of the controller
 config. A host that serves plain HTTP needs `insecure: true` in its `Registry`, for the controller
 as for chalkd.
 
-The controller reads an image with the documents of the node it installs or compares. To learn
-what an image declares for the [secrets store](#the-secrets-store), and to
-[pin a tag](pinned-images.md#where-a-tag-is-read) to a digest, it reads with the documents of the
-first node, by name, whose pool runs the image. With no such node it reads from the registry
-alone, and over HTTPS only, because no node's `Registry` allows plain HTTP for it.
+The controller reads each image once per load of the cluster's objects, that is once per
+reconcile or per run, through the documents of the node that reads it first. Every other node that
+runs the image gets that first result, errors included, so a node's image may be read through
+another node's mirrors rather than its own. For the desired root hash, for what an image declares
+for the [secrets store](#the-secrets-store), and to [pin a tag](pinned-images.md#where-a-tag-is-read)
+to a digest, the first reader is the first node, by name, whose pool runs the image. With no such
+node it reads from the registry alone, and over HTTPS only, because no node's `Registry` allows
+plain HTTP for it. The install itself pulls through the installed node's own documents.
 
 When every source fails, the error names each endpoint it passed over:
 
