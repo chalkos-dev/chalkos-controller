@@ -21,7 +21,7 @@ helm show values oci://ghcr.io/chalkos-dev/charts/chalkos-controller --version 0
 | `image.digest` | the digest the release pushed | Pins the image to a digest. Set it to `""` to run an image by its tag alone. |
 | `image.pullPolicy` | Kubernetes' default | The container's `imagePullPolicy`. |
 | `imagePullSecrets` | `[]` | Pull secrets of the pod. |
-| `namespace.create` | `false` | Creates the release's namespace with the restricted Pod Security Standard label, as `install.yaml` does. Leave it off with `--create-namespace` or an existing namespace. |
+| `namespace.create` | `false` | Renders the release's namespace with the restricted Pod Security Standard label, as `install.yaml` does, for `helm template`. Leave it off with `helm install`, which needs the namespace before it creates any object: use `--create-namespace` or an existing namespace. |
 | `leaderElect` | `true` | `--leader-elect`. Turn it off only for local development. |
 | `metrics.enabled`, `metrics.port` | `false`, `8080` | Serves the controller-runtime metrics on the port, over plain HTTP. |
 | `extraArgs` | `[]` | More [flags](flags.md) of the controller, such as `--machine-concurrency=8`. |
