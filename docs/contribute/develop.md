@@ -78,7 +78,7 @@ kubectl apply -k config/default
 ```
 
 `config/default` names the image by the same tag, such as
-`ghcr.io/chalkos-dev/chalkos-controller:v0.4.0`, so `kubectl apply -k config/default` runs the <!-- x-release-please-version -->
+`ghcr.io/chalkos-dev/chalkos-controller:v0.5.0`, so `kubectl apply -k config/default` runs the <!-- x-release-please-version -->
 loaded image. The Deployment pulls an image only when the node lacks it, so the kind node uses the
 loaded one rather than the release's.
 
@@ -100,7 +100,7 @@ images:
 
 ```sh
 docker load -i result
-docker tag ghcr.io/chalkos-dev/chalkos-controller:v0.4.0 localhost/chalkos-controller:dev # x-release-please-version
+docker tag ghcr.io/chalkos-dev/chalkos-controller:v0.5.0 localhost/chalkos-controller:dev # x-release-please-version
 kind load docker-image localhost/chalkos-controller:dev
 kubectl apply -k dev
 ```
