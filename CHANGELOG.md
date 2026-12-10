@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.6.1](https://github.com/chalkos-dev/chalkos-controller/compare/v0.6.0...v0.6.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **controllers:** name spec.rollout.allowDisruption when a gate refuses ([#77](https://github.com/chalkos-dev/chalkos-controller/issues/77)) ([de5120d](https://github.com/chalkos-dev/chalkos-controller/commit/de5120d6d2613f18c502aff1d775e51872f775fb))
+* **controllers:** name the retry time and count a resumed run's nodes ([#76](https://github.com/chalkos-dev/chalkos-controller/issues/76)) ([a680984](https://github.com/chalkos-dev/chalkos-controller/commit/a6809843d30b9b88307692d748175ea7439d640d))
+* **e2e:** unload the runner's AppArmor profile for passt ([#72](https://github.com/chalkos-dev/chalkos-controller/issues/72)) ([eba7e33](https://github.com/chalkos-dev/chalkos-controller/commit/eba7e33501a277abc81af5166759b24fd16abbc8))
+
+
+### Dependencies
+
+* update chalkos to v0.32.0 ([#78](https://github.com/chalkos-dev/chalkos-controller/issues/78)) ([a4a8273](https://github.com/chalkos-dev/chalkos-controller/commit/a4a82736ca29306d555d75a3ddceba3623ca0f3a))
+
 ## [0.6.0](https://github.com/chalkos-dev/chalkos-controller/compare/v0.5.0...v0.6.0) (2026-12-10)
 
 
