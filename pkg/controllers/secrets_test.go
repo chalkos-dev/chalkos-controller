@@ -116,6 +116,24 @@ func event(t *testing.T, ns, regarding, reason string) error {
 	return fmt.Errorf("no event %s of %s", reason, regarding)
 }
 
+// eventNote checks that an Event of the reason regarding the object says note.
+func eventNote(t *testing.T, ns, regarding, reason, note string) error {
+	var list eventsv1.EventList
+	if err := k8sClient.List(t.Context(), &list, client.InNamespace(ns)); err != nil {
+		return err
+	}
+	var notes []string
+	for _, e := range list.Items {
+		if e.Regarding.Name == regarding && e.Reason == reason {
+			if e.Note == note {
+				return nil
+			}
+			notes = append(notes, e.Note)
+		}
+	}
+	return fmt.Errorf("no event %s of %s saying %q; got %q", reason, regarding, note, notes)
+}
+
 // TestManagedSecretsStore creates <cluster>-secrets with a new cluster CA for each Cluster of the
 // namespace, though the image of its pool cannot be read, and reports the trust it records.
 func TestManagedSecretsStore(t *testing.T) {

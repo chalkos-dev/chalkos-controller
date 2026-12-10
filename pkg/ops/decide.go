@@ -111,7 +111,7 @@ func Decide(s State) Decision {
 	if r := o.Status.Retry; r != nil {
 		if wait := r.At.Add(s.RetryAfter).Sub(s.Now); wait > 0 {
 			return Decision{Action: Wait, After: wait, Phase: v1.OperationPaused, Reason: ReasonRetryWait,
-				Message: fmt.Sprintf("the last attempt failed: %s; the controller tries again in %s", r.Error, wait.Round(time.Second))}
+				Message: fmt.Sprintf("the last attempt failed: %s; the controller tries again at %s", r.Error, s.Now.Add(wait).UTC().Round(time.Second).Format(time.RFC3339))}
 		}
 	}
 	cluster := o.Spec.ClusterRef.Name

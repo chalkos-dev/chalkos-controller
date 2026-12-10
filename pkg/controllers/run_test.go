@@ -195,7 +195,9 @@ func TestAnUnfinishedRunIsResumed(t *testing.T) {
 		}
 		return nil
 	}))
-	eventually(t, func() error { return event(t, ns, "c", "RunResumed") })
+	eventually(t, func() error {
+		return eventNote(t, ns, "c", "RunResumed", "resuming run c-20261208-3 (deliver) of 1 node, 0 done")
+	})
 }
 
 // An unfinished run chalkctl left is neither resumed nor replaced: the controller says so until

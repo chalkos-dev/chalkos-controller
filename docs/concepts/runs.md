@@ -97,11 +97,13 @@ A cluster whose nodes drift can still wait, for one of these reasons:
   It sets `DesiredUnknown` and tries again every minute.
 - A run failed, was fenced out or paused, or failed to start, as when planning could not read the
   registry. The controller waits `--run-retry` (5 minutes by default) after the run's record was
-  last saved, or after the start failed, and then resumes the run or starts it again:
+  last saved, or after the start failed, and then resumes the run or starts it again. The message
+  names the time, in UTC. A run that failed to start is tried again at once when the Cluster's
+  spec changes:
 
   ```text
-  run site-20261208-42 failed; the controller resumes it in 4m12s
-  the run failed to start: the images node-metal are pinned to no digest; the controller tries again in 5m0s
+  run site-20261208-42 failed; the controller resumes it at 2026-12-08T10:19:14Z
+  the run failed to start: the images node-metal are pinned to no digest; the controller tries again at 2026-12-08T10:20:02Z, or once the Cluster's spec changes
   ```
 
 - The cluster's health is not OK. The controller does not start a run on a degraded cluster, as
@@ -111,7 +113,7 @@ A cluster whose nodes drift can still wait, for one of these reasons:
   the controller resumes it after `--run-retry`:
 
   ```text
-  run site-20261208-42 paused: the cluster's health says Degraded (etcd: 1 of 3 members unhealthy); the controller resumes it in 3m40s
+  run site-20261208-42 paused: the cluster's health says Degraded (etcd: 1 of 3 members unhealthy); the controller resumes it at 2026-12-08T10:18:42Z
   ```
 
 - The last delivery rolled back. A trial that nothing confirmed rolls the node back to the config

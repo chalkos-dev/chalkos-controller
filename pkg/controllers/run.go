@@ -54,10 +54,11 @@ type Runner struct {
 
 // notStarted is the Runner's error of a job that failed before the engine saved a record of its
 // run, such as one refused on a degraded cluster: the Cluster reconciler waits before it tries
-// again. Its message is redacted.
+// again, unless the Cluster's spec changed since generation, the job's. Its message is redacted.
 type notStarted struct {
-	err error
-	msg string
+	err        error
+	msg        string
+	generation int64
 }
 
 func (e *notStarted) Error() string { return e.msg }
@@ -70,7 +71,7 @@ func (x *Runner) Execute(ctx context.Context, key client.ObjectKey, job runs.Job
 	var c v1.Cluster
 	if err := x.Reader.Get(ctx, key, &c); err != nil {
 		if err = client.IgnoreNotFound(err); err != nil {
-			return &notStarted{err: err, msg: err.Error()}
+			return &notStarted{err: err, msg: err.Error(), generation: job.Generation}
 		}
 		return nil
 	}
@@ -82,7 +83,7 @@ func (x *Runner) Execute(ctx context.Context, key client.ObjectKey, job runs.Job
 	if err := lease.Acquire(ctx); errors.As(err, &held) {
 		return err
 	} else if err != nil {
-		return &notStarted{err: err, msg: err.Error()}
+		return &notStarted{err: err, msg: err.Error(), generation: job.Generation}
 	}
 	ctx, keep := lease.Keep(ctx)
 	defer func() {
@@ -97,11 +98,18 @@ func (x *Runner) Execute(ctx context.Context, key client.ObjectKey, job runs.Job
 	if err != nil {
 		msg := redact(err.Error())
 		x.Recorder.Eventf(&c, nil, corev1.EventTypeWarning, "RunNotStarted", "Run", "%s", msg)
-		return &notStarted{err: err, msg: msg}
+		return &notStarted{err: err, msg: msg, generation: job.Generation}
 	}
 	switch {
 	case job.Resume != nil:
-		x.Recorder.Eventf(&c, nil, corev1.EventTypeNormal, "RunResumed", "Run", "resuming run %s (%s) of %d nodes", job.Resume.ID, job.Kind, len(job.Resume.Inputs.Nodes))
+		nodes := runs.Updates(job.Resume)
+		done := 0
+		for _, u := range nodes {
+			if u.State == string(engine.Done) {
+				done++
+			}
+		}
+		x.Recorder.Eventf(&c, nil, corev1.EventTypeNormal, "RunResumed", "Run", "resuming run %s (%s) of %s, %d done", job.Resume.ID, job.Kind, strs.Count(len(nodes), "node"), done)
 	case job.Kind == "":
 		x.Recorder.Eventf(&c, nil, corev1.EventTypeNormal, "RunStarted", "Run", "bringing the cluster up")
 	case job.Kind == runs.KindRenew:
@@ -114,7 +122,7 @@ func (x *Runner) Execute(ctx context.Context, key client.ObjectKey, job runs.Job
 	rec, err := runs.Execute(ctx, env, job)
 	x.ended(&c, job, rec, err, redact)
 	if err != nil && !saved.Load() {
-		return &notStarted{err: err, msg: redact(err.Error())}
+		return &notStarted{err: err, msg: redact(err.Error()), generation: job.Generation}
 	}
 	return err
 }
