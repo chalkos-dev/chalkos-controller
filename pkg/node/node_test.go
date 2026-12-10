@@ -16,6 +16,7 @@ import (
 	"github.com/chalkos-dev/chalkos/pkg/fleet"
 	"github.com/chalkos-dev/chalkos/pkg/fleet/kube"
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
+	"github.com/chalkos-dev/chalkos/pkg/ociimage/ocitest"
 	"github.com/chalkos-dev/chalkos/pkg/pki"
 	"github.com/chalkos-dev/chalkos/pkg/reason"
 	"github.com/chalkos-dev/chalkos/pkg/sdk"
@@ -196,6 +197,28 @@ func TestInstallOntoTheInstallersDisk(t *testing.T) {
 	}
 	h := installs.Headers()
 	if len(h) != 1 || h[0].GetSource().GetOci().GetReference() != digest || h[0].GetDisk().GetSerial() != "chalk-target" {
+		t.Fatalf("installs = %v", h)
+	}
+}
+
+// TestInstallThroughTheNodesMirror installs an image named by its canonical reference in
+// registry.invalid, which does not resolve, from the mirror n1's own documents name, as the node
+// would pull it.
+func TestInstallThroughTheNodesMirror(t *testing.T) {
+	secrets := nodetest.Secrets(t, "c")
+	plain := ocitest.Registry(t)
+	pushed := nodetest.Push(t, plain+"/registry.invalid/example/node-metal:v1", strings.Repeat("cd", 32))
+	digest := "registry.invalid/example/node-metal@" + pushed[strings.LastIndex(pushed, "@")+1:]
+	mirrored := docs + "---\napiVersion: oci.chalkos.dev/v1alpha1\nkind: Mirror\nmetadata: {name: lab}\n" +
+		"spec: {registry: registry.invalid, endpoints: [\"http://" + plain + "/v2/registry.invalid\"]}\n" +
+		"---\napiVersion: oci.chalkos.dev/v1alpha1\nkind: Registry\nmetadata: {name: mirror}\nspec: {host: \"" + plain + "\", insecure: true}\n"
+	n, installs := nodetest.Maintenance(t, secrets)
+	var pinned string
+	if err := node.Install(t.Context(), request(t, secrets, lab(t, digest, n.Addr, mirrored), n.Addr, "", installs, &pinned)); err != nil {
+		t.Fatal(err)
+	}
+	h := installs.Headers()
+	if len(h) != 1 || h[0].GetSource().GetOci().GetReference() != digest {
 		t.Fatalf("installs = %v", h)
 	}
 }

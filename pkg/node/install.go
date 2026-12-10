@@ -210,6 +210,10 @@ func Install(ctx context.Context, r InstallRequest) error {
 		Node: r.Node, Secrets: r.Secrets, ClientCertificates: certs,
 		Flavors: r.Cluster.Flavors(), Now: now, Image: a.Reference, OntoDisk: info.GetInstaller(),
 	}
+	// Install reads the image again, through the node's mirrors as fleet read it.
+	if req.Sources, err = nc.RegistrySources(a.Reference); err != nil {
+		return fail(ReasonImageUnreadable, false, err)
+	}
 	var ct sdk.Contract
 	switch {
 	case info.GetInstaller():
