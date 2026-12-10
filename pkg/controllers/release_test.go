@@ -122,7 +122,7 @@ func TestTheReleasedCondition(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
 	tag, _ := nodetest.Image(t, nodetest.RootHash)
 	// n1 runs the config and the image it is given, so no run starts once the cluster is unpaused.
-	n1 := nodetest.Delivered(t, secrets, "n1", version(t, restingDocs), tag, restingDocs)
+	n1 := nodetest.Delivered(t, secrets, "n1", version(t, restingDocs(tag)), tag, restingDocs(tag))
 	installCluster(t, ns, tag, secrets, v1.MachineSettings{Address: n1.Addr}, true)
 	eventually(t, finalized(t, ns, "n1"))
 	releaseCluster(t, ns)

@@ -32,13 +32,15 @@ func restingCluster(t *testing.T, ns string) {
 	t.Helper()
 	secrets := nodetest.Secrets(t, "c")
 	tag, _ := nodetest.Image(t, nodetest.RootHash)
-	n := nodetest.Delivered(t, secrets, "n1", version(t, restingDocs), tag, restingDocs)
+	n := nodetest.Delivered(t, secrets, "n1", version(t, restingDocs(tag)), tag, restingDocs(tag))
 	installCluster(t, ns, tag, secrets, v1.MachineSettings{Address: n.Addr}, false)
 	atRest(t, ns)
 }
 
-// restingDocs are the documents installCluster gives its node.
-const restingDocs = nodetest.SystemDisk + "---\n" + nodetest.Network
+// restingDocs are the documents installCluster gives its node, whose image is tag.
+func restingDocs(tag string) string {
+	return nodetest.SystemDisk + "---\n" + nodetest.Network + "---\n" + nodetest.InsecureRegistry(tag)
+}
 
 // atRest waits until the cluster c is up to date without having run: a run would race the
 // Operation of the test for the Lease.
@@ -285,7 +287,7 @@ func flavoredCluster(t *testing.T, ns string) {
 		t.Fatal(err)
 	}
 	tag, _ := nodetest.FlavoredImage(t, nodetest.RootHash)
-	n := nodetest.Delivered(t, secrets, "n1", version(t, restingDocs), tag, restingDocs)
+	n := nodetest.Delivered(t, secrets, "n1", version(t, restingDocs(tag)), tag, restingDocs(tag))
 	installCluster(t, ns, tag, secrets, v1.MachineSettings{Address: n.Addr}, false)
 	atRest(t, ns)
 }

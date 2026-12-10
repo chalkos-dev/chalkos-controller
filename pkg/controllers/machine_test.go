@@ -237,8 +237,8 @@ func TestDeletingAMachineRetiresItsName(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
 	tag, _ := nodetest.Image(t, nodetest.RootHash)
 	// Both nodes run the config and the image they are given: no run starts.
-	n1 := nodetest.Delivered(t, secrets, "n1", version(t, restingDocs), tag, restingDocs)
-	w3 := nodetest.Delivered(t, secrets, "w3", version(t, restingDocs), tag, restingDocs)
+	n1 := nodetest.Delivered(t, secrets, "n1", version(t, restingDocs(tag)), tag, restingDocs(tag))
+	w3 := nodetest.Delivered(t, secrets, "w3", version(t, restingDocs(tag)), tag, restingDocs(tag))
 	installCluster(t, ns, tag, secrets, v1.MachineSettings{Address: n1.Addr}, false)
 	// A Machine of the pool written by hand: the pool does not list it.
 	create(t, ns, machineOf("w3", "p", v1.MachineSettings{Address: w3.Addr}))

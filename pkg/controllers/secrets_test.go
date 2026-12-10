@@ -175,13 +175,15 @@ func image(t *testing.T, registry, tag string, names ...string) string {
 }
 
 // TestSecretsStoreFollowsTheImages generates the materials the cluster's image declares, and
-// once the image declares others, generates those and marks the first orphaned, keeping them.
+// once the image declares others, generates those and marks the first orphaned, keeping them. The
+// image is read as the node n1 reads it, whose Registry lets the registry serve plain HTTP.
 func TestSecretsStoreFollowsTheImages(t *testing.T) {
 	registry := ocitest.Registry(t)
 	ns := namespace(t)
 	c := clusterObj("c")
 	c.Spec.Images["img"] = v1.Image{Source: v1.ImageSource{OCI: image(t, registry, "v1", "token")}}
-	create(t, ns, c, machineConfig("a", secretDoc("a")), machineConfig("c", secretDoc("c")), pool("p", nil))
+	create(t, ns, c, machineConfig("a", secretDoc("a")), machineConfig("c", secretDoc("c")+"---\n"+nodetest.InsecureRegistry(registry+"/img")),
+		pool("p", map[string]v1.MachineSettings{"n1": {}}))
 	var version uint64
 	materialsOf := func(want map[string]bool) func() error {
 		return func() error {

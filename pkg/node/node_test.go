@@ -107,9 +107,10 @@ func TestObserveASilentNode(t *testing.T) {
 }
 
 // lab is the cluster c, whose pool p runs the image ref and lists n1 at addr, with n1's own
-// documents docs.
+// documents docs and a Registry that lets ref's registry serve plain HTTP.
 func lab(t *testing.T, ref, addr, docs string) *deliver.Cluster {
 	t.Helper()
+	docs += "---\n" + nodetest.InsecureRegistry(ref)
 	objs := kube.Objects{
 		Cluster: v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "c"}, Spec: v1.ClusterSpec{Images: map[string]v1.Image{"img": {Source: v1.ImageSource{OCI: ref}}}}},
 		MachinePools: []v1.MachinePool{{ObjectMeta: metav1.ObjectMeta{Name: "p"}, Spec: v1.MachinePoolSpec{

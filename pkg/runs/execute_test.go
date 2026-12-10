@@ -205,7 +205,8 @@ func TestExecuteRunsPendingRevocations(t *testing.T) {
 
 // upgradeLab is a job's environment over simulated nodes n1 and n2 of the cluster lab, whose pool
 // names an image in a registry of another root hash than the one they run, and whose config is
-// the documents docs. It returns the image's reference by digest.
+// the documents docs and a Registry that lets the image's registry serve plain HTTP. It returns
+// the image's reference by digest.
 func upgradeLab(t *testing.T, docs string, secrets *clustersecrets.Secrets) (runs.Env, string) {
 	t.Helper()
 	tag, digest := nodetest.Image(t, otherRootHash)
@@ -219,7 +220,7 @@ func upgradeLab(t *testing.T, docs string, secrets *clustersecrets.Secrets) (run
 			ClusterRef: v1.LocalRef{Name: "lab"}, ImageName: "img",
 			Machines: map[string]v1.MachineSettings{"n1": {Address: "10.0.0.1"}, "n2": {Address: "10.0.0.2"}},
 		}}},
-		MachineConfigs: []v1.MachineConfig{{ObjectMeta: meta("sys"), Spec: v1.MachineConfigSpec{Documents: docs}}},
+		MachineConfigs: []v1.MachineConfig{{ObjectMeta: meta("sys"), Spec: v1.MachineConfigSpec{Documents: docs + "---\n" + nodetest.InsecureRegistry(tag)}}},
 	}
 	fc, err := objs.Build(t.Context(), fleet.Options{})
 	if err != nil {

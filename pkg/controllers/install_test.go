@@ -31,7 +31,7 @@ func installCluster(t *testing.T, ns, tag string, secrets clustersecrets.Secrets
 	}}, "site-secrets")
 	create(t, ns,
 		storeSecret(t, "site-secrets", secrets), c,
-		machineConfig("sys", nodetest.SystemDisk+"---\n"+nodetest.Network),
+		machineConfig("sys", restingDocs(tag)),
 		&v1.MachinePool{ObjectMeta: metav1.ObjectMeta{Name: "p"}, Spec: v1.MachinePoolSpec{
 			ClusterRef: v1.LocalRef{Name: "c"}, ImageName: "img", Machines: map[string]v1.MachineSettings{"n1": settings},
 		}},
