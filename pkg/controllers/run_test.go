@@ -1,6 +1,7 @@
 package controllers_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 	"github.com/chalkos-dev/chalkos/pkg/sdk/engine"
@@ -133,6 +135,30 @@ func TestAConfigDriftIsDelivered(t *testing.T) {
 	}
 	eventually(t, func() error { return event(t, ns, "c", "RunStarted") })
 	eventually(t, func() error { return event(t, ns, "c", "RunSucceeded") })
+}
+
+// A Machine whose node a run changed is up to date as soon as the run succeeded: the run's end
+// has the controller read the node again rather than wait for its next observe, which in
+// observeHourly is an hour away.
+func TestAMachineIsUpToDateOnceItsRunSucceeded(t *testing.T) {
+	ns := observeHourly
+	t.Cleanup(func() {
+		if err := k8sClient.DeleteAllOf(context.Background(), &v1.Cluster{}, client.InNamespace(ns)); err != nil {
+			t.Errorf("delete the Clusters of %s: %v", ns, err)
+		}
+	})
+	driftingCluster(t, ns, false)
+	eventually(t, runOf(t, ns, func(run *v1.ClusterRun) error {
+		if run.State != "Succeeded" {
+			return fmt.Errorf("run %s %s", run.ID, run.State)
+		}
+		return nil
+	}))
+	eventually(t, func() error {
+		return machine(t, ns, "n1", func(m *v1.Machine) error {
+			return condition(m.Status.Conditions, v1.ConditionUpToDate, metav1.ConditionTrue, controllers.ReasonUpToDate)
+		})
+	})
 }
 
 // A paused cluster starts no run.

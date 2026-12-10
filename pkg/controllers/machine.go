@@ -21,6 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -31,6 +32,7 @@ import (
 	"github.com/chalkos-dev/chalkos/pkg/pki"
 	"github.com/chalkos-dev/chalkos/pkg/sdk"
 	"github.com/chalkos-dev/chalkos/pkg/sdk/deliver"
+	"github.com/chalkos-dev/chalkos/pkg/sdk/engine"
 	secretsourcekube "github.com/chalkos-dev/chalkos/pkg/sdk/secretsource/kube"
 
 	"github.com/chalkos-dev/chalkos-controller/pkg/node"
@@ -180,9 +182,9 @@ func (o *Observations) set(key client.ObjectKey, at time.Time, config, image str
 
 // SetupWithManager registers the reconciler. It runs for a change of a Machine's spec or labels,
 // for each Machine of a pool when its spec changes, of a Cluster when its spec or annotations
-// change, and again after each Timing
-// interval. It reads Secrets past the cache and does not watch them: an install that waits on a
-// bootstrap client tries again after Timing.Observe and then reads the Secret anew.
+// change or its run ends, and again after each Timing interval. It reads Secrets past the cache
+// and does not watch them: an install that waits on a bootstrap client tries again after
+// Timing.Observe and then reads the Secret anew.
 func (r *MachineReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("machine").
@@ -190,9 +192,22 @@ func (r *MachineReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		For(&v1.Machine{}, builder.WithPredicates(predicate.Or[client.Object](predicate.GenerationChangedPredicate{}, predicate.LabelChangedPredicate{}))).
 		Watches(&v1.MachinePool{}, handler.EnqueueRequestsFromMapFunc(r.members), specChanged).
 		// The release annotation lets go of the Cluster's Machines, so its change counts too.
-		Watches(&v1.Cluster{}, handler.EnqueueRequestsFromMapFunc(r.members), builder.WithPredicates(specOrAnnotations)).
+		Watches(&v1.Cluster{}, handler.EnqueueRequestsFromMapFunc(r.members),
+			builder.WithPredicates(predicate.Or[client.Object](specOrAnnotations, runEnded))).
 		Watches(&v1.Operation{}, handler.EnqueueRequestsFromMapFunc(removes)).
 		Complete(r)
+}
+
+// runEnded passes a change of a Cluster whose run stopped running: the nodes it changed run
+// another config or image now, which their Machines show once the reconciler read the nodes again,
+// so it reads them at once instead of at their next observe.
+var runEnded = predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool {
+	return running(e.ObjectOld.(*v1.Cluster)) && !running(e.ObjectNew.(*v1.Cluster))
+}}
+
+// running reports whether c's last run runs.
+func running(c *v1.Cluster) bool {
+	return c.Status.Run != nil && c.Status.Run.State == string(engine.Running)
 }
 
 // members are the Machines whose poolRef names the pool, or whose clusterRef names the Cluster.
