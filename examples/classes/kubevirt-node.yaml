@@ -2,9 +2,8 @@
 # image, and the Machine that stands for it. CDI imports the image's containerDisk, <image>-disk of
 # a release, into the machine's root disk; chalkd starts in maintenance mode on the pod network,
 # and the controller installs the node in place. The machine's address is its virt-launcher pod's
-# IP, which the bridge binding hands to the VM, so a restarted VM gets a new address. The bridge
-# binding needs KubeVirt's permitBridgeInterfaceOnPodNetwork and a CNI that answers ARP for the
-# pod IPs of the same node (kindnet needs proxy_arp on the node).
+# IP, which the passt binding hands to the VM, so a restarted VM gets a new address. passt carries
+# only TCP, UDP and ICMP, so an overlay between the VMs must run over UDP, such as VXLAN or Geneve.
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: ProvisionClass
 metadata:
@@ -82,7 +81,18 @@ spec:
                         bus: virtio
                   interfaces:
                     - name: default
-                      bridge: {}
+                      passtBinding: {}
+                      # Without a list, passt forwards every port but the kernel's ephemeral
+                      # ports, 32768 to 60999, which hold chalkd's 50000. With one, passt forwards
+                      # only these: chalkd's, and those chalkos-k8s's nodes take from each other.
+                      ports:
+                        - {name: chalkd, port: 50000}
+                        - {name: apiserver, port: 6443}
+                        - {name: kubelet, port: 10250}
+                        - {name: etcd-client, port: 2379}
+                        - {name: etcd-peer, port: 2380}
+                        - {name: registry, port: 5000}
+                        - {name: vxlan, port: 8472, protocol: UDP}
               networks:
                 - name: default
                   pod: {}

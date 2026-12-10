@@ -54,7 +54,7 @@ The management cluster needs:
   container image;
 - a LoadBalancer implementation that gives a Service an address your machine reaches;
 - `/dev/kvm` on the nodes that run the VMs, so KubeVirt runs them with hardware virtualization;
-- a CNI that works with KubeVirt's bridge binding, which
+- KubeVirt's passt binding, which
   [The network the VMs need](#the-network-the-vms-need) describes;
 - a StorageClass for the VMs' root disks and for the PVCs that keep their TPM and EFI state.
 
@@ -88,26 +88,25 @@ go install sigs.k8s.io/cloud-provider-kind@v0.10.0
 
 ## The network the VMs need
 
-### Why the bridge binding needs ARP for pods of the same node
+### Why the VMs use the passt binding
 
-The `kubevirt-node` class joins each VM to the pod network with KubeVirt's bridge binding. The VM's
-interface then carries its virt-launcher pod's IP, which DHCP inside the pod hands to the VM. That
-one address is the Kubernetes node IP inside the VM, the Machine's address and the backend address
-of the API's Service. The masquerade binding would give every VM the same address, 10.0.2.2,
-behind NAT, so the kubelet inside would register a wrong node IP.
+The `kubevirt-node` class joins each VM to the pod network with KubeVirt's passt binding. passt
+hands the VM its virt-launcher pod's IP by DHCP and carries the VM's traffic through the pod's own
+sockets, so it works with any CNI. That one address is the Kubernetes node IP inside the VM, the
+Machine's address and the backend address of the API's Service. KubeVirt ships passt as a core
+binding behind the `PasstBinding` feature gate, which is in beta and on by default, so the KubeVirt
+CR needs no setting for it.
 
-With the bridge binding, the VM sees its pod's subnet as a directly attached link. To reach another
-pod of the same node, such as the controller or the other VM, the guest asks for that pod's MAC
-address by ARP. The CNI must answer:
+passt forwards inbound connections on every port except the kernel's ephemeral ports, 32768 to
+60999, and chalkd's port 50000 lies among them. The class therefore lists the ports to forward on
+the VM's interface, and passt forwards those alone: chalkd's 50000, and the ports chalkos-k8s's
+nodes reach each other on, 6443, 10250, 2379, 2380, 5000 and VXLAN's UDP port 8472. A cluster
+that uses NodePorts, BGP or another flavor's ports needs a copy of the class that lists them.
 
-- Calico answers ARP on its veths with proxy ARP, so it works as it is.
-- kind's CNI, kindnet, routes every pod's traffic through the node and answers no ARP, so the
-  guest's requests go unanswered. Proxy ARP on the node's veths fixes it:
-  `net.ipv4.conf.default.proxy_arp=1` on the kind node, set before any VM's pod starts, so every
-  veth made afterwards gets it.
-
-KubeVirt also refuses the bridge binding on the pod network unless its CR sets
-`permitBridgeInterfaceOnPodNetwork: true`.
+passt carries TCP, UDP and ICMP alone. The cluster inside the VMs must connect its pods over UDP,
+as chalkos-k8s's flannel does with VXLAN; IPIP, GRE and routed pod ranges do not get through. No
+address other than the pod's own reaches the VM, so VIPs announced by ARP or BGP do not work
+either. [Production networking](#production-networking) describes networks without these limits.
 
 ### Why kind's pod and service subnets move
 
@@ -138,13 +137,12 @@ nodes:
         containerPath: /dev/kvm
 ```
 
-Create the cluster, turn proxy ARP on in its node, and start cloud-provider-kind in a second
-terminal. It runs in the foreground and gives each Service of type LoadBalancer an address on
-kind's Docker network, which the host reaches:
+Create the cluster, and start cloud-provider-kind in a second terminal. It runs in the foreground
+and gives each Service of type LoadBalancer an address on kind's Docker network, which the host
+reaches:
 
 ```sh
 kind create cluster --name chalkos --config kind.yaml --wait 3m
-docker exec chalkos-control-plane sysctl -w net.ipv4.conf.default.proxy_arp=1
 ```
 
 ```sh
@@ -165,11 +163,10 @@ kubectl wait --for condition=Established --timeout 1m \
   crd/kubevirts.kubevirt.io crd/cdis.cdi.kubevirt.io
 ```
 
-The KubeVirt CR keeps the VMs' TPM and EFI state in PVCs of kind's `standard` StorageClass, and
-allows the bridge binding on the pod network. A node seals its STATE partition to its TPM, so the
-TPM's state must outlive the virt-launcher pod; without `vmStateStorageClass`, KubeVirt refuses
-persistent TPMs. The CDI CR takes CDI's defaults, with kind's `standard` class as the default
-StorageClass:
+The KubeVirt CR keeps the VMs' TPM and EFI state in PVCs of kind's `standard` StorageClass. A
+node seals its STATE partition to its TPM, so the TPM's state must outlive the virt-launcher pod;
+without `vmStateStorageClass`, KubeVirt refuses persistent TPMs. The CDI CR takes CDI's defaults,
+with kind's `standard` class as the default StorageClass:
 
 ```yaml title="kubevirt.yaml"
 apiVersion: kubevirt.io/v1
@@ -180,8 +177,6 @@ metadata:
 spec:
   configuration:
     vmStateStorageClass: standard
-    network:
-      permitBridgeInterfaceOnPodNetwork: true
   workloadUpdateStrategy: {}
 ---
 apiVersion: cdi.kubevirt.io/v1beta1
@@ -736,6 +731,27 @@ the Provision's `Ready` condition is `False` with reason `Pending` and the messa
 Endpoint does not build without it, so the first control plane node waits for the address, and
 its API server certificate carries it. The Service publishes no pod that is not ready, so traffic
 goes to the control plane nodes whose pods are ready.
+
+## Production networking
+
+The pod network suits a test cluster, but a node's address changes whenever its VM restarts, and
+passt lets nothing but the pod's own address reach the VM. In production, give the VMs a network
+on which they keep their addresses and can hold VIPs announced by ARP or BGP:
+
+- a secondary L2 network through [Multus](https://github.com/k8snetworkplumbingwg/multus-cni):
+  KubeVirt's bridge binding to a Linux bridge on the hosts, or an OVN-Kubernetes `localnet` or
+  `layer2` network;
+- an OVN-Kubernetes primary user-defined network with KubeVirt's `l2bridge` binding, which keeps
+  the VM on its primary network with a stable address on an L2 segment.
+
+A copy of `kubevirt-node` for such a network changes the VM's `interfaces` and `networks`, and
+takes the Machine's address from the VirtualMachineInstance's `status.interfaces` instead of the
+pod's IP. KubeVirt's
+[Interfaces and Networks](https://kubevirt.io/user-guide/network/interfaces_and_networks/)
+describes the bindings.
+
+The masquerade binding does not fit: it puts every VM behind NAT at the same address, 10.0.2.2, so
+the kubelet inside each VM registers that address as its node IP.
 
 ## Notes
 
