@@ -70,8 +70,9 @@ The guide sets up kind as such a cluster, on an x86-64 Linux machine with:
   [cloud-provider-kind](https://github.com/kubernetes-sigs/cloud-provider-kind);
 - chalkctl of chalkos v0.27.0, the chalkos release chalkos-k8s v0.10.0 builds on.
 
-The end-to-end test ran with kind v0.33.0, cloud-provider-kind v0.10.0, KubeVirt v1.10.0 and CDI
-v1.67.0. chalkctl comes from the chalkos flake or from the release's assets:
+The end-to-end test installs the same KubeVirt and CDI releases as this guide, and takes kind and
+cloud-provider-kind from the nixpkgs that the chalkos flake pins. chalkctl comes from the chalkos
+flake or from the release's assets:
 
 ```sh
 nix shell github:chalkos-dev/chalkos/v0.27.0#chalkctl
@@ -80,9 +81,10 @@ gh release download v0.27.0 -R chalkos-dev/chalkos -p chalkctl-linux-amd64
 install -D -m 0755 chalkctl-linux-amd64 ~/.local/bin/chalkctl  # ~/.local/bin must be on PATH
 ```
 
-cloud-provider-kind installs with Go:
+kind and cloud-provider-kind install with Go:
 
 ```sh
+go install sigs.k8s.io/kind@v0.33.0
 go install sigs.k8s.io/cloud-provider-kind@v0.10.0
 ```
 
