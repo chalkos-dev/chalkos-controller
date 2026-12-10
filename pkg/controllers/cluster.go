@@ -269,7 +269,7 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		machines[m.Name] = &objs.Machines[i]
 	}
 	unpinned := pinned(&objs)
-	fc, buildErr := objs.Build(ctx, fleet.Options{})
+	fc, buildErr := objs.Build(ctx, fleet.Options{Registry: registryReader(ctx, r.SecretReader, &objs.Cluster)})
 	st, err := r.secrets(ctx, &cluster, fc)
 	if errors.Is(err, errRetry) {
 		// The next reconcile reads the Cluster and its store again.
