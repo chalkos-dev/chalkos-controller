@@ -4,8 +4,8 @@
 {
   $schema: 'https://docs.renovatebot.com/renovate-schema.json',
   extends: ['config:recommended', 'helpers:pinGitHubActionDigests'],
-  // Go modules, the flake's inputs, the actions of the workflows, and the Hestia version beside
-  // its action, which the custom manager below finds.
+  // Go modules, the flake's inputs, the actions of the workflows, and what the custom managers
+  // below find: the Hestia version beside its action, and the tools of the KubeVirt guide.
   enabledManagers: ['gomod', 'nix', 'github-actions', 'custom.regex'],
   timezone: 'Europe/Berlin',
   schedule: ['before 6am on monday'],
@@ -46,6 +46,25 @@
       ],
       depNameTemplate: 'Mic92/hestia',
       datasourceTemplate: 'github-releases',
+    },
+    {
+      // The KubeVirt and CDI releases whose operators the KubeVirt guide and the e2e apply, in
+      // both files at once. renovate-fixup.yml sets the e2e's hashes after.
+      customType: 'regex',
+      description: 'KubeVirt and CDI in the KubeVirt guide and the e2e',
+      managerFilePatterns: ['/^docs/guides/kubevirt\\.md$/', '/^nix/e2e/default\\.nix$/'],
+      matchStrings: [
+        'https://github\\.com/(?<depName>kubevirt/[^/\\s]+)/releases/download/(?<currentValue>v[^/\\s]+)/',
+      ],
+      datasourceTemplate: 'github-releases',
+    },
+    {
+      // kind and cloud-provider-kind, which the KubeVirt guide installs with go install.
+      customType: 'regex',
+      description: 'go install in the KubeVirt guide',
+      managerFilePatterns: ['/^docs/guides/kubevirt\\.md$/'],
+      matchStrings: ['go install (?<depName>\\S+)@(?<currentValue>v\\S+)'],
+      datasourceTemplate: 'go',
     },
   ],
   packageRules: [
@@ -107,6 +126,23 @@
       groupName: 'chalkos',
       groupSlug: 'chalkos',
       dependencyDashboardApproval: true,
+      automerge: false,
+    },
+    {
+      // The KubeVirt guide's tools, with the e2e's KubeVirt and CDI, in one pull request of type
+      // docs, which releases nothing. Its e2e label runs the e2e; a maintainer merges it.
+      matchDepNames: [
+        'kubevirt/kubevirt',
+        'kubevirt/containerized-data-importer',
+        'sigs.k8s.io/kind',
+        'sigs.k8s.io/cloud-provider-kind',
+      ],
+      semanticCommitType: 'docs',
+      semanticCommitScope: 'deps',
+      groupName: "the KubeVirt guide's tools",
+      groupSlug: 'kubevirt-guide',
+      addLabels: ['e2e'],
+      minimumReleaseAge: '7 days',
       automerge: false,
     },
     {

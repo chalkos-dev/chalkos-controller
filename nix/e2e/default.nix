@@ -9,14 +9,14 @@
   image,
 }:
 let
-  kubevirtVersion = "v1.10.0";
-  cdiVersion = "v1.67.0";
+  # The releases docs/guides/kubevirt.md applies too; Renovate moves both, and renovate-fixup.yml
+  # sets the hashes after it.
   kubevirtOperator = pkgs.fetchurl {
-    url = "https://github.com/kubevirt/kubevirt/releases/download/${kubevirtVersion}/kubevirt-operator.yaml";
+    url = "https://github.com/kubevirt/kubevirt/releases/download/v1.10.0/kubevirt-operator.yaml";
     hash = "sha256-rTbr+KqyBsU44XRumsKVy3rEc0idwnuZpiJaF5Fem/I=";
   };
   cdiOperator = pkgs.fetchurl {
-    url = "https://github.com/kubevirt/containerized-data-importer/releases/download/${cdiVersion}/cdi-operator.yaml";
+    url = "https://github.com/kubevirt/containerized-data-importer/releases/download/v1.67.0/cdi-operator.yaml";
     hash = "sha256-nyGqGm/Kn6T0qlf0Hlx2LwOb1lZFIG+8IPaR/yOuhwM=";
   };
 in
