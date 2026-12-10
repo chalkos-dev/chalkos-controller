@@ -82,13 +82,18 @@ Label it yourself:
 kubectl label namespace chalkos-system pod-security.kubernetes.io/enforce=restricted
 ```
 
-Or let the chart create the namespace with the label. Leave out `--create-namespace` then, and
-the namespace must not exist yet:
+`helm install` stores the release in its namespace before it creates any object, so the namespace
+must exist first. With `--set namespace.create=true` and without `--create-namespace`, the install
+fails with `namespaces "chalkos-system" not found`. The value `namespace.create` is for
+`helm template`, which renders the namespace with its label for `kubectl apply`:
 
+<!-- x-release-please-start-version -->
 ```sh
-helm install chalkos-controller oci://ghcr.io/chalkos-dev/charts/chalkos-controller \
-  --version 0.6.0 --namespace chalkos-system --set namespace.create=true # x-release-please-version
+helm template chalkos-controller oci://ghcr.io/chalkos-dev/charts/chalkos-controller \
+  --version 0.6.0 --namespace chalkos-system --include-crds --set namespace.create=true |
+  kubectl apply --server-side -f -
 ```
+<!-- x-release-please-end -->
 
 [Helm values](../reference/helm-values.md) lists the chart's values, such as `extraArgs` for more
 [flags](../reference/flags.md) of the controller.
@@ -145,3 +150,79 @@ helm install chalkos-controller oci://ghcr.io/chalkos-dev/charts/chalkos-control
 The controller's binary has a CycloneDX SBOM. It is the release asset `chalkos-controller.cdx.json`
 and an attestation on the image's digest, which
 `cosign verify-attestation --type cyclonedx` finds.
+
+## Install in an air gap
+
+A cluster without a way out to `ghcr.io` installs the controller from a registry of its own, such
+as the [cluster registry](https://k8s.chalkos.dev/k8s/cluster-registry/) of a chalkos-k8s
+cluster. Copy the image and the chart into it from a host that reaches both, with skopeo and
+`--preserve-digests`. The examples name the registry `registry.lab:5000`, keep the upstream path
+under it, and give the client certificate that the registry asks for in `registry-certs/`. Nothing
+copies images between the endpoints of a chalkos-k8s cluster registry, so repeat the copies for
+each endpoint:
+
+<!-- x-release-please-start-version -->
+```sh
+skopeo copy --all --preserve-digests --dest-cert-dir registry-certs \
+  docker://ghcr.io/chalkos-dev/chalkos-controller:v0.6.0 \
+  docker://registry.lab:5000/ghcr.io/chalkos-dev/chalkos-controller:v0.6.0
+skopeo copy --preserve-digests --dest-cert-dir registry-certs \
+  docker://ghcr.io/chalkos-dev/charts/chalkos-controller:0.6.0 \
+  docker://registry.lab:5000/ghcr.io/chalkos-dev/charts/chalkos-controller:0.6.0
+```
+<!-- x-release-please-end -->
+
+Copy the chart with skopeo, not with `helm pull` and `helm push`. `helm push` writes a new
+manifest for the chart, so the copy gets another digest, and the release's cosign signature, which
+names the digest, no longer matches it. In one run, the chart was `sha256:9a40a473…` on `ghcr.io`
+and `sha256:f75bd54e…` after `helm push`; skopeo kept `sha256:9a40a473…`.
+
+Install the chart from the registry. `helm install` takes the registry's client certificate and
+CA:
+
+<!-- x-release-please-start-version -->
+```console
+$ helm install chalkos-controller oci://registry.lab:5000/ghcr.io/chalkos-dev/charts/chalkos-controller \
+    --version 0.6.0 --namespace chalkos-system --create-namespace \
+    --cert-file registry-certs/client.cert --key-file registry-certs/client.key --ca-file registry-certs/ca.crt
+Pulled: registry.lab:5000/ghcr.io/chalkos-dev/charts/chalkos-controller:0.6.0
+Digest: sha256:<digest>
+NAME: chalkos-controller
+NAMESPACE: chalkos-system
+STATUS: deployed
+REVISION: 1
+$ kubectl label namespace chalkos-system pod-security.kubernetes.io/enforce=restricted
+namespace/chalkos-system labeled
+$ kubectl -n chalkos-system rollout status deployment/chalkos-controller
+deployment "chalkos-controller" successfully rolled out
+```
+<!-- x-release-please-end -->
+
+The `Digest` line shows the chart's digest on `ghcr.io`, which skopeo kept: compare it with the
+digest the release notes list and [Verify the release](#verify-the-release) checks.
+
+The chart names the image `ghcr.io/chalkos-dev/chalkos-controller`, by its tag and digest. A
+cluster whose container runtime mirrors `ghcr.io` to the registry, as a chalkos-k8s cluster
+registry with `ghcr.io` in its `mirrors` does, pulls that name from the registry and needs no other
+value. The pod's image ID shows the digest the runtime pulled, which is the release's:
+
+```console
+$ kubectl -n chalkos-system get pods -o jsonpath='{.items[0].status.containerStatuses[0].imageID}{"\n"}'
+ghcr.io/chalkos-dev/chalkos-controller@sha256:<digest>
+```
+
+Without such a mirror, set `image.repository` to the copy. The chart keeps the release's digest
+in `image.digest`, and skopeo kept the image's digest, so the pod still runs the image the release
+built:
+
+<!-- x-release-please-start-version -->
+```sh
+helm install chalkos-controller oci://registry.lab:5000/ghcr.io/chalkos-dev/charts/chalkos-controller \
+  --version 0.6.0 --namespace chalkos-system --create-namespace \
+  --cert-file registry-certs/client.cert --key-file registry-certs/client.key --ca-file registry-certs/ca.crt \
+  --set image.repository=registry.lab:5000/ghcr.io/chalkos-dev/chalkos-controller
+```
+<!-- x-release-please-end -->
+
+A registry that asks the nodes for credentials needs a pull secret too, which `imagePullSecrets`
+names. [Helm values](../reference/helm-values.md) lists the image's values.

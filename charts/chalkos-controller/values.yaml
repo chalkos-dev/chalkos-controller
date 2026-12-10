@@ -9,8 +9,9 @@ image:
 
 imagePullSecrets: []
 
-# Creates the release's namespace, held to the restricted Pod Security Standard, as install.yaml
-# does. Leave it off with helm install --create-namespace or an existing namespace.
+# Renders the release's namespace, held to the restricted Pod Security Standard, as install.yaml
+# does, for helm template. Leave it off with helm install, which stores the release in the
+# namespace before it creates any object: use --create-namespace or an existing namespace.
 namespace:
   create: false
 
