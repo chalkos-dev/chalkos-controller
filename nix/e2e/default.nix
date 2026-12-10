@@ -3,7 +3,8 @@
 # controller's image built from this tree, installs the controller and the example
 # ProvisionClasses, and runs go test -tags e2e ./test/e2e with the kind cluster's kubeconfig. It
 # runs outside Nix's sandbox and needs Docker and /dev/kvm. E2E_KEEP=1 keeps the cluster;
-# E2E_ARTIFACTS names where the logs of a failed run go.
+# E2E_ARTIFACTS names where the logs of a failed run go; E2E_UPGRADE=1 runs the test's upgrade
+# path.
 {
   pkgs,
   image,

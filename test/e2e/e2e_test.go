@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -27,11 +28,17 @@ import (
 	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
 )
 
-// upgradeImage is the chalkos-k8s release the upgrade step moves the cluster to, by its digest.
-// testdata/cluster.yaml starts the cluster on the release before it. Renovate moves this
-// reference; renovate-fixup.yml then moves the start one release behind it with
-// .github/scripts/e2e-start.sh.
-const upgradeImage = "ghcr.io/chalkos-dev/chalkos-k8s/k8s-1-37-kvm:v0.10.0@sha256:ec7f2d5fdf04ce1209a7ac48d6567ed628ecadaec5945060ba04d2e4465480d4"
+// The chalkos-k8s release the cluster runs, by its digest, and its boot disk. Renovate moves
+// image; renovate-fixup.yml then sets bootDisk, startImage and startDisk to match it with
+// .github/scripts/e2e-images.sh.
+const (
+	image    = "ghcr.io/chalkos-dev/chalkos-k8s/k8s-1-37-kvm:v0.10.0@sha256:ec7f2d5fdf04ce1209a7ac48d6567ed628ecadaec5945060ba04d2e4465480d4"
+	bootDisk = "ghcr.io/chalkos-dev/chalkos-k8s/k8s-1-37-kvm-disk@sha256:b64e274012af43e1a6b646531537c9237243a9a5328f4a95383d6e178c77a34e"
+	// startImage and startDisk are the release before image's. With E2E_UPGRADE set the cluster
+	// starts on them and the test upgrades it to image.
+	startImage = "ghcr.io/chalkos-dev/chalkos-k8s/k8s-1-37-kvm:v0.9.0@sha256:03bea8826bb59ade1b9ec76d8cfb9e5ad4b985a496ab107773cdc81ed57bc8b4"
+	startDisk  = "ghcr.io/chalkos-dev/chalkos-k8s/k8s-1-37-kvm-disk@sha256:a0daecc7430660a66f391b9885fb18f785b8572786017cd6b15916a49613ed75"
+)
 
 // timeSync is the document the config change adds to every node's config.
 var timeSync = func() v1.ConfigDocument {
@@ -46,10 +53,16 @@ var timeSync = func() v1.ConfigDocument {
 // TestProvisionedCluster applies a Cluster, its two pools and three Provisions of the example
 // classes, and checks that the controller makes a Kubernetes cluster whose API answers through
 // the load balancer's Endpoint. Then it scales the workers up and down, replaces the worker,
-// rolls a config change through both pools, upgrades the cluster to upgradeImage, and deletes
-// everything.
+// rolls a config change through both pools, and deletes everything. With E2E_UPGRADE set, the
+// cluster starts on startImage instead, and the test upgrades it to image in place of the scale,
+// replace and config steps.
 func TestProvisionedCluster(t *testing.T) {
-	apply(t, "testdata/cluster.yaml", nil)
+	upgrading := os.Getenv("E2E_UPGRADE") != ""
+	img, disk := image, bootDisk
+	if upgrading {
+		img, disk = startImage, startDisk
+	}
+	apply(t, "testdata/cluster.yaml", map[string]string{"$IMAGE": img, "$BOOT_DISK": disk})
 
 	var cps, workers []string
 	waitFor(t, 40*time.Minute, "the cluster ready", func(ctx context.Context) (err error) {
@@ -81,7 +94,7 @@ func TestProvisionedCluster(t *testing.T) {
 	waitNodes(t, prod, append(slices.Clone(cps), workers...))
 
 	// Each step works on the cluster the step before left, so a failed step ends the test.
-	if !t.Run("scale the workers", func(t *testing.T) {
+	if !upgrading && !t.Run("scale the workers", func(t *testing.T) {
 		scale(t, "prod-workers", 2)
 		var added string
 		waitFor(t, 40*time.Minute, "two workers running", func(ctx context.Context) error {
@@ -107,7 +120,7 @@ func TestProvisionedCluster(t *testing.T) {
 		return
 	}
 
-	if !t.Run("replace the worker", func(t *testing.T) {
+	if !upgrading && !t.Run("replace the worker", func(t *testing.T) {
 		old := workers[0]
 		var m v1.Machine
 		if err := k8s.Get(t.Context(), client.ObjectKey{Namespace: ns, Name: old}, &m); err != nil {
@@ -137,7 +150,7 @@ func TestProvisionedCluster(t *testing.T) {
 		return
 	}
 
-	if !t.Run("roll a config change through both pools", func(t *testing.T) {
+	if !upgrading && !t.Run("roll a config change through both pools", func(t *testing.T) {
 		before := desired(t)
 		var mc v1.MachineConfig
 		if err := k8s.Get(t.Context(), client.ObjectKey{Namespace: ns, Name: "cluster"}, &mc); err != nil {
@@ -175,7 +188,7 @@ func TestProvisionedCluster(t *testing.T) {
 		return
 	}
 
-	if !t.Run("upgrade the image", func(t *testing.T) {
+	if upgrading && !t.Run("upgrade the image", func(t *testing.T) {
 		upgrade(t, []string{cps[0], workers[0]})
 		waitFor(t, 10*time.Minute, "the cluster ready", clusterReady)
 		start := time.Now()
@@ -214,7 +227,7 @@ func TestProvisionedCluster(t *testing.T) {
 	})
 }
 
-// upgrade moves the Cluster prod's image k8s to upgradeImage and waits until the controller's
+// upgrade moves the Cluster prod's image k8s to image and waits until the controller's
 // upgrade run has succeeded and each of the machines, the same as before, runs the new image's
 // root hash. It logs when the run starts, when each node reaches the new image and the total.
 func upgrade(t *testing.T, machines []string) {
@@ -224,10 +237,10 @@ func upgrade(t *testing.T, machines []string) {
 		t.Fatal(err)
 	}
 	from := c.Spec.Images["k8s"].Source.OCI
-	if from == upgradeImage {
+	if from == image {
 		t.Fatalf("the cluster starts on %s, the image it upgrades to", from)
 	}
-	_, digest, _ := strings.Cut(upgradeImage, "@")
+	_, digest, _ := strings.Cut(image, "@")
 	var lastRun string
 	if c.Status.Run != nil {
 		lastRun = c.Status.Run.ID
@@ -245,12 +258,12 @@ func upgrade(t *testing.T, machines []string) {
 	}
 
 	patch := client.MergeFrom(c.DeepCopy())
-	c.Spec.Images["k8s"] = v1.Image{Source: v1.ImageSource{OCI: upgradeImage}}
+	c.Spec.Images["k8s"] = v1.Image{Source: v1.ImageSource{OCI: image}}
 	if err := k8s.Patch(t.Context(), &c, patch); err != nil {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	t.Logf("upgrading from %s to %s", from, upgradeImage)
+	t.Logf("upgrading from %s to %s", from, image)
 
 	var run string
 	var succeeded bool
@@ -276,6 +289,15 @@ func upgrade(t *testing.T, machines []string) {
 		}
 		var got []string
 		var errs []error
+		// Until the upgrade run starts, the Cluster's Progressing condition says why it does not,
+		// as when the run fails to start; without the countdown to its retry, which changes with
+		// each look.
+		if run == "" {
+			if p := meta.FindStatusCondition(c.Status.Conditions, v1.ConditionProgressing); p != nil {
+				msg, _, _ := strings.Cut(p.Message, "; the controller tries again in")
+				errs = append(errs, fmt.Errorf("Cluster prod: no upgrade run yet: %s: %s", p.Reason, msg))
+			}
+		}
 		for _, m := range l.Items {
 			got = append(got, m.Name)
 			o := m.Status.OS
@@ -285,7 +307,7 @@ func upgrade(t *testing.T, machines []string) {
 			case o.RootHash != o.DesiredRootHash || m.Status.Phase != v1.MachineRunning || !meta.IsStatusConditionTrue(m.Status.Conditions, v1.ConditionUpToDate):
 				var state string
 				if u := m.Status.Update; u != nil {
-					state = u.State + " " + u.Step
+					state = fmt.Sprintf("%s of run %s", strings.TrimSpace(u.State+" "+u.Step), u.Run)
 				}
 				errs = append(errs, fmt.Errorf("Machine %s: phase %s, runs %s, desired %s, update %s", m.Name, m.Status.Phase, o.RootHash, o.DesiredRootHash, state))
 			case !upgraded[m.Name]:

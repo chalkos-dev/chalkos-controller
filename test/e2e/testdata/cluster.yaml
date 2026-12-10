@@ -1,7 +1,6 @@
 # A chalkos Kubernetes cluster from nothing: a load balancer for its API, one control plane and
-# one worker, each a KubeVirt VM of the example classes. Its images are those of chalkos-k8s
-# v0.9.0, the release before upgradeImage in e2e_test.go, which the test upgrades the cluster to;
-# .github/scripts/e2e-start.sh keeps them one release behind it.
+# one worker, each a KubeVirt VM of the example classes. The test replaces $IMAGE and $BOOT_DISK
+# with the chalkos-k8s release it starts the cluster on, from the pins in e2e_test.go.
 apiVersion: v1
 kind: Namespace
 metadata: {name: e2e}
@@ -57,7 +56,7 @@ metadata: {name: prod, namespace: e2e}
 spec:
   flavor: k8s
   images:
-    k8s: {source: {oci: "ghcr.io/chalkos-dev/chalkos-k8s/k8s-1-37-kvm:v0.9.0@sha256:03bea8826bb59ade1b9ec76d8cfb9e5ad4b985a496ab107773cdc81ed57bc8b4"}}
+    k8s: {source: {oci: "$IMAGE"}}
   configs: [{name: cluster}]
 ---
 apiVersion: fleet.chalkos.dev/v1alpha1
@@ -112,7 +111,7 @@ spec:
   replicas: 1
   values:
     memory: 3Gi
-    bootDisk: "docker://ghcr.io/chalkos-dev/chalkos-k8s/k8s-1-37-kvm-disk@sha256:a0daecc7430660a66f391b9885fb18f785b8572786017cd6b15916a49613ed75"
+    bootDisk: "docker://$BOOT_DISK"
 ---
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: Provision
@@ -123,4 +122,4 @@ spec:
   replicas: 1
   values:
     memory: 2Gi
-    bootDisk: "docker://ghcr.io/chalkos-dev/chalkos-k8s/k8s-1-37-kvm-disk@sha256:a0daecc7430660a66f391b9885fb18f785b8572786017cd6b15916a49613ed75"
+    bootDisk: "docker://$BOOT_DISK"
