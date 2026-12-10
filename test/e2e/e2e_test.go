@@ -293,11 +293,11 @@ func upgrade(t *testing.T, machines []string) {
 		var got []string
 		var errs []error
 		// Until the upgrade run starts, the Cluster's Progressing condition says why it does not,
-		// as when the run fails to start; without the countdown to its retry, which changes with
-		// each look.
+		// as when the run fails to start; without the time of its retry, which changes with each
+		// attempt.
 		if run == "" {
 			if p := meta.FindStatusCondition(c.Status.Conditions, v1.ConditionProgressing); p != nil {
-				msg, _, _ := strings.Cut(p.Message, "; the controller tries again in")
+				msg, _, _ := strings.Cut(p.Message, "; the controller tries again at")
 				errs = append(errs, fmt.Errorf("Cluster prod: no upgrade run yet: %s: %s", p.Reason, msg))
 			}
 		}

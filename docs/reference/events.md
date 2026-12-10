@@ -15,7 +15,7 @@ LAST SEEN   TYPE      REASON          OBJECT         MESSAGE
 3h          Normal    RunSucceeded    Cluster/site   run site-20261208-41 succeeded
 12m         Normal    RunStarted      Cluster/site   deliver of 2 nodes
 5m          Normal    RunStopped      Cluster/site   run site-20261208-42 stopped at a safe point (requested)
-2m          Normal    RunResumed      Cluster/site   resuming run site-20261208-42 (deliver) of 2 nodes
+2m          Normal    RunResumed      Cluster/site   resuming run site-20261208-42 (deliver) of 2 nodes, 1 done
 10s         Normal    RunSucceeded    Cluster/site   run site-20261208-42 succeeded
 ```
 

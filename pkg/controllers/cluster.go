@@ -451,7 +451,7 @@ func (r *ClusterReconciler) decide(ctx context.Context, c *v1.Cluster, dc *deliv
 	if err != nil {
 		return 0, err
 	}
-	s.Last = last
+	s.Last, s.Generation = last, now.Generation
 	if now.Status.Run != nil {
 		s.LastTarget = now.Status.Run.Target
 	}
@@ -540,7 +540,7 @@ func attemptOf(at time.Time, err error) *runs.Attempt {
 	if !errors.As(err, &failed) {
 		return nil
 	}
-	return &runs.Attempt{At: at, Err: failed.Error(), Degraded: errors.Is(err, engine.ErrDegraded)}
+	return &runs.Attempt{At: at, Err: failed.Error(), Generation: failed.generation, Degraded: errors.Is(err, engine.ErrDegraded)}
 }
 
 // bringUp reports whether the cluster's images declare a bootstrap the secrets store does not

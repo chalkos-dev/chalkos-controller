@@ -82,6 +82,8 @@ type Job struct {
 	Target string
 	// Resume is the unfinished run the job resumes; nil starts a new one.
 	Resume *engine.Record
+	// Generation is the Cluster's metadata.generation the job was decided from.
+	Generation int64
 }
 
 // State is what Decide decides from.
@@ -114,6 +116,8 @@ type State struct {
 	// Attempt is the controller's last start or resume of a run of the cluster that failed
 	// before the engine saved a record of it; nil without one.
 	Attempt *Attempt
+	// Generation is the Cluster's metadata.generation, which a change of its spec raises.
+	Generation int64
 	// Now is the time of the decision, and RetryAfter how long a failed, paused or fenced run, or
 	// a failed attempt, waits before it is tried again.
 	Now        time.Time
@@ -123,11 +127,14 @@ type State struct {
 // Attempt is a start or resume of a run that failed before the engine saved a record of it, such
 // as one the engine refused for the cluster's health, a resume refused because a node of the run
 // is not reached, or a plan that could not read the registry. The caller sets it from the error of
-// the last job it started; a record updated after At supersedes it.
+// the last job it started; a record updated after At, or a change of the Cluster's spec,
+// supersedes it.
 type Attempt struct {
 	// At is when the job ended, and Err its error.
 	At  time.Time
 	Err string
+	// Generation is the Job's: the Cluster's metadata.generation it was decided from.
+	Generation int64
 	// Degraded is set when the engine refused to start the run because the cluster's health was
 	// not OK.
 	Degraded bool
@@ -198,7 +205,8 @@ type Decision struct {
 //   - A delivery whose trial rolled back is not tried again until the target changes, and a run
 //     that succeeded starts no other of its target until each drifting node was read after it.
 //   - A run that failed to start, with no record newer, is not tried again until RetryAfter
-//     passed.
+//     passed or the Cluster's spec changed, as when the operator allows a disruption the run
+//     was refused for.
 //   - Otherwise a node that runs another image than its pool's starts an upgrade, else a node
 //     that runs another config than its desired one starts a delivery, else a cluster to bring up
 //     starts a bring-up alone. Only the unlocked nodes the controller reaches count, and only they
@@ -208,9 +216,10 @@ type Decision struct {
 //     holds, each node read after the last renewal ended.
 func Decide(s State) Decision {
 	d := decide(s)
-	if a := s.Attempt; d.Action == Start && a != nil && (s.Last == nil || !s.Last.Updated.After(a.At)) {
+	d.Job.Generation = s.Generation
+	if a := s.Attempt; d.Action == Start && a != nil && a.Generation == s.Generation && (s.Last == nil || !s.Last.Updated.After(a.At)) {
 		if wait := a.At.Add(s.RetryAfter).Sub(s.Now); wait > 0 {
-			return attemptWait(a, wait)
+			return attemptWait(a, s.Now, wait)
 		}
 	}
 	return d
@@ -279,7 +288,7 @@ func decide(s State) Decision {
 			}
 			if l.State == engine.Failed || l.State == engine.Paused || l.State == engine.FencedOut {
 				if wait := l.Updated.Add(s.RetryAfter).Sub(s.Now); wait > 0 {
-					return retryWait(l, wait)
+					return retryWait(l, s.Now, wait)
 				}
 			}
 			job.Kind, job.Resume = l.Kind, l
@@ -335,31 +344,37 @@ func due(s State) []string {
 	return out
 }
 
-// retryWait waits before the failed, paused or fenced run l is resumed; a run paused for its
-// cluster's health says so.
-func retryWait(l *engine.Record, wait time.Duration) Decision {
-	in := wait.Round(time.Second)
+// retryWait waits before the failed, paused or fenced run l is resumed, at now+wait; a run paused
+// for its cluster's health says so. The message names the time, which stays true until then.
+func retryWait(l *engine.Record, now time.Time, wait time.Duration) Decision {
+	at := retryAt(now, wait)
 	if l.State == engine.Paused && l.Reason == engine.PausedDegraded {
 		health := "is not OK"
 		if l.Health != nil {
 			health = "says " + l.Health.String()
 		}
 		return Decision{Action: Wait, After: wait, Reason: ReasonDegraded,
-			Message: fmt.Sprintf("run %s paused: the cluster's health %s; the controller resumes it in %s", l.ID, health, in)}
+			Message: fmt.Sprintf("run %s paused: the cluster's health %s; the controller resumes it at %s", l.ID, health, at)}
 	}
 	return Decision{Action: Wait, After: wait, Reason: ReasonRetryWait,
-		Message: fmt.Sprintf("run %s %s; the controller resumes it in %s", l.ID, strings.ToLower(string(l.State)), in)}
+		Message: fmt.Sprintf("run %s %s; the controller resumes it at %s", l.ID, strings.ToLower(string(l.State)), at)}
 }
 
-// attemptWait waits before the failed attempt a is tried again; one the cluster's health refused
-// says so.
-func attemptWait(a *Attempt, wait time.Duration) Decision {
+// attemptWait waits before the failed attempt a is tried again, at now+wait; one the cluster's
+// health refused says so.
+func attemptWait(a *Attempt, now time.Time, wait time.Duration) Decision {
 	reason, what := ReasonRetryWait, "the run failed to start"
 	if a.Degraded {
 		reason, what = ReasonDegraded, "the run did not start on a degraded cluster"
 	}
 	return Decision{Action: Wait, After: wait, Reason: reason,
-		Message: fmt.Sprintf("%s: %s; the controller tries again in %s", what, a.Err, wait.Round(time.Second))}
+		Message: fmt.Sprintf("%s: %s; the controller tries again at %s, or once the Cluster's spec changes", what, a.Err, retryAt(now, wait))}
+}
+
+// retryAt is the time now+wait, to the second in UTC, as a message names when the controller
+// tries again.
+func retryAt(now time.Time, wait time.Duration) string {
+	return now.Add(wait).UTC().Round(time.Second).Format(time.RFC3339)
 }
 
 // done reports whether the unfinished run l of the cluster's target has nothing left to do: no
