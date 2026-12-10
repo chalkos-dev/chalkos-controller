@@ -259,6 +259,9 @@ func upgrade(t *testing.T, machines []string) {
 
 	patch := client.MergeFrom(c.DeepCopy())
 	c.Spec.Images["k8s"] = v1.Image{Source: v1.ImageSource{OCI: image}}
+	// The cluster has one control plane, whose reboot takes etcd's quorum and the API down, which
+	// an upgrade refuses unless the rollout allows the disruption.
+	c.Spec.Rollout = &v1.Rollout{AllowDisruption: true}
 	if err := k8s.Patch(t.Context(), &c, patch); err != nil {
 		t.Fatal(err)
 	}
