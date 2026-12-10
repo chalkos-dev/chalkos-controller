@@ -154,9 +154,11 @@ without another change.
 
 ### The desired image
 
-The controller also reads the metadata of each pool's image from its registry, by the digest the
-Cluster's `status.images` [pins](pinned-images.md), and writes the image's root hash to the
-Machine's `status.os.desiredRootHash`. It reads each image once per reconcile, and works on up to
+The controller also reads the metadata of each pool's image, by the digest the Cluster's
+`status.images` [pins](pinned-images.md), and writes the image's root hash to the Machine's
+`status.os.desiredRootHash`. It reads the image as the node pulls it, through the `Mirror` and
+`Registry` documents of the node's config, as [Images in an air gap](#images-in-an-air-gap)
+describes. It reads each image once per reconcile, and works on up to
 `--machine-concurrency` Clusters at once, so a registry that does not answer holds up one Cluster.
 An image that cannot be read leaves `desiredRootHash` as it was, and the controller tries again
 every minute:
@@ -169,6 +171,58 @@ $ kubectl get cmach node1 -n fleet-site -o jsonpath='{.status.os.desiredRootHash
 When the controller cannot say which config a node should run, the Machine's `UpToDate` condition
 is `Unknown`, and its reason says why; [Conditions](../reference/conditions.md#uptodate) lists the
 reasons.
+
+### Images in an air gap
+
+A Cluster whose nodes reach no public registry keeps its images in a registry inside the air gap,
+such as the chalkos-k8s cluster registry. The Cluster names each image by its canonical reference
+and digest, `ghcr.io/example/node-metal@sha256:9c0e…`, and the nodes' config holds a `Mirror` for
+the image's registry and a `Registry` for the mirror's host:
+
+```yaml
+apiVersion: oci.chalkos.dev/v1alpha1
+kind: Mirror
+metadata: {name: ghcr}
+spec:
+  registry: ghcr.io
+  endpoints: ["https://[fdc8:a1b2:c3d4:ff::11]:5000/v2/ghcr.io"]
+---
+apiVersion: oci.chalkos.dev/v1alpha1
+kind: Registry
+metadata: {name: cp1-registry}
+spec:
+  host: "[fdc8:a1b2:c3d4:ff::11]:5000"
+  ca: cluster
+  clientCertificate: cluster
+```
+
+The controller reads through these documents as chalkd pulls through them: each endpoint of the
+`Mirror` in order, then the registry itself. For the controller, the two `cluster` values mean:
+
+| Field | The controller |
+| --- | --- |
+| `ca: cluster` | verifies the host by the Cluster's CAs from its secrets store, a new CA during a rotation too |
+| `clientCertificate: cluster` | presents an admin certificate of the Cluster's CA, which it issues from the store |
+
+A host whose `Registry` gives no password gets the credentials of the controller pod's docker
+config. A host that serves plain HTTP needs `insecure: true` in its `Registry`, for the controller
+as for chalkd.
+
+The controller reads an image with the documents of the node it installs or compares. To learn
+what an image declares for the [secrets store](#the-secrets-store), it reads with the documents of
+the first node whose pool runs the image; with no such node it reads from the registry alone. It
+looks up [tags](pinned-images.md) at the registry itself, never through a mirror, so a Cluster in
+an air gap names its images by digest.
+
+When every source fails, the error names each endpoint it passed over:
+
+```text
+$ kubectl get cluster core -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="SecretsReady")].message}'
+the image node-metal cannot be read: Get "https://ghcr.io/v2/": dial tcp: lookup ghcr.io: no such host, after the mirror https://[fdc8:a1b2:c3d4:ff::11]:5000/v2/ghcr.io: …
+```
+
+chalkos's [Registries and mirrors](https://chalkos.dev/operate/registries/#verify-a-registry-by-its-own-ca)
+describes the documents and what `cluster` means for chalkd and chalkctl.
 
 ## The secrets store
 
@@ -226,7 +280,8 @@ LAST SEEN   TYPE     REASON           OBJECT         MESSAGE
 5s          Normal   SecretsSynced    Cluster/core   synced the secrets store core-secrets: clusterToken generated, joinKey orphaned
 ```
 
-To read what an image declares, the controller reads the image from its registry. When it cannot,
+To read what an image declares, the controller reads the image, through the mirrors of
+[Images in an air gap](#images-in-an-air-gap) when the config names any. When it cannot,
 it still creates the store with its cluster CA and node issuer, and reads the image again every
 `--retry-interval`. The Cluster's `SecretsReady` condition gives the store's state;
 [Conditions](../reference/conditions.md#secretsready) lists its reasons:
