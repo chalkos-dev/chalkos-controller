@@ -312,8 +312,8 @@ The cluster's objects live in the namespace `prod`. Save them as one file.
 
 ### The documents every node gets
 
-MachineConfigs hold chalkos config documents as multi-document YAML, which the Cluster and the
-pools name in `files`. The cluster's documents are the chalkos-k8s `Cluster`, which names the API
+MachineConfigs hold lists of chalkos config documents, which the Cluster and the pools name in
+`configs`. The cluster's documents are the chalkos-k8s `Cluster`, which names the API
 server's endpoint by reference to the Endpoint `api` that the Provision `prod-api` makes, and
 pins every Kubernetes image by digest, and the `Flannel` document. The pools' documents make one
 pool control planes and the other workers:
@@ -323,47 +323,46 @@ apiVersion: fleet.chalkos.dev/v1alpha1
 kind: MachineConfig
 metadata: {name: cluster, namespace: prod}
 spec:
-  documents: |
-    apiVersion: k8s.chalkos.dev/v1alpha1
-    kind: Cluster
-    metadata: {name: default}
-    spec:
-      endpoint: {endpointRef: {name: api, port: apiserver}}
-      images:
-        apiServer: registry.k8s.io/kube-apiserver:v1.37.3@sha256:1a00343a748fe98faed757d719c4836465dfc63c96a6d3d07f2fc20397971773
-        controllerManager: registry.k8s.io/kube-controller-manager:v1.37.3@sha256:93a91189c9d78dff3143362a1e475a3edd04e8f01b91e621f23fdac3dea7cf8d
-        scheduler: registry.k8s.io/kube-scheduler:v1.37.3@sha256:baff652412202ea98dddc5caa2070800afb267374b3527b344105ae16689f933
-        proxy: registry.k8s.io/kube-proxy:v1.37.3@sha256:bc290f252d4d1dbfd92dbfc66acf2d1f5a83855a0f3e2656e2acb0128dcfcea2
-        etcd: registry.k8s.io/etcd:3.7.0-0@sha256:6ecefbe2510c4a30573a62a4d6dd175acf881ca67003fcd91849a16df7a724d5
-        coredns: registry.k8s.io/coredns/coredns:v1.14.6@sha256:900f9c109f7a33545d3c811516e8376df9019147b750f5ce3e254468769176ea
-        pause: registry.k8s.io/pause:3.10.2@sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4
-        flannel: ghcr.io/flannel-io/flannel:v0.28.9@sha256:708a2c9c1cfbfe529d1dbb249cb7113af117f3ed26b5e3e4c8ee015e10555204
-    ---
+  documents:
+    - apiVersion: k8s.chalkos.dev/v1alpha1
+      kind: Cluster
+      metadata: {name: default}
+      spec:
+        endpoint: {endpointRef: {name: api, port: apiserver}}
+        images:
+          apiServer: registry.k8s.io/kube-apiserver:v1.37.3@sha256:1a00343a748fe98faed757d719c4836465dfc63c96a6d3d07f2fc20397971773
+          controllerManager: registry.k8s.io/kube-controller-manager:v1.37.3@sha256:93a91189c9d78dff3143362a1e475a3edd04e8f01b91e621f23fdac3dea7cf8d
+          scheduler: registry.k8s.io/kube-scheduler:v1.37.3@sha256:baff652412202ea98dddc5caa2070800afb267374b3527b344105ae16689f933
+          proxy: registry.k8s.io/kube-proxy:v1.37.3@sha256:bc290f252d4d1dbfd92dbfc66acf2d1f5a83855a0f3e2656e2acb0128dcfcea2
+          etcd: registry.k8s.io/etcd:3.7.0-0@sha256:6ecefbe2510c4a30573a62a4d6dd175acf881ca67003fcd91849a16df7a724d5
+          coredns: registry.k8s.io/coredns/coredns:v1.14.6@sha256:900f9c109f7a33545d3c811516e8376df9019147b750f5ce3e254468769176ea
+          pause: registry.k8s.io/pause:3.10.2@sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4
+          flannel: ghcr.io/flannel-io/flannel:v0.28.9@sha256:708a2c9c1cfbfe529d1dbb249cb7113af117f3ed26b5e3e4c8ee015e10555204
     # VXLAN between the VMs' pod addresses; 1400 leaves room under kind's 1500.
-    apiVersion: k8s.chalkos.dev/v1alpha1
-    kind: Flannel
-    metadata: {name: default}
-    spec: {mtu: 1400}
+    - apiVersion: k8s.chalkos.dev/v1alpha1
+      kind: Flannel
+      metadata: {name: default}
+      spec: {mtu: 1400}
 ---
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: MachineConfig
 metadata: {name: control-plane, namespace: prod}
 spec:
-  documents: |
-    apiVersion: k8s.chalkos.dev/v1alpha1
-    kind: Node
-    metadata: {name: default}
-    spec: {type: controlplane}
+  documents:
+    - apiVersion: k8s.chalkos.dev/v1alpha1
+      kind: Node
+      metadata: {name: default}
+      spec: {type: controlplane}
 ---
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: MachineConfig
 metadata: {name: workers, namespace: prod}
 spec:
-  documents: |
-    apiVersion: k8s.chalkos.dev/v1alpha1
-    kind: Node
-    metadata: {name: default}
-    spec: {type: worker}
+  documents:
+    - apiVersion: k8s.chalkos.dev/v1alpha1
+      kind: Node
+      metadata: {name: default}
+      spec: {type: worker}
 ---
 ```
 
@@ -383,7 +382,7 @@ spec:
   flavor: k8s
   images:
     k8s: {source: {oci: "ghcr.io/chalkos-dev/chalkos-k8s/k8s-1-37-kvm:v0.10.0@sha256:ec7f2d5fdf04ce1209a7ac48d6567ed628ecadaec5945060ba04d2e4465480d4"}}
-  files: [{machineConfigRef: {name: cluster}}]
+  configs: [{name: cluster}]
   secrets:
     secretRef: {name: prod-secrets}
 ---
@@ -393,7 +392,7 @@ metadata: {name: control-plane, namespace: prod}
 spec:
   clusterRef: {name: prod}
   imageName: k8s
-  files: [{machineConfigRef: {name: control-plane}}]
+  configs: [{name: control-plane}]
   nodeTemplate:
     - apiVersion: storage.chalkos.dev/v1alpha1
       kind: SystemDisk
@@ -408,7 +407,7 @@ metadata: {name: workers, namespace: prod}
 spec:
   clusterRef: {name: prod}
   imageName: k8s
-  files: [{machineConfigRef: {name: workers}}]
+  configs: [{name: workers}]
   nodeTemplate:
     - apiVersion: storage.chalkos.dev/v1alpha1
       kind: SystemDisk

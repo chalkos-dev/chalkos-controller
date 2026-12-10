@@ -25,7 +25,7 @@ spec:
       openAPIV3Schema:
         description: |-
           MachineConfig holds config documents that a Cluster, MachinePool or Machine names in its
-          files.
+          configs.
         properties:
           apiVersion:
             description: |-
@@ -49,13 +49,39 @@ spec:
             properties:
               documents:
                 description: |-
-                  Documents are config documents as multi-document YAML, the same documents chalkctl reads
-                  from files. Secret values never go here: Secret documents name their sources.
-                minLength: 1
-                type: string
-            required:
-            - documents
+                  Documents are config documents. Secret documents name their values as kubernetes://
+                  sources here; chalkctl also reads inline values and local sources.
+                items:
+                  description: |-
+                    ConfigDocument is a config document of a MachineConfig or of a pool's nodeTemplate. The CRD
+                    requires apiVersion, kind and metadata and keeps every other field as written: chalkctl reads
+                    the document, so the API server checks neither its metadata nor its other fields.
+                  properties:
+                    apiVersion:
+                      description: APIVersion is the document's API version.
+                      minLength: 1
+                      type: string
+                    kind:
+                      description: Kind is the document's kind.
+                      minLength: 1
+                      type: string
+                    metadata:
+                      description: Metadata is the document's metadata, as written.
+                      type: object
+                      x-kubernetes-preserve-unknown-fields: true
+                  required:
+                  - apiVersion
+                  - kind
+                  - metadata
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                type: array
+                x-kubernetes-list-type: atomic
             type: object
+            x-kubernetes-validations:
+            - fieldPath: .documents
+              message: documents holds one config document at least
+              rule: has(self.documents) && size(self.documents) > 0
         required:
         - spec
         type: object

@@ -15,27 +15,27 @@ secrets store. [Machines](machines.md) describes how it reaches and installs the
 
 A namespace holds any number of Clusters. The controller builds each one from its own objects: the
 Cluster, the MachinePools and Machines whose `clusterRef` names it, and the MachineConfigs that
-their `files` name. It turns each object into the document that chalkctl would read from a file:
+their `configs` name. It turns each object into the document that chalkctl would read from a file:
 
 - `paused` and `fingerprint` are left out, as only the controller reads them.
-- Each `files` entry `{machineConfigRef: {name: site}}` becomes the name `MachineConfig/site`. The
-  controller reads that name as one config file, which holds the MachineConfig's
-  `spec.documents`.
+- Each `configs` entry `{name: site}` names the MachineConfig `site` of the namespace, as it names a
+  MachineConfig of the cluster files in chalkctl. The node gets the MachineConfig's
+  `spec.documents`, labelled `MachineConfig/site` in messages.
 - A Machine that a pool created from its inline `machines` is left out, as the pool's entry
   declares it already.
 
 Every MachinePool and every Machine names its Cluster in `clusterRef`. A Machine's `clusterRef`
 cannot change once the Machine exists, and it must name the same Cluster as its pool's.
 
-Messages name each object as `Kind/name`, where chalkctl names a file. A `files` entry whose
-MachineConfig does not exist fails that node's config:
+Messages name each object as `Kind/name`, where chalkctl names a file. An error of the cluster,
+such as a `configs` entry whose MachineConfig does not exist or a pool whose `imageName` the
+Cluster's `images` do not define, turns that Cluster `Ready=False` with reason `BuildFailed` and the
+error as the message:
 
 ```text
-node node2: MachineConfig/node2 names no MachineConfig
+Cluster/core: Cluster core: configs[0] names the MachineConfig core-registry, which does not exist
 ```
 
-An error of the cluster as a whole, such as a pool whose `imageName` the Cluster's `images` do not
-define, turns that Cluster `Ready=False` with reason `BuildFailed` and the error as the message.
 The other Clusters of the namespace are not affected:
 
 ```text
@@ -133,12 +133,12 @@ apiVersion: fleet.chalkos.dev/v1alpha1
 kind: MachineConfig
 metadata: {name: bgp, namespace: fleet-site}
 spec:
-  documents: |
-    apiVersion: chalkos.dev/v1alpha1
-    kind: Secret
-    metadata: {name: bgp}
-    spec:
-      sources: {password: kubernetes://site-bgp/password}
+  documents:
+    - apiVersion: chalkos.dev/v1alpha1
+      kind: Secret
+      metadata: {name: bgp}
+      spec:
+        sources: {password: kubernetes://site-bgp/password}
 ---
 apiVersion: v1
 kind: Secret

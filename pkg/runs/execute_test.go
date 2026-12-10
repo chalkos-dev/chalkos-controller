@@ -213,14 +213,14 @@ func upgradeLab(t *testing.T, docs string, secrets *clustersecrets.Secrets) (run
 	meta := func(name string) metav1.ObjectMeta { return metav1.ObjectMeta{Name: name, Namespace: "fleet"} }
 	objs := kube.Objects{
 		Cluster: v1.Cluster{ObjectMeta: meta("lab"), Spec: v1.ClusterSpec{
-			Images: map[string]v1.Image{"img": {Source: v1.ImageSource{OCI: tag}}},
-			Files:  []v1.File{{MachineConfigRef: v1.LocalRef{Name: "sys"}}},
+			Images:  map[string]v1.Image{"img": {Source: v1.ImageSource{OCI: tag}}},
+			Configs: []v1.ConfigRef{{Name: "sys"}},
 		}},
 		MachinePools: []v1.MachinePool{{ObjectMeta: meta("p"), Spec: v1.MachinePoolSpec{
 			ClusterRef: v1.LocalRef{Name: "lab"}, ImageName: "img",
 			Machines: map[string]v1.MachineSettings{"n1": {Address: "10.0.0.1"}, "n2": {Address: "10.0.0.2"}},
 		}}},
-		MachineConfigs: []v1.MachineConfig{{ObjectMeta: meta("sys"), Spec: v1.MachineConfigSpec{Documents: docs + "---\n" + nodetest.InsecureRegistry(tag)}}},
+		MachineConfigs: []v1.MachineConfig{{ObjectMeta: meta("sys"), Spec: v1.MachineConfigSpec{Documents: nodetest.Documents(docs + "---\n" + nodetest.InsecureRegistry(tag))}}},
 	}
 	fc, err := objs.Build(t.Context(), fleet.Options{})
 	if err != nil {

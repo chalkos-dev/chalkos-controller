@@ -68,30 +68,34 @@ spec:
                 x-kubernetes-validations:
                 - message: clusterRef is immutable
                   rule: self == oldSelf
-              files:
+              configs:
                 description: |-
-                  Files are config documents every machine of the pool gets, after its cluster's and before
+                  Configs are MachineConfigs every machine of the pool gets, after its cluster's and before
                   its own.
                 items:
                   description: |-
-                    File is a source of config documents. chalkctl takes a path or glob there; the controller takes
-                    a MachineConfig.
+                    ConfigRef names a MachineConfig of the namespace, or of the cluster files, whose documents a
+                    cluster, pool or machine gets.
                   properties:
-                    machineConfigRef:
-                      description: MachineConfigRef names the MachineConfig that holds
-                        the documents.
-                      properties:
-                        name:
-                          description: Name of the object.
-                          minLength: 1
-                          type: string
-                      required:
-                      - name
-                      type: object
+                    name:
+                      description: Name of the MachineConfig.
+                      minLength: 1
+                      type: string
                   required:
-                  - machineConfigRef
+                  - name
                   type: object
                 type: array
+              files:
+                description: |-
+                  Files are config files every machine of the pool gets after Configs: paths and globs
+                  relative to the file that declares the pool. chalkctl reads them; the API server refuses
+                  them, and chalkctl cluster import turns each into a MachineConfig.
+                items:
+                  type: string
+                type: array
+                x-kubernetes-validations:
+                - message: files is resolved by chalkctl; use chalkctl cluster import
+                  rule: "false"
               imageName:
                 description: ImageName is the image the pool's machines run, of its
                   Cluster's images.
@@ -107,6 +111,23 @@ spec:
                         host or host:port. Empty until known.'
                       minLength: 1
                       type: string
+                    configs:
+                      description: |-
+                        Configs are the machine's own MachineConfigs, which it gets after its cluster's and its
+                        pool's.
+                      items:
+                        description: |-
+                          ConfigRef names a MachineConfig of the namespace, or of the cluster files, whose documents a
+                          cluster, pool or machine gets.
+                        properties:
+                          name:
+                            description: Name of the MachineConfig.
+                            minLength: 1
+                            type: string
+                        required:
+                        - name
+                        type: object
+                      type: array
                     facts:
                       description: |-
                         Facts are values about the machine that its pool's nodeTemplate reads as
@@ -114,28 +135,17 @@ spec:
                       type: object
                       x-kubernetes-preserve-unknown-fields: true
                     files:
-                      description: Files are the machine's own config documents, which
-                        it gets last.
+                      description: |-
+                        Files are the machine's own config files, which it gets after Configs: paths and globs
+                        relative to the file that declares the machine. chalkctl reads them; the API server refuses
+                        them, and chalkctl cluster import turns each into a MachineConfig.
                       items:
-                        description: |-
-                          File is a source of config documents. chalkctl takes a path or glob there; the controller takes
-                          a MachineConfig.
-                        properties:
-                          machineConfigRef:
-                            description: MachineConfigRef names the MachineConfig
-                              that holds the documents.
-                            properties:
-                              name:
-                                description: Name of the object.
-                                minLength: 1
-                                type: string
-                            required:
-                            - name
-                            type: object
-                        required:
-                        - machineConfigRef
-                        type: object
+                        type: string
                       type: array
+                      x-kubernetes-validations:
+                      - message: files is resolved by chalkctl; use chalkctl cluster
+                          import
+                        rule: "false"
                     fingerprint:
                       description: |-
                         Fingerprint is the fingerprint of the certificate the node presents in maintenance mode,
@@ -167,9 +177,9 @@ spec:
                   spec.address, spec.facts and spec.locked.
                 items:
                   description: |-
-                    TemplateDocument is a config document of a pool's nodeTemplate. The CRD requires apiVersion,
-                    kind and metadata and keeps every field as written: chalkctl renders the document, so the API
-                    server checks neither its metadata nor its other fields.
+                    ConfigDocument is a config document of a MachineConfig or of a pool's nodeTemplate. The CRD
+                    requires apiVersion, kind and metadata and keeps every other field as written: chalkctl reads
+                    the document, so the API server checks neither its metadata nor its other fields.
                   properties:
                     apiVersion:
                       description: APIVersion is the document's API version.

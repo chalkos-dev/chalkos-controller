@@ -12,12 +12,23 @@ own, such as `paused`. Operation is the controller's own: a one-off request on a
 rotation, that chalkctl makes with a command. ProvisionClass and Provision are the controller's too:
 they make the infrastructure of machines and load balancers.
 
-Three things differ, because the controller reads nothing from local files:
+The controller reads nothing from local files, so the API server refuses the fields that name
+them. `chalkctl cluster import` turns a cluster that uses them into objects:
 
-- `files` takes `{machineConfigRef: {name: …}}` entries, each naming a MachineConfig in the same
-  namespace, where chalkctl takes file paths.
-- An image source is `oci` alone; chalkctl also takes an image build's `directory`.
-- `secrets` is `secretRef` alone; chalkctl also takes a secrets `file`.
+| Field | chalkctl | Controller |
+|---|---|---|
+| `configs: [{name: …}]` | MachineConfigs of the cluster files | MachineConfigs of the namespace |
+| `files: [paths]` | config files, relative to the declaring file | refused |
+| `images.*.source.directory` | an image build's directory | refused: name the image's `oci` reference |
+| `secrets.file` | a secrets file | refused: name a Secret in `secretRef` |
+| `bootstrapClients[].file` | a PEM file of a bootstrap client | refused: name a `kubernetes.io/tls` Secret in `secretRef` |
+
+The API server's message names the field and what to do instead:
+
+```text
+$ kubectl apply -f pool.yaml
+The MachinePool "prod-workers" is invalid: spec.files: Invalid value: files is resolved by chalkctl; use chalkctl cluster import
+```
 
 A namespace holds any number of Clusters. Each MachinePool and each Machine names its Cluster in
 `clusterRef`, and the controller manages each Cluster on its own. The CRDs are in `config/crd/`,
@@ -28,7 +39,7 @@ and the [API reference](../reference/api.md) lists every field of each kind.
 | Cluster | the flavor, the image catalogue, the documents its nodes get, where its secrets are, run defaults | members, pinned images, trust, last run, conditions |
 | MachinePool | the image and documents of part of a cluster, a per-node template, inline machines | conditions |
 | Machine | one node: its cluster, pool, address, facts and own documents | phase, OS, config versions, place in a run, conditions |
-| MachineConfig | config documents as multi-document YAML | none |
+| MachineConfig | a list of config documents | none |
 | Operation | one request on one cluster: a rotation, a change of the revocation lists, a removal, a renewal or a flavor operation | phase, what it did, conditions |
 | Endpoint | an address of a cluster, such as its load balancer's, which its nodes get as an Endpoint document | none |
 | ProvisionClass | the values a Provision may set and the resource graph that makes its objects; cluster-scoped | whether the graph compiles, whether the controller may make its objects, the kinds it makes |
@@ -52,8 +63,8 @@ spec:
   flavor: k8s
   images:
     k8s-metal: {source: {oci: registry.site.local/chalkos/k8s-metal@sha256:4c…}}
-  files:
-    - machineConfigRef: {name: prod-cluster}
+  configs:
+    - {name: prod-cluster}
   secrets:
     secretRef: {name: prod-secrets}
   rollout: {maxUnavailable: 1, trial: 10m}
@@ -88,8 +99,8 @@ metadata: {name: prod-workers, namespace: fleet-site}
 spec:
   clusterRef: {name: prod}
   imageName: k8s-metal
-  files:
-    - machineConfigRef: {name: prod-workers}
+  configs:
+    - {name: prod-workers}
   rollout: {maxUnavailable: 2}
   nodeTemplate:
     - apiVersion: storage.chalkos.dev/v1alpha1
@@ -164,10 +175,13 @@ prod-workers-7xk2p   prod      prod-workers   10.244.3.17   Running   True      
 
 ## MachineConfig
 
-A MachineConfig holds config documents as multi-document YAML, the same text chalkctl reads from a
-file. A Cluster, MachinePool or Machine names it in `files`. Secret values never go in a
-MachineConfig: Secret documents name their sources, such as `kubernetes://<secret>/<key>` for a
-key of a Kubernetes Secret in the same namespace.
+A MachineConfig holds a list of config documents, the same documents chalkctl reads from a config
+file. A Cluster, MachinePool or Machine names it in `configs`. A node gets the MachineConfigs of its
+Cluster first, then its pool's, then its machine's, then the pool's `nodeTemplate`; a MachineConfig
+named twice counts once, where it comes first. `documents` holds one document at least, and each
+document needs `apiVersion`, `kind` and `metadata`; the API server keeps every other field as
+written. Secret values never go in a MachineConfig: Secret documents name their sources, such as
+`kubernetes://<secret>/<key>` for a key of a Kubernetes Secret in the same namespace.
 [Secret values from Kubernetes Secrets](clusters.md#secret-values-from-kubernetes-secrets) says how
 the controller resolves them.
 
@@ -176,11 +190,11 @@ apiVersion: fleet.chalkos.dev/v1alpha1
 kind: MachineConfig
 metadata: {name: prod-cluster, namespace: fleet-site}
 spec:
-  documents: |
-    apiVersion: chalkos.dev/v1alpha1
-    kind: Endpoint
-    metadata: {name: issuers}
-    spec: {addresses: [10.0.0.11, 10.0.0.12, 10.0.0.13]}
+  documents:
+    - apiVersion: chalkos.dev/v1alpha1
+      kind: Endpoint
+      metadata: {name: issuers}
+      spec: {addresses: [10.0.0.11, 10.0.0.12, 10.0.0.13]}
 ```
 
 ## Operation

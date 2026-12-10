@@ -72,10 +72,10 @@ func TestMain(m *testing.M) {
 
 func raw(s string) *apiextensionsv1.JSON { return &apiextensionsv1.JSON{Raw: []byte(s)} }
 
-// doc is a nodeTemplate document from its JSON.
-func doc(t *testing.T, s string) v1.TemplateDocument {
+// doc is a config document from its JSON.
+func doc(t *testing.T, s string) v1.ConfigDocument {
 	t.Helper()
-	var d v1.TemplateDocument
+	var d v1.ConfigDocument
 	if err := json.Unmarshal([]byte(s), &d); err != nil {
 		t.Fatal(err)
 	}
@@ -109,8 +109,8 @@ func TestClusterRoundTrips(t *testing.T) {
 			Images: map[string]v1.Image{
 				"node-metal": {Source: v1.ImageSource{OCI: "registry.site.local/chalkos/node-metal@sha256:00"}},
 			},
-			Files:          []v1.File{{MachineConfigRef: v1.LocalRef{Name: "prod-cluster"}}},
-			Secrets:        &v1.SecretsSource{SecretRef: v1.LocalRef{Name: "prod-secrets"}},
+			Configs:        []v1.ConfigRef{{Name: "prod-cluster"}},
+			Secrets:        &v1.SecretsSource{SecretRef: &v1.LocalRef{Name: "prod-secrets"}},
 			Rollout:        &v1.Rollout{MaxUnavailable: 1, StopOnFailure: &stop, Trial: "10m"},
 			RotationPolicy: &v1.RotationPolicy{Auto: true},
 			Paused:         true,
@@ -144,9 +144,9 @@ func TestMachinePoolRoundTrips(t *testing.T) {
 		Spec: v1.MachinePoolSpec{
 			ClusterRef: v1.LocalRef{Name: "prod"},
 			ImageName:  "k8s-kvm",
-			Files:      []v1.File{{MachineConfigRef: v1.LocalRef{Name: "prod-workers"}}},
+			Configs:    []v1.ConfigRef{{Name: "prod-workers"}},
 			Rollout:    &v1.Rollout{MaxUnavailable: 2},
-			NodeTemplate: []v1.TemplateDocument{doc(t, `{"apiVersion":"storage.chalkos.dev/v1alpha1","kind":"SystemDisk",`+
+			NodeTemplate: []v1.ConfigDocument{doc(t, `{"apiVersion":"storage.chalkos.dev/v1alpha1","kind":"SystemDisk",`+
 				`"metadata":{"name":"system"},"spec":{"disk":{"path":"${machine.spec.facts.rootDisk}"}}}`),
 				// Names may hold any text, and metadata any fields: chalkctl renders them, and the
 				// API server keeps them as written.
@@ -186,7 +186,7 @@ func TestMachineRoundTrips(t *testing.T) {
 			MachineSettings: v1.MachineSettings{
 				Address: "10.244.3.17",
 				Facts:   raw(`{"rootDisk":"/dev/vda","disks":["/dev/vdb","/dev/vdc"],"gpu":{"count":2}}`),
-				Files:   []v1.File{{MachineConfigRef: v1.LocalRef{Name: "prod-workers-7xk2p"}}},
+				Configs: []v1.ConfigRef{{Name: "prod-workers-7xk2p"}},
 			},
 		},
 	}
@@ -221,8 +221,10 @@ func TestMachineRoundTrips(t *testing.T) {
 func TestMachineConfigRoundTrips(t *testing.T) {
 	c := &v1.MachineConfig{
 		ObjectMeta: meta("prod-cluster"),
-		Spec: v1.MachineConfigSpec{Documents: "apiVersion: chalkos.dev/v1alpha1\nkind: Endpoint\nmetadata: {name: api}\n" +
-			"---\napiVersion: chalkos.dev/v1alpha1\nkind: Node\nmetadata: {name: default}\n"},
+		Spec: v1.MachineConfigSpec{Documents: []v1.ConfigDocument{
+			doc(t, `{"apiVersion":"chalkos.dev/v1alpha1","kind":"Endpoint","metadata":{"name":"api"},"spec":{"addresses":["10.0.0.1"]}}`),
+			doc(t, `{"apiVersion":"chalkos.dev/v1alpha1","kind":"Node","metadata":{"name":"default"}}`),
+		}},
 	}
 	roundTrip(t, c, &v1.MachineConfig{}, func(o client.Object) any { return o.(*v1.MachineConfig).Spec })
 }
@@ -241,26 +243,21 @@ func TestValidationRefuses(t *testing.T) {
 		obj  client.Object
 		want string
 	}{
-		{"a name with upper case", &v1.MachineConfig{ObjectMeta: meta("Bad_Name"), Spec: v1.MachineConfigSpec{Documents: "x"}}, "metadata.name"},
+		{"a name with upper case", &v1.MachineConfig{ObjectMeta: meta("Bad_Name"), Spec: v1.MachineConfigSpec{Documents: []v1.ConfigDocument{
+			doc(t, `{"apiVersion":"chalkos.dev/v1alpha1","kind":"Node","metadata":{"name":"default"}}`)}}}, "metadata.name"},
 		{"a pool without imageName", pool(func(p *v1.MachinePool) { p.Spec.ImageName = "" }), "spec.imageName"},
 		{"a pool without clusterRef", pool(func(p *v1.MachinePool) { p.Spec.ClusterRef.Name = "" }), "spec.clusterRef.name"},
 		{"a bad machine name", pool(func(p *v1.MachinePool) {
 			p.Spec.Machines = map[string]v1.MachineSettings{"Node_1": {}}
 		}), "machine names"},
 		{"a template document without kind", pool(func(p *v1.MachinePool) {
-			p.Spec.NodeTemplate = []v1.TemplateDocument{doc(t, `{"apiVersion":"chalkos.dev/v1alpha1","metadata":{"name":"x"}}`)}
+			p.Spec.NodeTemplate = []v1.ConfigDocument{doc(t, `{"apiVersion":"chalkos.dev/v1alpha1","metadata":{"name":"x"}}`)}
 		}), "spec.nodeTemplate[0].kind"},
 		{"a template document without metadata", pool(func(p *v1.MachinePool) {
-			p.Spec.NodeTemplate = []v1.TemplateDocument{doc(t, `{"apiVersion":"chalkos.dev/v1alpha1","kind":"Node"}`)}
+			p.Spec.NodeTemplate = []v1.ConfigDocument{doc(t, `{"apiVersion":"chalkos.dev/v1alpha1","kind":"Node"}`)}
 		}), "spec.nodeTemplate[0].metadata"},
 		{"a machine without poolRef", &v1.Machine{ObjectMeta: meta("m"), Spec: v1.MachineSpec{ClusterRef: v1.LocalRef{Name: "prod"}}}, "spec.poolRef.name"},
 		{"a machine without clusterRef", &v1.Machine{ObjectMeta: meta("m"), Spec: v1.MachineSpec{PoolRef: v1.LocalRef{Name: "pool"}}}, "spec.clusterRef.name"},
-		{"a MachineConfig without documents", &v1.MachineConfig{ObjectMeta: meta("empty")}, "spec.documents"},
-		{"an image without a reference", &v1.Cluster{ObjectMeta: meta("noref"), Spec: v1.ClusterSpec{Images: map[string]v1.Image{
-			"a": {},
-		}}}, "spec.images.a.source.oci"},
-		{"secrets without a Secret", &v1.Cluster{ObjectMeta: meta("secrets"), Spec: v1.ClusterSpec{Secrets: &v1.SecretsSource{}}},
-			"spec.secrets.secretRef.name"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := k8sClient.Create(context.Background(), tc.obj)
@@ -360,4 +357,66 @@ func TestEndpointAddressesAreIPs(t *testing.T) {
 func TestProvisionClassRules(t *testing.T) {
 	refused(t, &api.ProvisionClass{ObjectMeta: metav1.ObjectMeta{Name: "bad"}, Spec: api.ProvisionClassSpec{
 		Resources: []api.ProvisionResource{{ID: "a"}}}}, "exactly one of template and externalRef")
+}
+
+// The API server refuses what only chalkctl reads, an image without a source and a MachineConfig
+// without documents, each with one cause: its message at its field, after the value when the
+// field is a string.
+func TestCELRefusals(t *testing.T) {
+	cluster := func(name string, mut func(*v1.ClusterSpec)) client.Object {
+		c := &v1.Cluster{ObjectMeta: meta(name)}
+		mut(&c.Spec)
+		return c
+	}
+	const chalkctlFile = "file is read by chalkctl; use chalkctl cluster import, which moves "
+	for _, tc := range []struct {
+		name         string
+		obj          client.Object
+		field, cause string
+	}{
+		{"files of a cluster", cluster("files", func(s *v1.ClusterSpec) { s.Files = []string{"cluster/*.yaml"} }),
+			"spec.files", "files is resolved by chalkctl; use chalkctl cluster import"},
+		{"files of a pool", &v1.MachinePool{ObjectMeta: meta("files"), Spec: v1.MachinePoolSpec{
+			ClusterRef: v1.LocalRef{Name: "prod"}, ImageName: "node-metal", Files: []string{"pool.yaml"}}},
+			"spec.files", "files is resolved by chalkctl; use chalkctl cluster import"},
+		{"files of a pool's machine", &v1.MachinePool{ObjectMeta: meta("machine-files"), Spec: v1.MachinePoolSpec{
+			ClusterRef: v1.LocalRef{Name: "prod"}, ImageName: "node-metal",
+			Machines: map[string]v1.MachineSettings{"node1": {Files: []string{"nodes/node1.yaml"}}}}},
+			"spec.machines[node1].files", "files is resolved by chalkctl; use chalkctl cluster import"},
+		{"files of a Machine", &v1.Machine{ObjectMeta: meta("files"), Spec: v1.MachineSpec{
+			ClusterRef: v1.LocalRef{Name: "prod"}, PoolRef: v1.LocalRef{Name: "pool"},
+			MachineSettings: v1.MachineSettings{Files: []string{"node.yaml"}}}},
+			"spec.files", "files is resolved by chalkctl; use chalkctl cluster import"},
+		{"an image directory", cluster("directory", func(s *v1.ClusterSpec) {
+			s.Images = map[string]v1.Image{"a": {Source: v1.ImageSource{Directory: "images/a"}}}
+		}), "spec.images[a].source.directory", `"images/a": directory is read by chalkctl; push the image with chalkbuild push and name its oci reference`},
+		{"an image without a source", cluster("nosource", func(s *v1.ClusterSpec) {
+			s.Images = map[string]v1.Image{"a": {}}
+		}), "spec.images[a].source", "oci names the image's reference in a registry"},
+		{"a secrets file", cluster("secrets-file", func(s *v1.ClusterSpec) {
+			s.Secrets = &v1.SecretsSource{File: &v1.SecretsFile{Path: "secrets.yaml"}}
+		}), "spec.secrets.file", chalkctlFile + "the secrets file into a Secret"},
+		{"a bootstrap client file", cluster("bootstrap-file", func(s *v1.ClusterSpec) {
+			s.BootstrapClients = []v1.BootstrapClient{{File: &v1.BootstrapClientFile{Path: "client.pem"}}}
+		}), "spec.bootstrapClients[0].file", chalkctlFile + "it into a kubernetes.io/tls Secret"},
+		{"a MachineConfig without documents", &v1.MachineConfig{ObjectMeta: meta("empty")},
+			"spec.documents", "documents holds one config document at least"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := k8sClient.Create(context.Background(), tc.obj)
+			if err == nil {
+				_ = k8sClient.Delete(context.Background(), tc.obj)
+				t.Fatal("the API server took it")
+			}
+			var status apierrors.APIStatus
+			if !errors.As(err, &status) || !apierrors.IsInvalid(err) || status.Status().Details == nil {
+				t.Fatalf("got %v, want an invalid error", err)
+			}
+			causes := status.Status().Details.Causes
+			want := metav1.StatusCause{Type: metav1.CauseTypeFieldValueInvalid, Field: tc.field, Message: "Invalid value: " + tc.cause}
+			if len(causes) != 1 || causes[0] != want {
+				t.Fatalf("causes %+v, want [%+v]", causes, want)
+			}
+		})
+	}
 }

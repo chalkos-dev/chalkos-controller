@@ -42,7 +42,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `file` _[BootstrapClientFile](#bootstrapclientfile)_ | File is a PEM file of the certificate and its key, relative to the file that declares the<br />Cluster, as chalkbuild bootstrap-ca client writes it. |  | Optional: \{\} <br /> |
+| `file` _[BootstrapClientFile](#bootstrapclientfile)_ | File is a PEM file of the certificate and its key, relative to the file that declares the<br />Cluster, as chalkbuild bootstrap-ca client writes it. chalkctl reads it; the API server<br />refuses it. |  | Optional: \{\} <br /> |
 | `secretRef` _[LocalRef](#localref)_ | SecretRef names a kubernetes.io/tls Secret of the namespace that holds the certificate and<br />its key. |  | Optional: \{\} <br /> |
 
 
@@ -169,7 +169,8 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `flavor` _string_ | Flavor is the flavor every image of the cluster carries; left out for images without one. |  | Pattern: `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$` <br />Optional: \{\} <br /> |
 | `images` _object (keys:string, values:[Image](#image))_ | Images are the images the cluster's nodes run, by name, which its pools name in imageName. |  | Optional: \{\} <br /> |
-| `files` _[File](#file) array_ | Files are config documents every node of the cluster gets, before its pool's and its own. |  | Optional: \{\} <br /> |
+| `configs` _[ConfigRef](#configref) array_ | Configs are MachineConfigs every node of the cluster gets, before its pool's and its own. |  | Optional: \{\} <br /> |
+| `files` _string array_ | Files are config files every node of the cluster gets after Configs: paths and globs<br />relative to the file that declares the Cluster. chalkctl reads them; the API server refuses<br />them, and chalkctl cluster import turns each into a MachineConfig. |  | Optional: \{\} <br /> |
 | `secrets` _[SecretsSource](#secretssource)_ | Secrets is where the cluster's secrets are. Without it the controller keeps them in a Secret<br />it creates, named <cluster>-secrets. |  | Optional: \{\} <br /> |
 | `bootstrapClients` _[BootstrapClient](#bootstrapclient) array_ | BootstrapClients are what an install presents to a machine whose image carries a Bootstrap<br />CA: the first of them that CA issued, else the cluster's admin certificate. The controller<br />reads the Secrets; chalkctl reads the files of the same documents. |  | Optional: \{\} <br /> |
 | `rollout` _[Rollout](#rollout)_ | Rollout are the defaults of the cluster's runs, which a pool narrows. |  | Optional: \{\} <br /> |
@@ -219,6 +220,47 @@ _Appears in:_
 | `pending` _[PendingRevocation](#pendingrevocation) array_ | Pending are the revocations the cluster's flavor has not taken yet. |  | Optional: \{\} <br /> |
 | `rotation` _[RecordedRotation](#recordedrotation)_ | Rotation is the rotation the store records, if one runs. |  | Optional: \{\} <br /> |
 | `expiries` _[CAExpiry](#caexpiry) array_ | Expiries are when the CAs that issue now expire, and from when their rotation is due. |  | Optional: \{\} <br /> |
+
+
+#### ConfigDocument
+
+
+
+ConfigDocument is a config document of a MachineConfig or of a pool's nodeTemplate. The CRD
+requires apiVersion, kind and metadata and keeps every other field as written: chalkctl reads
+the document, so the API server checks neither its metadata nor its other fields.
+
+
+
+_Appears in:_
+- [MachineConfigSpec](#machineconfigspec)
+- [MachinePoolSpec](#machinepoolspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `apiVersion` _string_ | APIVersion is the document's API version. |  | MinLength: 1 <br /> |
+| `kind` _string_ | Kind is the document's kind. |  | MinLength: 1 <br /> |
+| `metadata` _[JSON](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#json-v1-apiextensions-k8s-io)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  | Type: object <br /> |
+
+
+#### ConfigRef
+
+
+
+ConfigRef names a MachineConfig of the namespace, or of the cluster files, whose documents a
+cluster, pool or machine gets.
+
+
+
+_Appears in:_
+- [ClusterSpec](#clusterspec)
+- [MachinePoolSpec](#machinepoolspec)
+- [MachineSettings](#machinesettings)
+- [MachineSpec](#machinespec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ | Name of the MachineConfig. |  | MinLength: 1 <br /> |
 
 
 #### Endpoint
@@ -315,26 +357,6 @@ _Appears in:_
 | `selector` _[LabelSelector](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#labelselector-v1-meta)_ | Selector selects objects by their labels. |  | Optional: \{\} <br /> |
 
 
-#### File
-
-
-
-File is a source of config documents. chalkctl takes a path or glob there; the controller takes
-a MachineConfig.
-
-
-
-_Appears in:_
-- [ClusterSpec](#clusterspec)
-- [MachinePoolSpec](#machinepoolspec)
-- [MachineSettings](#machinesettings)
-- [MachineSpec](#machinespec)
-
-| Field | Description | Default | Validation |
-| --- | --- | --- | --- |
-| `machineConfigRef` _[LocalRef](#localref)_ | MachineConfigRef names the MachineConfig that holds the documents. |  |  |
-
-
 #### Image
 
 
@@ -365,7 +387,8 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `oci` _string_ | OCI is the image's reference in an OCI registry, with a tag or a digest, such as<br />ghcr.io/example/node-metal:v1. |  | MinLength: 1 <br /> |
+| `directory` _string_ | Directory is an image build's directory, relative to the file that declares the Cluster.<br />chalkctl reads it; the API server refuses it. |  | Optional: \{\} <br /> |
+| `oci` _string_ | OCI is the image's reference in an OCI registry, with a tag or a digest, such as<br />ghcr.io/example/node-metal:v1. |  | MinLength: 1 <br />Optional: \{\} <br /> |
 
 
 #### LocalRef
@@ -379,7 +402,6 @@ LocalRef names an object of the same namespace.
 _Appears in:_
 - [BootstrapClient](#bootstrapclient)
 - [EndpointSpec](#endpointspec)
-- [File](#file)
 - [MachinePoolSpec](#machinepoolspec)
 - [MachineSpec](#machinespec)
 - [OperationOutput](#operationoutput)
@@ -419,7 +441,7 @@ owns such a Machine, and the controller keeps it in line with the entry.
 
 
 MachineConfig holds config documents that a Cluster, MachinePool or Machine names in its
-files.
+configs.
 
 
 
@@ -446,7 +468,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `documents` _string_ | Documents are config documents as multi-document YAML, the same documents chalkctl reads<br />from files. Secret values never go here: Secret documents name their sources. |  | MinLength: 1 <br /> |
+| `documents` _[ConfigDocument](#configdocument) array_ | Documents are config documents. Secret documents name their values as kubernetes://<br />sources here; chalkctl also reads inline values and local sources. |  | Optional: \{\} <br /> |
 
 
 #### MachineConfigVersions
@@ -549,9 +571,10 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `clusterRef` _[LocalRef](#localref)_ | ClusterRef names the cluster the pool's machines belong to. It is immutable, as the<br />clusterRef of the pool's Machines is. |  |  |
 | `imageName` _string_ | ImageName is the image the pool's machines run, of its Cluster's images. |  | Pattern: `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$` <br /> |
-| `files` _[File](#file) array_ | Files are config documents every machine of the pool gets, after its cluster's and before<br />its own. |  | Optional: \{\} <br /> |
+| `configs` _[ConfigRef](#configref) array_ | Configs are MachineConfigs every machine of the pool gets, after its cluster's and before<br />its own. |  | Optional: \{\} <br /> |
+| `files` _string array_ | Files are config files every machine of the pool gets after Configs: paths and globs<br />relative to the file that declares the pool. chalkctl reads them; the API server refuses<br />them, and chalkctl cluster import turns each into a MachineConfig. |  | Optional: \{\} <br /> |
 | `rollout` _[Rollout](#rollout)_ | Rollout are defaults of runs over the pool's machines, which narrow the cluster's. |  | Optional: \{\} <br /> |
-| `nodeTemplate` _[TemplateDocument](#templatedocument) array_ | NodeTemplate are config documents rendered for each machine of the pool. A string that is<br />exactly $\{expr\} becomes the value of the CEL expression expr; $\{expr\} inside text becomes<br />its value as text. Expressions read machine: metadata.name, spec.poolRef.name,<br />spec.address, spec.facts and spec.locked. |  | Optional: \{\} <br /> |
+| `nodeTemplate` _[ConfigDocument](#configdocument) array_ | NodeTemplate are config documents rendered for each machine of the pool. A string that is<br />exactly $\{expr\} becomes the value of the CEL expression expr; $\{expr\} inside text becomes<br />its value as text. Expressions read machine: metadata.name, spec.poolRef.name,<br />spec.address, spec.facts and spec.locked. |  | Optional: \{\} <br /> |
 | `machines` _object (keys:string, values:[MachineSettings](#machinesettings))_ | Machines are machines of the pool by name, listed inline. The controller creates a Machine<br />for each, owned by the pool, and keeps it in line with its entry: a change goes into the<br />pool, not the Machine. |  | Optional: \{\} <br /> |
 
 
@@ -587,7 +610,8 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `address` _string_ | Address is where the node's chalkd answers: a host or host:port. Empty until known. |  | MinLength: 1 <br />Optional: \{\} <br /> |
-| `files` _[File](#file) array_ | Files are the machine's own config documents, which it gets last. |  | Optional: \{\} <br /> |
+| `configs` _[ConfigRef](#configref) array_ | Configs are the machine's own MachineConfigs, which it gets after its cluster's and its<br />pool's. |  | Optional: \{\} <br /> |
+| `files` _string array_ | Files are the machine's own config files, which it gets after Configs: paths and globs<br />relative to the file that declares the machine. chalkctl reads them; the API server refuses<br />them, and chalkctl cluster import turns each into a MachineConfig. |  | Optional: \{\} <br /> |
 | `facts` _[JSON](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#json-v1-apiextensions-k8s-io)_ | Facts are values about the machine that its pool's nodeTemplate reads as<br />machine.spec.facts, such as its root disk or rack. |  | Type: object <br />Optional: \{\} <br /> |
 | `locked` _boolean_ | Locked leaves the node out of runs over all of its cluster's nodes; a run that names the<br />node still includes it. |  | Optional: \{\} <br /> |
 | `fingerprint` _string_ | Fingerprint is the fingerprint of the certificate the node presents in maintenance mode,<br />as its console shows it, with or without "sha256:" and colons. When it is set, the<br />controller installs the node only if its certificate has this fingerprint. Without it, the<br />controller trusts the certificate the node presents first and records its fingerprint in<br />status.os.fingerprint. chalkctl does not read it. |  | MinLength: 1 <br />Optional: \{\} <br /> |
@@ -609,7 +633,8 @@ _Appears in:_
 | `clusterRef` _[LocalRef](#localref)_ | ClusterRef names the cluster the machine belongs to, which its pool's clusterRef names too.<br />It lets the cluster's objects be found by the cluster alone. |  |  |
 | `poolRef` _[LocalRef](#localref)_ | PoolRef names the pool the machine belongs to, which gives it its cluster, image and shared<br />config. |  |  |
 | `address` _string_ | Address is where the node's chalkd answers: a host or host:port. Empty until known. |  | MinLength: 1 <br />Optional: \{\} <br /> |
-| `files` _[File](#file) array_ | Files are the machine's own config documents, which it gets last. |  | Optional: \{\} <br /> |
+| `configs` _[ConfigRef](#configref) array_ | Configs are the machine's own MachineConfigs, which it gets after its cluster's and its<br />pool's. |  | Optional: \{\} <br /> |
+| `files` _string array_ | Files are the machine's own config files, which it gets after Configs: paths and globs<br />relative to the file that declares the machine. chalkctl reads them; the API server refuses<br />them, and chalkctl cluster import turns each into a MachineConfig. |  | Optional: \{\} <br /> |
 | `facts` _[JSON](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#json-v1-apiextensions-k8s-io)_ | Facts are values about the machine that its pool's nodeTemplate reads as<br />machine.spec.facts, such as its root disk or rack. |  | Type: object <br />Optional: \{\} <br /> |
 | `locked` _boolean_ | Locked leaves the node out of runs over all of its cluster's nodes; a run that names the<br />node still includes it. |  | Optional: \{\} <br /> |
 | `fingerprint` _string_ | Fingerprint is the fingerprint of the certificate the node presents in maintenance mode,<br />as its console shows it, with or without "sha256:" and colons. When it is set, the<br />controller installs the node only if its certificate has this fingerprint. Without it, the<br />controller trusts the certificate the node presents first and records its fingerprint in<br />status.os.fingerprint. chalkctl does not read it. |  | MinLength: 1 <br />Optional: \{\} <br /> |
@@ -1349,6 +1374,22 @@ _Appears in:_
 | `outputs` _object (keys:string, values:[OperationOutput](#operationoutput))_ | Outputs say where each output the operation declares goes; every one must be named. |  | Optional: \{\} <br /> |
 
 
+#### SecretsFile
+
+
+
+SecretsFile is a secrets file of chalkctl's.
+
+
+
+_Appears in:_
+- [SecretsSource](#secretssource)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `path` _string_ | Path of the file, relative to the file that declares the Cluster. |  | MinLength: 1 <br /> |
+
+
 #### SecretsSource
 
 
@@ -1363,26 +1404,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `secretRef` _[LocalRef](#localref)_ | SecretRef names a Kubernetes Secret that holds the secrets. |  |  |
-
-
-#### TemplateDocument
-
-
-
-TemplateDocument is a config document of a pool's nodeTemplate. The CRD requires apiVersion,
-kind and metadata and keeps every field as written: chalkctl renders the document, so the API
-server checks neither its metadata nor its other fields.
-
-
-
-_Appears in:_
-- [MachinePoolSpec](#machinepoolspec)
-
-| Field | Description | Default | Validation |
-| --- | --- | --- | --- |
-| `apiVersion` _string_ | APIVersion is the document's API version. |  | MinLength: 1 <br /> |
-| `kind` _string_ | Kind is the document's kind. |  | MinLength: 1 <br /> |
-| `metadata` _[JSON](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#json-v1-apiextensions-k8s-io)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  | Type: object <br /> |
+| `file` _[SecretsFile](#secretsfile)_ | File is a secrets file, relative to the file that declares the Cluster. chalkctl reads it;<br />the API server refuses it. |  | Optional: \{\} <br /> |
+| `secretRef` _[LocalRef](#localref)_ | SecretRef names a Kubernetes Secret that holds the secrets. |  | Optional: \{\} <br /> |
 
 

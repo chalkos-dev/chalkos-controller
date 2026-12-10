@@ -20,6 +20,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"sigs.k8s.io/yaml"
 
 	nodev1 "github.com/chalkos-dev/chalkos/pkg/api/node/v1"
 	"github.com/chalkos-dev/chalkos/pkg/api/node/v1/nodev1connect"
@@ -27,6 +28,7 @@ import (
 	"github.com/chalkos-dev/chalkos/pkg/clustersecrets"
 	"github.com/chalkos-dev/chalkos/pkg/config"
 	"github.com/chalkos-dev/chalkos/pkg/config/slot"
+	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 	"github.com/chalkos-dev/chalkos/pkg/materials"
 	"github.com/chalkos-dev/chalkos/pkg/nodeconfig"
 	"github.com/chalkos-dev/chalkos/pkg/ociimage"
@@ -352,6 +354,27 @@ const (
 	SystemDisk = "apiVersion: storage.chalkos.dev/v1alpha1\nkind: SystemDisk\nmetadata: {name: system}\nspec: {disk: {serial: chalk-target}}\n"
 	Network    = "apiVersion: networkd.chalkos.dev/v1alpha1\nkind: Network\nmetadata: {name: 10-uplink}\nspec: {network: {address: [10.0.0.21/24]}}\n"
 )
+
+// Documents are the documents of a MachineConfig from the YAML text of documents separated by
+// "---" lines. It panics on text that is no YAML of documents, which only a test writes.
+func Documents(text string) []v1.ConfigDocument {
+	var docs []v1.ConfigDocument
+	for _, part := range strings.Split("\n"+text, "\n---\n") {
+		if strings.TrimSpace(part) == "" {
+			continue
+		}
+		raw, err := yaml.YAMLToJSON([]byte(part))
+		if err != nil {
+			panic(err)
+		}
+		var d v1.ConfigDocument
+		if err := json.Unmarshal(raw, &d); err != nil {
+			panic(err)
+		}
+		docs = append(docs, d)
+	}
+	return docs
+}
 
 // InsecureRegistry is a Registry document that lets the controller and the node read ref's
 // registry, one Image serves in-process, over plain HTTP.

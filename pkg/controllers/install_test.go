@@ -26,7 +26,7 @@ var otherRootHash = strings.Repeat("cd", 32)
 func installCluster(t *testing.T, ns, tag string, secrets clustersecrets.Secrets, settings v1.MachineSettings, paused bool, clients ...v1.BootstrapClient) {
 	t.Helper()
 	c := withStore(&v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "c"}, Spec: v1.ClusterSpec{
-		Images: map[string]v1.Image{"img": {Source: v1.ImageSource{OCI: tag}}}, Files: ref("sys"), Paused: paused,
+		Images: map[string]v1.Image{"img": {Source: v1.ImageSource{OCI: tag}}}, Configs: ref("sys"), Paused: paused,
 		BootstrapClients: clients,
 	}}, "site-secrets")
 	create(t, ns,
