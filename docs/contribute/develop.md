@@ -72,7 +72,7 @@ more. Renovate moves `image`, and `renovate-fixup.yml` sets the boot disk and th
 match it with `.github/scripts/e2e-images.sh`.
 
 CI runs the default path on a ready pull request with the label `e2e`, and the upgrade path with
-the label `e2e-upgrade`; give a pull request both to run both side by side. Nightly on `main` and
+the label `e2e:upgrade`; give a pull request both to run both side by side. Nightly on `main` and
 by hand from the Actions tab, both paths run. It is no required check.
 
 ## Run a local build in kind

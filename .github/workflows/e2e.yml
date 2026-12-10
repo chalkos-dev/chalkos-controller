@@ -1,7 +1,7 @@
 # The kind + KubeVirt end-to-end test, in two paths that run side by side: current runs the
 # cluster on the chalkos-k8s release the test pins, and upgrade starts it on the release before and
 # upgrades it (E2E_UPGRADE=1). A ready pull request runs current with the label e2e and upgrade
-# with the label e2e-upgrade; nightly on main and by hand run both. Adding a label runs its path
+# with the label e2e:upgrade; nightly on main and by hand run both. Adding a label runs its path
 # alone. GitHub's ubuntu-latest runners have /dev/kvm. It is no required check: the labels ask for
 # it where a change touches installs, upgrades or the e2e itself.
 name: e2e
@@ -21,7 +21,7 @@ jobs:
       github.event_name != 'pull_request' ||
       (!github.event.pull_request.draft &&
       (contains(github.event.pull_request.labels.*.name, 'e2e') ||
-      contains(github.event.pull_request.labels.*.name, 'e2e-upgrade')))
+      contains(github.event.pull_request.labels.*.name, 'e2e:upgrade')))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -35,13 +35,13 @@ jobs:
           LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: |
           if [ "$EVENT" != pull_request ]; then
-            labels='["e2e", "e2e-upgrade"]'
+            labels='["e2e", "e2e:upgrade"]'
           elif [ "$ACTION" = labeled ]; then
             labels=$(jq -cn --arg l "$LABEL" '[$l]')
           else
             labels=$LABELS
           fi
-          paths=$(jq -c '[(select(any(.[]; . == "e2e")) | "current"), (select(any(.[]; . == "e2e-upgrade")) | "upgrade")]' <<<"$labels")
+          paths=$(jq -c '[(select(any(.[]; . == "e2e")) | "current"), (select(any(.[]; . == "e2e:upgrade")) | "upgrade")]' <<<"$labels")
           echo "paths=$paths" | tee -a "$GITHUB_OUTPUT"
 
   kind-kubevirt:

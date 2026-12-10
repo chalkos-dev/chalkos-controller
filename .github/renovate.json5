@@ -166,7 +166,7 @@
       semanticCommitScope: 'deps',
       groupName: "the e2e's chalkos-k8s",
       groupSlug: 'e2e-chalkos-k8s',
-      addLabels: ['e2e', 'e2e-upgrade'],
+      addLabels: ['e2e', 'e2e:upgrade'],
       automerge: false,
     },
     {
