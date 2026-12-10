@@ -20,7 +20,6 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
-	"github.com/google/go-containerregistry/pkg/authn"
 
 	nodev1 "github.com/chalkos-dev/chalkos/pkg/api/node/v1"
 	"github.com/chalkos-dev/chalkos/pkg/api/node/v1/nodev1connect"
@@ -78,7 +77,7 @@ func Delivered(t testing.TB, secrets clustersecrets.Secrets, name, version, tag,
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := ociimage.Read(t.Context(), tag, authn.DefaultKeychain)
+	a, err := ociimage.Read(t.Context(), tag, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,6 +352,13 @@ const (
 	SystemDisk = "apiVersion: storage.chalkos.dev/v1alpha1\nkind: SystemDisk\nmetadata: {name: system}\nspec: {disk: {serial: chalk-target}}\n"
 	Network    = "apiVersion: networkd.chalkos.dev/v1alpha1\nkind: Network\nmetadata: {name: 10-uplink}\nspec: {network: {address: [10.0.0.21/24]}}\n"
 )
+
+// InsecureRegistry is a Registry document that lets the controller and the node read ref's
+// registry, one Image serves in-process, over plain HTTP.
+func InsecureRegistry(ref string) string {
+	host, _, _ := strings.Cut(ref, "/")
+	return "apiVersion: oci.chalkos.dev/v1alpha1\nkind: Registry\nmetadata: {name: test}\nspec: {host: \"" + host + "\", insecure: true}\n"
+}
 
 // Image pushes the unflavored image test-metal for metal of the root hash, whose schemas take
 // SystemDisk and Network, to a registry served in-process, and returns its reference by tag and

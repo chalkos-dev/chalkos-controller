@@ -255,12 +255,13 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		}
 		before = cluster.DeepCopy()
 	}
-	_, resolve := cluster.Annotations[AnnotationResolveImages]
-	images := r.pin(ctx, &cluster, resolve)
 	objs, err := kube.List(ctx, r.Client, req.Namespace, cluster.Name)
 	if err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	_, resolve := cluster.Annotations[AnnotationResolveImages]
+	objs.Cluster = cluster
+	images := r.pin(ctx, &cluster, objs, resolve)
 	// The Cluster as this reconcile pinned it.
 	objs.Cluster = *cluster.DeepCopy()
 	// The Machines that name the cluster, members or not.
@@ -269,7 +270,7 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		machines[m.Name] = &objs.Machines[i]
 	}
 	unpinned := pinned(&objs)
-	fc, buildErr := objs.Build(ctx, fleet.Options{})
+	fc, buildErr := objs.Build(ctx, fleet.Options{Registry: registryReader(ctx, r.SecretReader, &objs.Cluster)})
 	st, err := r.secrets(ctx, &cluster, fc)
 	if errors.Is(err, errRetry) {
 		// The next reconcile reads the Cluster and its store again.
@@ -391,11 +392,12 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	return result, nil
 }
 
-// pin pins c's images as pinImages does and returns the ImagesPinned condition. It reads the
-// tags of the images again once Resync passed since it last did, when an image is pinned to no
-// digest or to another reference than its spec gives, and when resolve is set; otherwise it keeps
-// the pins and the condition c has, so a reconcile reads no registry for them.
-func (r *ClusterReconciler) pin(ctx context.Context, c *v1.Cluster, resolve bool) metav1.Condition {
+// pin pins c's images as pinImages does, reading each tag as digestOf does for objs, and returns
+// the ImagesPinned condition. It reads the tags of the images again once Resync passed since it
+// last did, when an image is pinned to no digest or to another reference than its spec gives, and
+// when resolve is set; otherwise it keeps the pins and the condition c has, so a reconcile reads
+// no registry for them.
+func (r *ClusterReconciler) pin(ctx context.Context, c *v1.Cluster, objs kube.Objects, resolve bool) metav1.Condition {
 	key := client.ObjectKeyFromObject(c)
 	now := time.Now()
 	cond := meta.FindStatusCondition(c.Status.Conditions, ConditionImagesPinned)
@@ -409,7 +411,7 @@ func (r *ClusterReconciler) pin(ctx context.Context, c *v1.Cluster, resolve bool
 		return *cond
 	}
 	r.read.Store(key, now)
-	return pinImages(ctx, c, resolve, now)
+	return pinImages(ctx, c, resolve, now, func(ref string) (string, error) { return digestOf(ctx, r.SecretReader, objs, ref) })
 }
 
 // sooner is the sooner of two requeue intervals, of which zero is none.

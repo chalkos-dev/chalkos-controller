@@ -491,7 +491,7 @@ func (r *MachineReconciler) maintenance(ctx context.Context, m *v1.Machine, c *v
 	// A node is installed with the image its pool's pin names, or the tag's while none.
 	objs.Cluster = *c
 	pinned(&objs)
-	fc, err := objs.Build(ctx, fleet.Options{})
+	fc, err := objs.Build(ctx, fleet.Options{Registry: registryReader(ctx, r.SecretReader, c)})
 	if err != nil {
 		return again, r.installFailed(ctx, m, &node.Error{Reason: ReasonBuildFailed, Message: "the cluster's objects do not build it: " + err.Error()})
 	}

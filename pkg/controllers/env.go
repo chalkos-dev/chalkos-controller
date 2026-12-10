@@ -52,7 +52,7 @@ func loadCluster(ctx context.Context, cl client.Client, r client.Reader, c *v1.C
 	if unpinned := pinned(&objs); len(unpinned) > 0 {
 		return none, fmt.Errorf("the images %s are pinned to no digest", strings.Join(unpinned, ", "))
 	}
-	fc, err := objs.Build(ctx, fleet.Options{})
+	fc, err := objs.Build(ctx, fleet.Options{Registry: registryReader(ctx, r, c)})
 	if err != nil {
 		return none, fmt.Errorf("the cluster's objects do not build it: %w", err)
 	}
