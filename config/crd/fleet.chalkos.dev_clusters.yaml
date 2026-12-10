@@ -178,6 +178,7 @@ spec:
                 - message: image names are lower-case letters, digits, '-' and '.'
                   rule: self.all(k, k.matches('^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'))
               paused:
+                default: false
                 description: Paused stops the controller from acting on the cluster.
                 type: boolean
               rollout:

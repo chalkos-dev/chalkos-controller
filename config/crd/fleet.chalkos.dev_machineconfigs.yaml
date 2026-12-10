@@ -50,7 +50,8 @@ spec:
               documents:
                 description: |-
                   Documents are config documents. Secret documents name their values as kubernetes://
-                  sources here; chalkctl also reads inline values and local sources.
+                  sources here; chalkctl also reads inline values and local sources. A MachineConfig
+                  needs one document at least: the API server refuses an omitted or empty list.
                 items:
                   description: |-
                     ConfigDocument is a config document of a MachineConfig or of a pool's nodeTemplate. The CRD

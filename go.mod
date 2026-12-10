@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	cel.dev/cel-go v0.33.4
 	connectrpc.com/connect/v2 v2.0.2
-	github.com/chalkos-dev/chalkos v0.30.0
+	github.com/chalkos-dev/chalkos v0.32.0
 	github.com/go-logr/logr v1.4.4
 	github.com/google/go-containerregistry v0.22.1
 	github.com/kubernetes-sigs/kro v0.10.0
@@ -58,6 +58,7 @@ require (
 	github.com/gobuffalo/flect v1.0.3 // indirect
 	github.com/google/cel-go v0.31.0 // indirect
 	github.com/google/gnostic-models v0.7.1 // indirect
+	github.com/google/shlex v0.0.0-20191202100458-e7afc7fbc510 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/hashicorp/golang-lru/v2 v2.0.7 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
