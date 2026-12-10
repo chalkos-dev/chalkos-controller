@@ -36,8 +36,8 @@ spec:
               bus: virtio
             name: root
           interfaces:
-          - bridge: {}
-            name: default
+          - name: default
+            passtBinding: {}
           tpm:
             persistent: true
         features:
