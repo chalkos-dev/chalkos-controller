@@ -97,6 +97,12 @@ Machine's address and the backend address of the API's Service. KubeVirt ships p
 binding behind the `PasstBinding` feature gate, which is in beta and on by default, so the KubeVirt
 CR needs no setting for it.
 
+passt forwards inbound connections on every port except the kernel's ephemeral ports, 32768 to
+60999, and chalkd's port 50000 lies among them. The class therefore lists the ports to forward on
+the VM's interface, and passt forwards those alone: chalkd's 50000, and the ports chalkos-k8s's
+nodes reach each other on, 6443, 10250, 2379, 2380, 5000 and VXLAN's UDP port 8472. A cluster
+that uses NodePorts, BGP or another flavor's ports needs a copy of the class that lists them.
+
 passt carries TCP, UDP and ICMP alone. The cluster inside the VMs must connect its pods over UDP,
 as chalkos-k8s's flannel does with VXLAN; IPIP, GRE and routed pod ranges do not get through. No
 address other than the pod's own reaches the VM, so VIPs announced by ARP or BGP do not work

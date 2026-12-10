@@ -82,6 +82,17 @@ spec:
                   interfaces:
                     - name: default
                       passtBinding: {}
+                      # Without a list, passt forwards every port but the kernel's ephemeral
+                      # ports, 32768 to 60999, which hold chalkd's 50000. With one, passt forwards
+                      # only these: chalkd's, and those chalkos-k8s's nodes take from each other.
+                      ports:
+                        - {name: chalkd, port: 50000}
+                        - {name: apiserver, port: 6443}
+                        - {name: kubelet, port: 10250}
+                        - {name: etcd-client, port: 2379}
+                        - {name: etcd-peer, port: 2380}
+                        - {name: registry, port: 5000}
+                        - {name: vxlan, port: 8472, protocol: UDP}
               networks:
                 - name: default
                   pod: {}

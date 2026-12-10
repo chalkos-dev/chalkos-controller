@@ -37,6 +37,22 @@ spec:
           interfaces:
           - name: default
             passtBinding: {}
+            ports:
+            - name: chalkd
+              port: 50000
+            - name: apiserver
+              port: 6443
+            - name: kubelet
+              port: 10250
+            - name: etcd-client
+              port: 2379
+            - name: etcd-peer
+              port: 2380
+            - name: registry
+              port: 5000
+            - name: vxlan
+              port: 8472
+              protocol: UDP
           tpm:
             persistent: true
         features:
