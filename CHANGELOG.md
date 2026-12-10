@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.0](https://github.com/chalkos-dev/chalkos-controller/compare/v0.4.0...v0.5.0) (2026-12-10)
+
+
+### Features
+
+* **controllers:** read images through each node's mirrors ([#67](https://github.com/chalkos-dev/chalkos-controller/issues/67)) ([288c36c](https://github.com/chalkos-dev/chalkos-controller/commit/288c36cdbe86a2403d94d8977190433f9cb9f39b))
+* **examples:** join kubevirt-node VMs to the pod network with passt ([#66](https://github.com/chalkos-dev/chalkos-controller/issues/66)) ([bbd6da1](https://github.com/chalkos-dev/chalkos-controller/commit/bbd6da1a6de315246222bd353fc761c2bc356800))
+
 ## [0.4.0](https://github.com/chalkos-dev/chalkos-controller/compare/v0.3.2...v0.4.0) (2026-12-09)
 
 

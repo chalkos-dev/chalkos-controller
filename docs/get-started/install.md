@@ -16,7 +16,7 @@ cluster runs the image the release built.
 Apply the release's `install.yaml`:
 
 ```console
-$ kubectl apply -f https://github.com/chalkos-dev/chalkos-controller/releases/download/v0.4.0/install.yaml # x-release-please-version
+$ kubectl apply -f https://github.com/chalkos-dev/chalkos-controller/releases/download/v0.5.0/install.yaml # x-release-please-version
 namespace/chalkos-system created
 customresourcedefinition.apiextensions.k8s.io/clusters.fleet.chalkos.dev created
 customresourcedefinition.apiextensions.k8s.io/endpoints.fleet.chalkos.dev created
@@ -38,7 +38,7 @@ $ kubectl -n chalkos-system rollout status deployment/chalkos-controller
 deployment "chalkos-controller" successfully rolled out
 ```
 
-Replace `v0.4.0` with the release you want. Applying a newer release's `install.yaml` upgrades the <!-- x-release-please-version -->
+Replace `v0.5.0` with the release you want. Applying a newer release's `install.yaml` upgrades the <!-- x-release-please-version -->
 controller and its CRDs in place.
 
 `install.yaml` creates:
@@ -62,8 +62,8 @@ The chart's version is the release's version without the `v`. Install it into th
 <!-- x-release-please-start-version -->
 ```console
 $ helm install chalkos-controller oci://ghcr.io/chalkos-dev/charts/chalkos-controller \
-    --version 0.4.0 --namespace chalkos-system --create-namespace
-Pulled: ghcr.io/chalkos-dev/charts/chalkos-controller:0.4.0
+    --version 0.5.0 --namespace chalkos-system --create-namespace
+Pulled: ghcr.io/chalkos-dev/charts/chalkos-controller:0.5.0
 Digest: sha256:<digest>
 NAME: chalkos-controller
 NAMESPACE: chalkos-system
@@ -87,7 +87,7 @@ the namespace must not exist yet:
 
 ```sh
 helm install chalkos-controller oci://ghcr.io/chalkos-dev/charts/chalkos-controller \
-  --version 0.4.0 --namespace chalkos-system --set namespace.create=true # x-release-please-version
+  --version 0.5.0 --namespace chalkos-system --set namespace.create=true # x-release-please-version
 ```
 
 [Helm values](../reference/helm-values.md) lists the chart's values, such as `extraArgs` for more
@@ -99,10 +99,10 @@ CRDs before the upgrade:
 
 <!-- x-release-please-start-version -->
 ```sh
-helm show crds oci://ghcr.io/chalkos-dev/charts/chalkos-controller --version 0.4.0 |
+helm show crds oci://ghcr.io/chalkos-dev/charts/chalkos-controller --version 0.5.0 |
   kubectl apply --server-side -f -
 helm upgrade chalkos-controller oci://ghcr.io/chalkos-dev/charts/chalkos-controller \
-  --version 0.4.0 --namespace chalkos-system
+  --version 0.5.0 --namespace chalkos-system
 ```
 <!-- x-release-please-end -->
 
@@ -127,10 +127,10 @@ also takes the chart's tag, its version, and checks the digest the tag names now
 
 <!-- x-release-please-start-version -->
 ```sh
-cosign verify ghcr.io/chalkos-dev/charts/chalkos-controller:0.4.0 \
+cosign verify ghcr.io/chalkos-dev/charts/chalkos-controller:0.5.0 \
   --certificate-identity https://github.com/chalkos-dev/chalkos-controller/.github/workflows/release.yml@refs/heads/main \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
-gh attestation verify oci://ghcr.io/chalkos-dev/charts/chalkos-controller:0.4.0 \
+gh attestation verify oci://ghcr.io/chalkos-dev/charts/chalkos-controller:0.5.0 \
   --repo chalkos-dev/chalkos-controller
 ```
 <!-- x-release-please-end -->
