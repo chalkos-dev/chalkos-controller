@@ -1,5 +1,5 @@
 # The repository's checks: the Go tests and vet, with the envtest suites against the CRDs; that
-# the example classes build with kustomize; that the deepcopy code, the CRDs, the RBAC and the API
+# the KubeVirt example's classes and cluster build with kustomize; that the deepcopy code, the CRDs, the RBAC and the API
 # reference match the API types and the RBAC markers; that the Helm chart passes helm lint and
 # renders what config/default does; the format of the Go and Nix code; and that go.mod and
 # flake.lock pin the same chalkos.
@@ -46,12 +46,19 @@
     doCheck = false;
   };
 
-  # kubectl apply -k examples/classes needs a kustomization that builds. pkg/provision's tests
-  # compile and render the classes themselves.
+  # kubectl apply -k examples/kubevirt/classes and examples/kubevirt/cluster need kustomizations
+  # that build. pkg/provision's tests compile and render the classes themselves.
   example-classes =
     pkgs.runCommand "chalkos-controller-example-classes" { nativeBuildInputs = [ pkgs.kustomize ]; }
       ''
-        kustomize build ${../../examples/classes} >/dev/null
+        kustomize build ${../../examples/kubevirt/classes} >/dev/null
+        touch $out
+      '';
+  example-kubevirt-cluster =
+    pkgs.runCommand "chalkos-controller-example-kubevirt-cluster"
+      { nativeBuildInputs = [ pkgs.kustomize ]; }
+      ''
+        kustomize build ${../../examples/kubevirt/cluster} >/dev/null
         touch $out
       '';
 

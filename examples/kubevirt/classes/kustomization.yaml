@@ -1,5 +1,5 @@
 # Example ProvisionClasses and the ClusterRoles that grant the controller what they make, to copy
-# and adapt: kubectl apply -k examples/classes. The controller's install has no classes.
+# and adapt: kubectl apply -k examples/kubevirt/classes. The controller's install has no classes.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
