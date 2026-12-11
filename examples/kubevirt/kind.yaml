@@ -1,8 +1,15 @@
-# The management cluster: one kind node, which runs the controller, KubeVirt and the VMs. kind's
-# nodes are privileged containers; /dev/kvm is mounted explicitly so KubeVirt never falls back to
-# emulation. The VMs take their pods' addresses and run Kubernetes themselves, so kind's pod and
-# service ranges stay clear of the defaults of the clusters inside them, 10.244.0.0/16 and
-# 10.96.0.0/12.
+# The management cluster: a control-plane node, which runs the controller and KubeVirt's and CDI's
+# own pods, and three workers, which host the VMs. The control plane's VM runs on the worker
+# labelled control-plane, the workers' VMs on the two labelled workers, so a drain of a worker's
+# host moves that worker alone, onto the other host. The control plane's VM has no second host: a
+# drain of its host waits until a node labelled control-plane joins for the replacement to run on.
+# The control-plane node keeps no taint, so the infrastructure runs there and a drain of a VM host
+# evicts only VMs.
+#
+# kind's nodes are privileged containers; /dev/kvm is mounted explicitly into the VM hosts so
+# KubeVirt never falls back to emulation. The VMs take their pods' addresses and run Kubernetes
+# themselves, so kind's pod and service ranges stay clear of the defaults of the clusters inside
+# them, 10.244.0.0/16 and 10.96.0.0/12.
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 networking:
@@ -10,6 +17,17 @@ networking:
   serviceSubnet: 10.201.0.0/16
 nodes:
   - role: control-plane
-    extraMounts:
-      - hostPath: /dev/kvm
-        containerPath: /dev/kvm
+    kubeadmConfigPatches:
+      - |
+        kind: InitConfiguration
+        nodeRegistration:
+          taints: []
+  - role: worker
+    labels: {example.chalkos.dev/vm-pool: control-plane}
+    extraMounts: [{hostPath: /dev/kvm, containerPath: /dev/kvm}]
+  - role: worker
+    labels: {example.chalkos.dev/vm-pool: workers}
+    extraMounts: [{hostPath: /dev/kvm, containerPath: /dev/kvm}]
+  - role: worker
+    labels: {example.chalkos.dev/vm-pool: workers}
+    extraMounts: [{hostPath: /dev/kvm, containerPath: /dev/kvm}]

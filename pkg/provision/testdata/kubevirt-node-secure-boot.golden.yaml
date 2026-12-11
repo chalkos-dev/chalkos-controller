@@ -66,9 +66,19 @@ spec:
               secureBoot: true
         memory:
           guest: 4Gi
+      evictionStrategy: External
       networks:
       - name: default
         pod: {}
+      topologySpreadConstraints:
+      - labelSelector:
+          matchLabels:
+            fleet.chalkos.dev/cluster: prod
+            fleet.chalkos.dev/pool: workers
+            kubevirt.io: virt-launcher
+        maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: ScheduleAnyway
       volumes:
       - dataVolume:
           name: w-abcde-root
@@ -77,6 +87,7 @@ spec:
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: Machine
 metadata:
+  annotations: {}
   name: w-abcde
 spec:
   address: 10.244.0.17

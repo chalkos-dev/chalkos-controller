@@ -1,0 +1,201 @@
+---
+apiVersion: kubevirt.io/v1
+kind: VirtualMachine
+metadata:
+  labels:
+    fleet.chalkos.dev/pool: workers
+  name: w-a
+spec:
+  dataVolumeTemplates:
+  - metadata:
+      name: w-a-root
+    spec:
+      source:
+        registry:
+          url: docker://ghcr.io/chalkos-dev/chalkos-k8s/k8s-1-37-kvm-disk@sha256:b64e274012af43e1a6b646531537c9237243a9a5328f4a95383d6e178c77a34e
+      storage:
+        resources:
+          requests:
+            storage: 20Gi
+  runStrategy: Always
+  template:
+    metadata:
+      labels:
+        fleet.chalkos.dev/cluster: prod
+        fleet.chalkos.dev/machine: w-a
+        fleet.chalkos.dev/pool: workers
+    spec:
+      domain:
+        cpu:
+          cores: 2
+        devices:
+          disks:
+          - bootOrder: 1
+            disk:
+              bus: virtio
+            name: root
+          interfaces:
+          - name: default
+            passtBinding: {}
+            ports:
+            - name: chalkd
+              port: 50000
+            - name: apiserver
+              port: 6443
+            - name: kubelet
+              port: 10250
+            - name: etcd-client
+              port: 2379
+            - name: etcd-peer
+              port: 2380
+            - name: registry
+              port: 5000
+            - name: vxlan
+              port: 8472
+              protocol: UDP
+          tpm:
+            persistent: true
+        features:
+          smm:
+            enabled: false
+        firmware:
+          bootloader:
+            efi:
+              persistent: true
+              secureBoot: false
+        memory:
+          guest: 4Gi
+      evictionStrategy: External
+      networks:
+      - name: default
+        pod: {}
+      nodeSelector:
+        example.chalkos.dev/vm-pool: workers
+      topologySpreadConstraints:
+      - labelSelector:
+          matchLabels:
+            fleet.chalkos.dev/cluster: prod
+            fleet.chalkos.dev/pool: workers
+            kubevirt.io: virt-launcher
+        maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: ScheduleAnyway
+      volumes:
+      - dataVolume:
+          name: w-a-root
+        name: root
+---
+apiVersion: kubevirt.io/v1
+kind: VirtualMachine
+metadata:
+  labels:
+    fleet.chalkos.dev/pool: workers
+  name: w-b
+spec:
+  dataVolumeTemplates:
+  - metadata:
+      name: w-b-root
+    spec:
+      source:
+        registry:
+          url: docker://ghcr.io/chalkos-dev/chalkos-k8s/k8s-1-37-kvm-disk@sha256:b64e274012af43e1a6b646531537c9237243a9a5328f4a95383d6e178c77a34e
+      storage:
+        resources:
+          requests:
+            storage: 20Gi
+  runStrategy: Always
+  template:
+    metadata:
+      labels:
+        fleet.chalkos.dev/cluster: prod
+        fleet.chalkos.dev/machine: w-b
+        fleet.chalkos.dev/pool: workers
+    spec:
+      domain:
+        cpu:
+          cores: 2
+        devices:
+          disks:
+          - bootOrder: 1
+            disk:
+              bus: virtio
+            name: root
+          interfaces:
+          - name: default
+            passtBinding: {}
+            ports:
+            - name: chalkd
+              port: 50000
+            - name: apiserver
+              port: 6443
+            - name: kubelet
+              port: 10250
+            - name: etcd-client
+              port: 2379
+            - name: etcd-peer
+              port: 2380
+            - name: registry
+              port: 5000
+            - name: vxlan
+              port: 8472
+              protocol: UDP
+          tpm:
+            persistent: true
+        features:
+          smm:
+            enabled: false
+        firmware:
+          bootloader:
+            efi:
+              persistent: true
+              secureBoot: false
+        memory:
+          guest: 4Gi
+      evictionStrategy: External
+      networks:
+      - name: default
+        pod: {}
+      nodeSelector:
+        example.chalkos.dev/vm-pool: workers
+      topologySpreadConstraints:
+      - labelSelector:
+          matchLabels:
+            fleet.chalkos.dev/cluster: prod
+            fleet.chalkos.dev/pool: workers
+            kubevirt.io: virt-launcher
+        maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: ScheduleAnyway
+      volumes:
+      - dataVolume:
+          name: w-b-root
+        name: root
+---
+apiVersion: fleet.chalkos.dev/v1alpha1
+kind: Machine
+metadata:
+  annotations:
+    fleet.chalkos.dev/replace-requested: evacuating from kind-worker2
+  name: w-a
+spec:
+  address: 10.244.0.17
+  clusterRef:
+    name: prod
+  facts:
+    rootDisk: /dev/vda
+  poolRef:
+    name: workers
+---
+apiVersion: fleet.chalkos.dev/v1alpha1
+kind: Machine
+metadata:
+  annotations: {}
+  name: w-b
+spec:
+  address: 10.244.1.5
+  clusterRef:
+    name: prod
+  facts:
+    rootDisk: /dev/vda
+  poolRef:
+    name: workers

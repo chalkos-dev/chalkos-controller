@@ -11,7 +11,7 @@ walks through them step by step.
 | --- | --- |
 | `run.sh` | `up` and `down` |
 | `versions.env` | the KubeVirt, CDI and controller releases `run.sh` installs |
-| `kind.yaml` | the kind cluster, with `/dev/kvm` mounted into its node |
+| `kind.yaml` | the kind cluster: a control-plane node and three VM hosts with `/dev/kvm`, labelled for the pools |
 | `kubevirt.yaml` | the KubeVirt and CDI CRs |
 | `classes/` | the ProvisionClasses `kubevirt-node` and `service-lb`, with the ClusterRoles they need |
 | `cluster/` | the namespace `prod`, the MachineConfigs, the Cluster, its pools and the Provisions |
@@ -19,8 +19,10 @@ walks through them step by step.
 
 ## What it needs
 
-An x86-64 Linux machine with Docker, read and write access to `/dev/kvm`, about 9 GiB of free
-memory and 60 GB of free disk. On the `PATH`: kubectl, [kind](https://kind.sigs.k8s.io/) and
+An x86-64 Linux machine with Docker, read and write access to `/dev/kvm`, about 12 GiB of free
+memory, 60 GB of free disk, and inotify limits of at least `fs.inotify.max_user_instances=512`
+and `fs.inotify.max_user_watches=524288`: below them KubeVirt's virt-handler exits with "too many
+open files", and `run.sh up` warns. On the `PATH`: kubectl, [kind](https://kind.sigs.k8s.io/) and
 [cloud-provider-kind](https://github.com/kubernetes-sigs/cloud-provider-kind). With Nix,
 `nix run github:chalkos-dev/chalkos-controller#kubevirt-example -- up` brings its own kind,
 kubectl and cloud-provider-kind.

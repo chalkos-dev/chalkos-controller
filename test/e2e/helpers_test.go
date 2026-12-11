@@ -8,6 +8,7 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -21,8 +22,10 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/apimachinery/pkg/util/yaml"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -239,4 +242,57 @@ func gone(ctx context.Context, apiVersion, kind string) error {
 		return fmt.Errorf("%d %s left, such as %s", n, kind, l.Items[0].GetName())
 	}
 	return nil
+}
+
+// annotate sets the annotation on the Machine, or removes it when value is empty.
+func annotate(t *testing.T, machine, key, value string) {
+	t.Helper()
+	var v any = value
+	if value == "" {
+		v = nil
+	}
+	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": map[string]any{key: v}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &v1.Machine{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: machine}}
+	if err := k8s.Patch(t.Context(), m, client.RawPatch(types.MergePatchType, patch)); err != nil {
+		t.Fatalf("annotate Machine %s with %s=%q: %v", machine, key, value, err)
+	}
+}
+
+// machineCondition fails unless the Machine's condition typ has the reason.
+func machineCondition(ctx context.Context, machine, typ, reason string) error {
+	var m v1.Machine
+	if err := k8s.Get(ctx, client.ObjectKey{Namespace: ns, Name: machine}, &m); err != nil {
+		return err
+	}
+	c := meta.FindStatusCondition(m.Status.Conditions, typ)
+	if c == nil || c.Reason != reason {
+		return fmt.Errorf("Machine %s: %s %+v, want reason %s", machine, typ, c, reason)
+	}
+	return nil
+}
+
+// vmHost is the kind node the machine's VMI runs on.
+func vmHost(t *testing.T, machine string) string {
+	t.Helper()
+	vmi := &unstructured.Unstructured{}
+	vmi.SetAPIVersion("kubevirt.io/v1")
+	vmi.SetKind("VirtualMachineInstance")
+	if err := k8s.Get(t.Context(), client.ObjectKey{Namespace: ns, Name: machine}, vmi); err != nil {
+		t.Fatal(err)
+	}
+	host, _, _ := unstructured.NestedString(vmi.Object, "status", "nodeName")
+	if host == "" {
+		t.Fatalf("VMI %s runs on no node", machine)
+	}
+	return host
+}
+
+// kubectl runs kubectl against the kind cluster, as KUBECONFIG names it, and returns its
+// combined output.
+func kubectl(ctx context.Context, args ...string) (string, error) {
+	out, err := exec.CommandContext(ctx, "kubectl", args...).CombinedOutput()
+	return string(out), err
 }
