@@ -11,9 +11,9 @@ The documentation is at [controller.chalkos.dev](https://controller.chalkos.dev/
 
 <!-- x-release-please-start-version -->
 ```sh
-kubectl apply -f https://github.com/chalkos-dev/chalkos-controller/releases/download/v0.6.2/install.yaml
+kubectl apply -f https://github.com/chalkos-dev/chalkos-controller/releases/download/v0.6.3/install.yaml
 # or
-helm install chalkos-controller oci://ghcr.io/chalkos-dev/charts/chalkos-controller --version 0.6.2 --namespace chalkos-system --create-namespace
+helm install chalkos-controller oci://ghcr.io/chalkos-dev/charts/chalkos-controller --version 0.6.3 --namespace chalkos-system --create-namespace
 ```
 <!-- x-release-please-end -->
 
