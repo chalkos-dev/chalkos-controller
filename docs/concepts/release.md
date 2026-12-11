@@ -16,13 +16,13 @@ Pause the Cluster, wait until no run goes on, then set the annotation
 `fleet.chalkos.dev/release=true`:
 
 ```text
-$ kubectl patch cluster site -n fleet-site --type merge -p '{"spec":{"paused":true}}'
+$ kubectl patch cluster site -n chalkos --type merge -p '{"spec":{"paused":true}}'
 cluster.fleet.chalkos.dev/site patched
-$ kubectl get cluster site -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="Progressing")].status}'
+$ kubectl get cluster site -n chalkos -o jsonpath='{.status.conditions[?(@.type=="Progressing")].status}'
 False
-$ kubectl annotate cluster site -n fleet-site fleet.chalkos.dev/release=true
+$ kubectl annotate cluster site -n chalkos fleet.chalkos.dev/release=true
 cluster.fleet.chalkos.dev/site annotated
-$ kubectl get cluster site -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="Released")]}'
+$ kubectl get cluster site -n chalkos -o jsonpath='{.status.conditions[?(@.type=="Released")]}'
 {"lastTransitionTime":"2026-12-09T14:02:11Z","message":"the controller reads no node of the cluster, and deleting its Machines removes no node","observedGeneration":4,"reason":"Released","status":"True","type":"Released"}
 ```
 
@@ -55,7 +55,7 @@ The controller writes the `Released` condition on a Cluster that carries the ann
 `Releasing` names the Machines that still hold the finalizer:
 
 ```text
-$ kubectl get cluster site -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="Released")].message}'
+$ kubectl get cluster site -n chalkos -o jsonpath='{.status.conditions[?(@.type=="Released")].message}'
 the remove finalizer still holds the Machines w1 and w2
 ```
 
@@ -70,9 +70,9 @@ of a running cluster.
 Remove the annotation, then unpause the Cluster:
 
 ```text
-$ kubectl annotate cluster site -n fleet-site fleet.chalkos.dev/release-
+$ kubectl annotate cluster site -n chalkos fleet.chalkos.dev/release-
 cluster.fleet.chalkos.dev/site annotated
-$ kubectl patch cluster site -n fleet-site --type merge -p '{"spec":{"paused":false}}'
+$ kubectl patch cluster site -n chalkos --type merge -p '{"spec":{"paused":false}}'
 cluster.fleet.chalkos.dev/site patched
 ```
 

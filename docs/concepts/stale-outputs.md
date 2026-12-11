@@ -24,7 +24,7 @@ the certificate it issued expires. Its `Stale` condition compares those versions
 store on every change of the store:
 
 ```text
-$ kubectl get cop alice-kubeconfig -n fleet-site -o yaml
+$ kubectl get cop alice-kubeconfig -n chalkos -o yaml
 status:
   phase: Succeeded
   outputs:
@@ -54,21 +54,21 @@ A rotation's finish waits for the outputs its earlier phases made stale, at its
 [Outputs guard](finish-guards.md#guards). The guard names each Operation:
 
 ```text
-$ kubectl get cop -n fleet-site
+$ kubectl get cop -n chalkos
 NAME               CLUSTER   OPERATION                    PHASE       STALE   AGE
 alice-kubeconfig   site      run k8s/kubeconfig on site   Succeeded   True    2d
 site-cas-2026-12   site      rotate site/cas              Paused              2m
-$ kubectl get cop site-cas-2026-12 -n fleet-site -o jsonpath='{.status.rotation.guards}' | jq .
+$ kubectl get cop site-cas-2026-12 -n chalkos -o jsonpath='{.status.rotation.guards}' | jq .
 [
   {
     "kind": "Outputs",
     "name": "outputs",
     "overridable": true,
-    "outputs": ["Operation fleet-site/alice-kubeconfig"],
+    "outputs": ["Operation chalkos/alice-kubeconfig"],
     "reason": "1 output derived from ca was issued by the old value, which the finish stops trusting"
   }
 ]
-$ kubectl get cop -n fleet-site
+$ kubectl get cop -n chalkos
 NAME               CLUSTER   OPERATION                    PHASE       STALE   AGE
 alice-kubeconfig   site      run k8s/kubeconfig on site   Succeeded   False   2d
 site-cas-2026-12   site      rotate site/cas              Succeeded           4m

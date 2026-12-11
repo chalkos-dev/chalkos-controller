@@ -18,7 +18,7 @@ The controller takes the Lease before it reads anything for a run, renews it eve
 identity is the executor with the process ID and a random suffix:
 
 ```text
-$ kubectl get lease chalkos-cluster-site -n fleet-site
+$ kubectl get lease chalkos-cluster-site -n chalkos
 NAME                   HOLDER                                                       AGE
 chalkos-cluster-site   controller/chalkos-controller-6d9f7-x2kq8#1-K3QF7ZPA          3d
 ```
@@ -32,7 +32,7 @@ While another executor holds the Lease, such as a controller pod that died, the 
 nothing, sets `LeaseHeld`, and tries again every half of `--run-lease-duration`:
 
 ```text
-$ kubectl get cluster site -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="Progressing")].message}'
+$ kubectl get cluster site -n chalkos -o jsonpath='{.status.conditions[?(@.type=="Progressing")].message}'
 the Lease chalkos-cluster-site is held by controller/chalkos-controller-6d9f7-q8m4z#1-7TWD2KXN, renewed at 2026-12-08T10:20:11Z; the controller tries again
 ```
 
@@ -63,7 +63,7 @@ keeps its ID, `status.run.fence` moves to the next generation, the record lists 
 pod reports `LeaseHeld` with the dead pod as the holder:
 
 ```text
-$ kubectl get cluster site -n fleet-site -o jsonpath='{.status.run.id} {.status.run.fence} {.status.run.state}'
+$ kubectl get cluster site -n chalkos -o jsonpath='{.status.run.id} {.status.run.fence} {.status.run.state}'
 site-20261208-42 site/43 Running
 ```
 

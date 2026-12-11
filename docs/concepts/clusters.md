@@ -39,11 +39,11 @@ Cluster/core: Cluster core: configs[0] names the MachineConfig core-registry, wh
 The other Clusters of the namespace are not affected:
 
 ```text
-$ kubectl get clusters -n fleet-site
+$ kubectl get clusters -n chalkos
 NAME   FLAVOR   READY   PAUSED   RUN         AGE
 core   k8s      False   false                3m
 edge   router   True    false    Succeeded   3m
-$ kubectl get cluster core -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}'
+$ kubectl get cluster core -n chalkos -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}'
 MachinePool/workers: MachinePool workers: imageName names node-kvm, which the images of Cluster core do not define
 ```
 
@@ -69,7 +69,7 @@ Every Machine of the namespace carries the label `fleet.chalkos.dev/cluster`, th
 Machines:
 
 ```text
-$ kubectl get cmach -n fleet-site -l fleet.chalkos.dev/cluster=site
+$ kubectl get cmach -n chalkos -l fleet.chalkos.dev/cluster=site
 NAME    CLUSTER   POOL      ADDRESS        PHASE   UP-TO-DATE   AGE
 node1   site      servers   192.168.1.11                        2m
 node3   site      servers   192.168.1.13                        2m
@@ -80,7 +80,7 @@ name exists already, written by hand or owned by another pool, the pool turns `R
 reason `MachineConflict`:
 
 ```text
-$ kubectl get machinepool servers -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}'
+$ kubectl get machinepool servers -n chalkos -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}'
 the Machines node1 exist, and the pool does not own them; delete them or remove them from machines
 ```
 
@@ -103,7 +103,7 @@ documents of the cluster's, the pool's and the machine's own MachineConfigs, plu
 `status.config.desired`.
 
 ```text
-$ kubectl get cluster site -n fleet-site -o yaml
+$ kubectl get cluster site -n chalkos -o yaml
 status:
   observedGeneration: 1
   members:
@@ -111,7 +111,7 @@ status:
     - {name: node2, pool: servers, address: 192.168.1.12}
   conditions:
     - {type: Ready, status: "True", reason: Built, message: "the cluster builds, and so does each node's config"}
-$ kubectl get cmach node1 -n fleet-site -o jsonpath='{.status.config.desired}'
+$ kubectl get cmach node1 -n chalkos -o jsonpath='{.status.config.desired}'
 d2935c0e4b…
 ```
 
@@ -131,7 +131,7 @@ the next reconcile of the cluster: a change to one of its objects, or the resync
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: MachineConfig
-metadata: {name: bgp, namespace: fleet-site}
+metadata: {name: bgp, namespace: chalkos}
 spec:
   documents:
     - apiVersion: chalkos.dev/v1alpha1
@@ -142,7 +142,7 @@ spec:
 ---
 apiVersion: v1
 kind: Secret
-metadata: {name: site-bgp, namespace: fleet-site}
+metadata: {name: site-bgp, namespace: chalkos}
 stringData: {password: s3cret}
 ```
 
@@ -165,7 +165,7 @@ An image that cannot be read leaves `desiredRootHash` as it was, and the control
 every minute:
 
 ```text
-$ kubectl get cmach node1 -n fleet-site -o jsonpath='{.status.os.desiredRootHash}'
+$ kubectl get cmach node1 -n chalkos -o jsonpath='{.status.os.desiredRootHash}'
 8e41a0c7…
 ```
 
@@ -221,7 +221,7 @@ plain HTTP for it. The install itself pulls through the installed node's own doc
 When every source fails, the error names each endpoint it passed over:
 
 ```text
-$ kubectl get cluster core -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="SecretsReady")].message}'
+$ kubectl get cluster core -n chalkos -o jsonpath='{.status.conditions[?(@.type=="SecretsReady")].message}'
 the image node-metal cannot be read: Get "https://ghcr.io/v2/": dial tcp: lookup ghcr.io: no such host, after the mirror https://[fdc8:a1b2:c3d4:ff::11]:5000/v2/ghcr.io: …
 ```
 
@@ -243,11 +243,11 @@ does for a new cluster. The Secret has the type `fleet.chalkos.dev/secrets` and 
 `fleet.chalkos.dev/cluster: <cluster>`:
 
 ```text
-$ kubectl get secret -n fleet-site -l fleet.chalkos.dev/cluster
+$ kubectl get secret -n chalkos -l fleet.chalkos.dev/cluster
 NAME           TYPE                        DATA   AGE
 core-secrets   fleet.chalkos.dev/secrets   1      2m
 edge-secrets   fleet.chalkos.dev/secrets   1      2m
-$ kubectl get cluster core -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="SecretsReady")].message}'
+$ kubectl get cluster core -n chalkos -o jsonpath='{.status.conditions[?(@.type=="SecretsReady")].message}'
 the secrets store core-secrets holds the materials the cluster's images declare
 ```
 
@@ -278,7 +278,7 @@ meanwhile. A Cluster event records each write with the names of the materials it
 their values:
 
 ```text
-$ kubectl events -n fleet-site --for cluster.fleet.chalkos.dev/core
+$ kubectl events -n chalkos --for cluster.fleet.chalkos.dev/core
 LAST SEEN   TYPE     REASON           OBJECT         MESSAGE
 2m          Normal   SecretsCreated   Cluster/core   created the secrets store core-secrets with a new cluster CA
 5s          Normal   SecretsSynced    Cluster/core   synced the secrets store core-secrets: clusterToken generated, joinKey orphaned
@@ -291,7 +291,7 @@ it still creates the store with its cluster CA and node issuer, and reads the im
 [Conditions](../reference/conditions.md#secretsready) lists its reasons:
 
 ```text
-$ kubectl get cluster core -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="SecretsReady")].message}'
+$ kubectl get cluster core -n chalkos -o jsonpath='{.status.conditions[?(@.type=="SecretsReady")].message}'
 the image k8s-metal cannot be read: GET https://registry.site.local/v2/chalkos/k8s-metal/manifests/v1: …
 ```
 
@@ -305,14 +305,14 @@ and name it in the Cluster's `spec.secrets.secretRef`:
 
 ```sh
 age -d -i key.txt core.age > secrets.json
-kubectl create secret generic core-secrets -n fleet-site --from-file=secrets.json
+kubectl create secret generic core-secrets -n chalkos --from-file=secrets.json
 shred -u secrets.json
 ```
 
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: Cluster
-metadata: {name: core, namespace: fleet-site}
+metadata: {name: core, namespace: chalkos}
 spec:
   secrets:
     secretRef: {name: core-secrets}

@@ -10,7 +10,7 @@ condition per kind with its reasons. The concept pages explain what the controll
 case. To read one condition's message:
 
 ```sh
-kubectl get cluster site -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="Progressing")].message}'
+kubectl get cluster site -n chalkos -o jsonpath='{.status.conditions[?(@.type=="Progressing")].message}'
 ```
 
 ## Cluster

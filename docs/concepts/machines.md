@@ -52,7 +52,7 @@ phase turns `Unreachable`, `Ready` turns `False` and `UpToDate` turns `Unknown`.
 it observes again, such as `Running`:
 
 ```text
-$ kubectl get cmach -n fleet-site
+$ kubectl get cmach -n chalkos
 NAME    CLUSTER   POOL      ADDRESS        PHASE         UP-TO-DATE   AGE
 node1   site      servers   192.168.1.11   Running       True         3d
 node2   site      servers   192.168.1.12   Unreachable   Unknown      3d
@@ -97,7 +97,7 @@ for the node's credentials. The controller sends it no install and sets the phas
 `Unreachable` with `Ready=False`, reason `UnknownIdentity`, and a `Warning` event of that reason:
 
 ```text
-$ kubectl get cmach node4 -n fleet-site \
+$ kubectl get cmach node4 -n chalkos \
     -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}'
 the server at 192.168.1.14, the address of an installed node, presents a certificate of fingerprint
 4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce issued by chalkd, which the
@@ -134,12 +134,12 @@ The node reboots into the installed image. Once it answers with its node certifi
 controller reads it like any installed node and the phase turns `Running`:
 
 ```text
-$ kubectl get cmach -n fleet-site -w
+$ kubectl get cmach -n chalkos -w
 NAME    CLUSTER   POOL      ADDRESS        PHASE         UP-TO-DATE   AGE
 node4   site      servers   192.168.1.14   Pending                    1s
 node4   site      servers   192.168.1.14   Installing                 2s
 node4   site      servers   192.168.1.14   Running       True         2m
-$ kubectl events -n fleet-site --for machine.fleet.chalkos.dev/node4
+$ kubectl events -n chalkos --for machine.fleet.chalkos.dev/node4
 LAST SEEN   TYPE     REASON              OBJECT          MESSAGE
 2m          Normal   FingerprintPinned   Machine/node4   trusted the node's certificate fingerprint 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 on first use; compare it with the node's console
 2m          Normal   InstallSent         Machine/node4   the node accepted the install and reboots into the installed image
@@ -168,10 +168,10 @@ a fixed MachineConfig is picked up without touching the Machine.
 [Conditions](../reference/conditions.md#installed) lists every reason and whether it stands.
 
 ```text
-$ kubectl get cmach -n fleet-site node5
+$ kubectl get cmach -n chalkos node5
 NAME    CLUSTER   POOL      ADDRESS        PHASE    UP-TO-DATE   AGE
 node5   site      servers   192.168.1.15   Failed                5m
-$ kubectl get cmach node5 -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="Installed")].reason}'
+$ kubectl get cmach node5 -n chalkos -o jsonpath='{.status.conditions[?(@.type=="Installed")].reason}'
 ConfigRefused
 ```
 
@@ -188,7 +188,7 @@ connection to it and sends the install over that connection alone. It records th
 the console afterwards:
 
 ```text
-$ kubectl get cmach node4 -n fleet-site -o jsonpath='{.status.os.fingerprint}'
+$ kubectl get cmach node4 -n chalkos -o jsonpath='{.status.os.fingerprint}'
 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
 ```
 
@@ -204,7 +204,7 @@ it in the Machine, or in the pool's entry for the machine:
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: MachinePool
-metadata: {name: servers, namespace: fleet-site}
+metadata: {name: servers, namespace: chalkos}
 spec:
   clusterRef: {name: site}
   imageName: node-metal

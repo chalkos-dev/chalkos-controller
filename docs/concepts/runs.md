@@ -22,11 +22,11 @@ Four pages go deeper:
 In short:
 
 ```sh
-kubectl get cluster site -n fleet-site                       # the RUN column: the last run's state
-kubectl get cluster site -n fleet-site -o yaml               # status.run and the Progressing condition
-kubectl get cmach -n fleet-site                              # Updating while a run changes a node
-kubectl events -n fleet-site --for cluster.fleet.chalkos.dev/site
-kubectl patch cluster site -n fleet-site --type merge -p '{"spec":{"paused":true}}'
+kubectl get cluster site -n chalkos                       # the RUN column: the last run's state
+kubectl get cluster site -n chalkos -o yaml               # status.run and the Progressing condition
+kubectl get cmach -n chalkos                              # Updating while a run changes a node
+kubectl events -n chalkos --for cluster.fleet.chalkos.dev/site
+kubectl patch cluster site -n chalkos --type merge -p '{"spec":{"paused":true}}'
 ```
 
 ## When does a run start?
@@ -67,10 +67,10 @@ The Cluster's `Progressing` condition says what the controller decided and why. 
 a run changes the cluster's nodes, or is being stopped, and `False` otherwise:
 
 ```text
-$ kubectl get cluster site -n fleet-site
+$ kubectl get cluster site -n chalkos
 NAME   FLAVOR   READY   PAUSED   RUN       AGE
 site   k8s      True    false    Running   3d
-$ kubectl get cluster site -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="Progressing")]}' | jq .
+$ kubectl get cluster site -n chalkos -o jsonpath='{.status.conditions[?(@.type=="Progressing")]}' | jq .
 {
   "type": "Progressing",
   "status": "True",
@@ -165,7 +165,7 @@ The controller records each run in four places: the Cluster's `status.run`, each
 `record`, the engine's full run record, which a resume continues from:
 
 ```text
-$ kubectl get cluster site -n fleet-site -o yaml
+$ kubectl get cluster site -n chalkos -o yaml
 status:
   run:
     id: site-20261208-42
@@ -223,12 +223,12 @@ the run, when the run last sent it a change, and why it failed. While the run is
 node is part way through, the Machine's phase is `Updating`:
 
 ```text
-$ kubectl get cmach -n fleet-site
+$ kubectl get cmach -n chalkos
 NAME    CLUSTER   POOL      ADDRESS        PHASE      UP-TO-DATE   AGE
 node1   site      servers   192.168.1.11   Running    True         3d
 node2   site      servers   192.168.1.12   Updating   False        3d
 node3   site      servers   192.168.1.13   Running    False        3d
-$ kubectl get cmach node2 -n fleet-site -o jsonpath='{.status.update}' | jq .
+$ kubectl get cmach node2 -n chalkos -o jsonpath='{.status.update}' | jq .
 {
   "run": "site-20261208-42",
   "delivery": "live",
@@ -248,7 +248,7 @@ it answers. `status.update` stays after the run ends, with the node's last state
 The controller records the start and the end of each run as Events of the Cluster:
 
 ```text
-$ kubectl events -n fleet-site --for cluster.fleet.chalkos.dev/site
+$ kubectl events -n chalkos --for cluster.fleet.chalkos.dev/site
 LAST SEEN   TYPE      REASON          OBJECT         MESSAGE
 3h          Normal    RunStarted      Cluster/site   upgrade of 3 nodes
 3h          Normal    RunSucceeded    Cluster/site   run site-20261208-41 succeeded
@@ -266,10 +266,10 @@ The full trail, every line the run prints, goes to the controller's log with the
 `status.run.last` holds only the last line, and `record.trail.entries` the count:
 
 ```text
-$ kubectl logs -n chalkos-system deploy/chalkos-controller | grep '"cluster":"fleet-site/site"'
-{"level":"info","ts":"2026-12-08T10:14:04Z","msg":"node1: delivering config d2935c0e4b1a on trial until 2026-12-08T10:24:04Z","cluster":"fleet-site/site"}
-{"level":"info","ts":"2026-12-08T10:14:30Z","msg":"node1 keeps config d2935c0e4b1a: the trial is confirmed","cluster":"fleet-site/site"}
-{"level":"info","ts":"2026-12-08T10:14:31Z","msg":"node2: delivering config d2935c0e4b1a on trial until 2026-12-08T10:24:31Z","cluster":"fleet-site/site"}
+$ kubectl logs -n chalkos-system deploy/chalkos-controller | grep '"cluster":"chalkos/site"'
+{"level":"info","ts":"2026-12-08T10:14:04Z","msg":"node1: delivering config d2935c0e4b1a on trial until 2026-12-08T10:24:04Z","cluster":"chalkos/site"}
+{"level":"info","ts":"2026-12-08T10:14:30Z","msg":"node1 keeps config d2935c0e4b1a: the trial is confirmed","cluster":"chalkos/site"}
+{"level":"info","ts":"2026-12-08T10:14:31Z","msg":"node2: delivering config d2935c0e4b1a on trial until 2026-12-08T10:24:31Z","cluster":"chalkos/site"}
 ```
 
 The log lines are redacted like the record. The log is the only copy of the full trail, so keep
@@ -281,7 +281,7 @@ The controller resumes only its own runs, whose executor starts with `controller
 run in `status.run` of another executor is neither resumed nor replaced. The controller sets `ForeignRun` and runs nothing on the cluster:
 
 ```text
-$ kubectl get cluster site -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="Progressing")].message}'
+$ kubectl get cluster site -n chalkos -o jsonpath='{.status.conditions[?(@.type=="Progressing")].message}'
 run site-20261208-44 of chalkctl/alice@x1 is unfinished (Failed); the controller starts no run until it is finished with chalkctl or marked abandoned
 ```
 
@@ -289,7 +289,7 @@ Finish the run with the executor that started it, or mark it abandoned with the 
 `fleet.chalkos.dev/abandon-run` on the Cluster, whose value is the run's ID:
 
 ```sh
-kubectl annotate cluster site -n fleet-site fleet.chalkos.dev/abandon-run=site-20261208-44
+kubectl annotate cluster site -n chalkos fleet.chalkos.dev/abandon-run=site-20261208-44
 ```
 
 The controller then treats that run as over and plans a new one from what the nodes run. The

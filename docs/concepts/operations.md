@@ -20,14 +20,14 @@ go deeper:
 In short:
 
 ```sh
-kubectl get cop -n fleet-site                                   # every Operation: its cluster, what it does, phase
-kubectl get cop site-ca-2026 -n fleet-site -o yaml              # status.rotation, status.revocation, conditions
-kubectl events -n fleet-site --for operation.fleet.chalkos.dev/site-ca-2026
-kubectl patch cop site-ca-2026 -n fleet-site --type merge -p '{"spec":{"rotate":{"finishNow":true}}}'
-kubectl delete cmach node4 -n fleet-site --wait=false           # removes the node through node4-remove
+kubectl get cop -n chalkos                                   # every Operation: its cluster, what it does, phase
+kubectl get cop site-ca-2026 -n chalkos -o yaml              # status.rotation, status.revocation, conditions
+kubectl events -n chalkos --for operation.fleet.chalkos.dev/site-ca-2026
+kubectl patch cop site-ca-2026 -n chalkos --type merge -p '{"spec":{"rotate":{"finishNow":true}}}'
+kubectl delete cmach node4 -n chalkos --wait=false           # removes the node through node4-remove
 ```
 
-The examples on this page use the namespace `fleet-site` and the Cluster `site`, whose nodes are
+The examples on this page use the namespace `chalkos` and the Cluster `site`, whose nodes are
 `node1` to `node4`.
 
 ## Asking for an Operation
@@ -48,7 +48,7 @@ An Operation names its cluster in `spec.clusterRef` and sets exactly one kind:
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: Operation
-metadata: {name: site-node-issuer-2026-12, namespace: fleet-site}
+metadata: {name: site-node-issuer-2026-12, namespace: chalkos}
 spec:
   clusterRef: {name: site}
   rotate: {target: node-issuer}
@@ -65,7 +65,7 @@ cluster's materials, which it runs again when a rotation makes them stale; see
 stale:
 
 ```text
-$ kubectl get cop -n fleet-site
+$ kubectl get cop -n chalkos
 NAME                       CLUSTER   OPERATION                    PHASE       STALE   AGE
 site-node-issuer-2026-12   site      rotate site/node-issuer      Running             12s
 node2-disk-replaced        site      revoke node2 on site         Pending             3s
@@ -126,7 +126,7 @@ document of the cluster's nodes reads `<redacted>`.
 ### Events
 
 ```text
-$ kubectl events -n fleet-site --for operation.fleet.chalkos.dev/node2-disk-replaced
+$ kubectl events -n chalkos --for operation.fleet.chalkos.dev/node2-disk-replaced
 LAST SEEN   TYPE     REASON               OBJECT                          MESSAGE
 40s         Normal   OperationStarted     Operation/node2-disk-replaced   revoke node2 on site: took the cluster's Lease
 37s         Normal   OperationSucceeded   Operation/node2-disk-replaced   revoke node2 on site: certificates of node2 issued before 2026-12-09T09:14:01Z are revoked; trust generation 7 → 8, pushed to 4 nodes
@@ -157,7 +157,7 @@ coordinators first. Every node confirms a phase before the next one starts. `sta
 shows where it stands and which nodes it waits for:
 
 ```text
-$ kubectl get cop site-node-issuer-2026-12 -n fleet-site -o jsonpath='{.status.rotation}' | jq .
+$ kubectl get cop site-node-issuer-2026-12 -n chalkos -o jsonpath='{.status.rotation}' | jq .
 {
   "target": "site/node-issuer",
   "begun": "2026-12-09T10:14:02Z",
@@ -165,7 +165,7 @@ $ kubectl get cop site-node-issuer-2026-12 -n fleet-site -o jsonpath='{.status.r
   "applied": false,
   "waiting": ["node2: waiting for node2 to serve a certificate of the new node issuer"]
 }
-$ kubectl get cop -n fleet-site
+$ kubectl get cop -n chalkos
 NAME                       CLUSTER   OPERATION                 PHASE       STALE   AGE
 site-node-issuer-2026-12   site      rotate site/node-issuer   Succeeded           2m
 ```
@@ -182,7 +182,7 @@ have not expired yet. At its guards the Operation turns `Paused` with reason `Gu
 the cluster's Lease, so the cluster's runs go on while it waits:
 
 ```text
-$ kubectl get cop site-ca-2026 -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="Progressing")].message}'
+$ kubectl get cop site-ca-2026 -n chalkos -o jsonpath='{.status.conditions[?(@.type=="Progressing")].message}'
 the finish waits for 1 guard: clientCertificates; set spec.rotate.finishNow to finish now
 ```
 
@@ -217,21 +217,21 @@ describes them; the Operations change them as chalkctl's commands do:
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: Operation
-metadata: {name: node2-disk-replaced, namespace: fleet-site}
+metadata: {name: node2-disk-replaced, namespace: chalkos}
 spec:
   clusterRef: {name: site}
   revoke: {name: node2, reason: "disk replaced; reinstalling"}
 ---
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: Operation
-metadata: {name: site-retire-node7, namespace: fleet-site}
+metadata: {name: site-retire-node7, namespace: chalkos}
 spec:
   clusterRef: {name: site}
   revoke: {name: node7, retire: true}
 ---
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: Operation
-metadata: {name: site-prune-2026-12, namespace: fleet-site}
+metadata: {name: site-prune-2026-12, namespace: chalkos}
 spec:
   clusterRef: {name: site}
   pruneRevoked: {}
@@ -242,7 +242,7 @@ the store, has the cluster's flavor take the revocation, and pushes the new trus
 that answers. The Cluster's `status.trust` shows the result:
 
 ```text
-$ kubectl get cluster site -n fleet-site -o jsonpath='{.status.trust}' | jq '{generation, revoked, retired}'
+$ kubectl get cluster site -n chalkos -o jsonpath='{.status.trust}' | jq '{generation, revoked, retired}'
 {
   "generation": 9,
   "revoked": [{"name": "node2", "issuedBefore": "2026-12-09T09:14:01Z", "reason": "disk replaced; reinstalling"}],
@@ -283,15 +283,15 @@ pool's `machines`, and the pool deletes the Machine. The controller then runs th
 the cluster's flavor about the node and retires its name, as `chalkctl node remove` does:
 
 ```text
-$ kubectl delete cmach node4 -n fleet-site --wait=false
+$ kubectl delete cmach node4 -n chalkos --wait=false
 machine.fleet.chalkos.dev "node4" deleted
-$ kubectl get cmach node4 -n fleet-site
+$ kubectl get cmach node4 -n chalkos
 NAME    CLUSTER   POOL      ADDRESS        PHASE      UP-TO-DATE   AGE
 node4   site      servers   192.168.1.14   Removing   True         41d
-$ kubectl get cop node4-remove -n fleet-site
+$ kubectl get cop node4-remove -n chalkos
 NAME           CLUSTER   OPERATION                PHASE       STALE   AGE
 node4-remove   site      remove node4 from site   Succeeded           38s
-$ kubectl get cmach node4 -n fleet-site
+$ kubectl get cmach node4 -n chalkos
 Error from server (NotFound): machines.fleet.chalkos.dev "node4" not found
 ```
 
@@ -304,7 +304,7 @@ apiVersion: fleet.chalkos.dev/v1alpha1
 kind: Operation
 metadata:
   name: node4-remove
-  namespace: fleet-site
+  namespace: chalkos
   labels:
     fleet.chalkos.dev/machine: node4
     fleet.chalkos.dev/created-by: chalkos-controller
@@ -342,14 +342,14 @@ rotation of the node issuer.
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: Operation
-metadata: {name: site-renew-all, namespace: fleet-site}
+metadata: {name: site-renew-all, namespace: chalkos}
 spec:
   clusterRef: {name: site}
   renew: {all: true}
 ```
 
 ```text
-$ kubectl get cop site-renew-all -n fleet-site -o jsonpath='{.status.renewed} {.status.last}{"\n"}'
+$ kubectl get cop site-renew-all -n chalkos -o jsonpath='{.status.renewed} {.status.last}{"\n"}'
 ["node1","node2","node3","node4"] node4 serves a new node certificate; it expires 2027-12-09T11:02:40Z
 ```
 
@@ -371,7 +371,7 @@ those left out taking their defaults, and `outputs` says where each output goes:
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: Operation
-metadata: {name: alice-kubeconfig, namespace: fleet-site}
+metadata: {name: alice-kubeconfig, namespace: chalkos}
 spec:
   clusterRef: {name: site}
   run:
@@ -382,7 +382,7 @@ spec:
 ```
 
 ```text
-$ kubectl get secret alice-kubeconfig -n fleet-site -o jsonpath='{.data.kubeconfig}' | base64 -d > alice.kubeconfig
+$ kubectl get secret alice-kubeconfig -n chalkos -o jsonpath='{.data.kubeconfig}' | base64 -d > alice.kubeconfig
 ```
 
 `outputs` maps every output the operation declares, and no other:
@@ -414,7 +414,7 @@ runs take, and holds the Lease only while it acts. Operations go before runs:
   `OperationQueued`:
 
   ```text
-  $ kubectl get cluster site -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="Progressing")]}' | jq .
+  $ kubectl get cluster site -n chalkos -o jsonpath='{.status.conditions[?(@.type=="Progressing")]}' | jq .
   {
     "type": "Progressing",
     "status": "True",

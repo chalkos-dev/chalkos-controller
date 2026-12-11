@@ -28,7 +28,7 @@ so the cluster's runs go on while it waits. `status.rotation.guards` lists the g
 `status.rotation.asked` when the controller last asked them:
 
 ```text
-$ kubectl get cop site-ca-2026 -n fleet-site -o jsonpath='{.status.rotation}' | jq '{phase, applied, guards}'
+$ kubectl get cop site-ca-2026 -n chalkos -o jsonpath='{.status.rotation}' | jq '{phase, applied, guards}'
 {
   "phase": "refresh",
   "applied": true,
@@ -42,7 +42,7 @@ $ kubectl get cop site-ca-2026 -n fleet-site -o jsonpath='{.status.rotation}' | 
     }
   ]
 }
-$ kubectl get cop site-ca-2026 -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="Progressing")].message}'
+$ kubectl get cop site-ca-2026 -n chalkos -o jsonpath='{.status.conditions[?(@.type=="Progressing")].message}'
 the finish waits for 1 guard: clientCertificates; set spec.rotate.finishNow to finish now
 ```
 
@@ -63,16 +63,16 @@ one go, or later:
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: Operation
-metadata: {name: site-ca-leak, namespace: fleet-site}
+metadata: {name: site-ca-leak, namespace: chalkos}
 spec:
   clusterRef: {name: site}
   rotate: {target: ca, finishNow: true}
 ```
 
 ```text
-$ kubectl patch cop site-ca-2026 -n fleet-site --type merge -p '{"spec":{"rotate":{"finishNow":true}}}'
+$ kubectl patch cop site-ca-2026 -n chalkos --type merge -p '{"spec":{"rotate":{"finishNow":true}}}'
 operation.fleet.chalkos.dev/site-ca-2026 patched
-$ kubectl patch cop site-ca-2026 -n fleet-site --type merge -p '{"spec":{"rotate":{"finishNow":false}}}'
+$ kubectl patch cop site-ca-2026 -n chalkos --type merge -p '{"spec":{"rotate":{"finishNow":false}}}'
 The Operation "site-ca-2026" is invalid: spec.rotate: Invalid value: "object": finishNow cannot be unset once set
 ```
 

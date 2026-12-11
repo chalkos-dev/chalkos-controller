@@ -29,7 +29,7 @@ Store it in a `kubernetes.io/tls` Secret in the Cluster's namespace. The file ho
 so it serves as `--cert` and as `--key`:
 
 ```sh
-kubectl create secret tls prod-installer -n fleet-site \
+kubectl create secret tls prod-installer -n chalkos \
   --cert=prod-installer.pem --key=prod-installer.pem
 ```
 
@@ -38,7 +38,7 @@ Name the Secret in the Cluster's `spec.bootstrapClients`:
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: Cluster
-metadata: {name: site, namespace: fleet-site}
+metadata: {name: site, namespace: chalkos}
 spec:
   bootstrapClients:
     - secretRef: {name: prod-installer}
@@ -55,7 +55,7 @@ gets the admin certificate. The controller skips `file` entries, which chalkctl 
 The controller records which Secret the node accepted in a `BootstrapClientAccepted` event:
 
 ```text
-$ kubectl events -n fleet-site --for machine.fleet.chalkos.dev/node4
+$ kubectl events -n chalkos --for machine.fleet.chalkos.dev/node4
 LAST SEEN   TYPE     REASON                    OBJECT          MESSAGE
 2m          Normal   FingerprintPinned         Machine/node4   trusted the node's certificate fingerprint 9f86d081… on first use; compare it with the node's console
 2m          Normal   BootstrapClientAccepted   Machine/node4   the node accepts installers of the Bootstrap CA acme bootstrap 2027: presented the bootstrap client prod-installer of the Secret prod-installer
@@ -71,7 +71,7 @@ When the node accepts none of the certificates, the Machine turns `Failed` with 
 `BootstrapRefused`, and the message names the Bootstrap CA that the node asks for:
 
 ```text
-$ kubectl get cmach node5 -n fleet-site \
+$ kubectl get cmach node5 -n chalkos \
     -o jsonpath='{.status.conditions[?(@.type=="Installed")].message}'
 the node at 192.168.1.15 refuses the controller's client certificates: the node accepts installers
 of another Bootstrap CA: it accepts installers of the Bootstrap CA acme bootstrap 2037 alone, and
@@ -95,7 +95,7 @@ again at once.
 A bootstrap client lives a year by default, so replace it before then:
 
 ```sh
-kubectl create secret tls prod-installer -n fleet-site \
+kubectl create secret tls prod-installer -n chalkos \
   --cert=prod-installer.pem --key=prod-installer.pem --dry-run=client -o yaml | kubectl apply -f -
 ```
 
