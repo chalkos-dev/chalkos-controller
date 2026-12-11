@@ -25,3 +25,4 @@ jobs:
       actions: read
       contents: read
       issues: write
+      pull-requests: read
