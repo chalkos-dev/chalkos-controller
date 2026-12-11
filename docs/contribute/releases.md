@@ -26,3 +26,27 @@ clusters pull the image and users install the chart without credentials.
 
 [Install](../get-started/install.md#verify-the-release) describes how to verify what a release
 published.
+
+## chalkos releases
+
+The controller is pinned to a chalkos release: `go.mod` requires it and the flake input `chalkos`
+names its tag, and the two move together. When chalkos publishes a release, its release workflow
+sends the repository dispatch `upstream-release` here. The workflow `bump-upstream.yml` then runs
+`.github/scripts/bump-upstream.sh`. The script moves `go.mod`, `go.sum`, the flake input,
+`flake.lock` and the vendor hash to the release and writes the generated files again with
+`nix run .#generate`. The workflow opens the pull request `deps: update chalkos to <tag>` from
+the branch `deps/chalkos-<tag>`, labelled `dependencies`, and closes the pull request of an older
+chalkos release that is still open. A maintainer reviews and merges it, adding `e2e` when the
+release warrants the end-to-end test. The `deps:` type makes release-please release the
+controller.
+
+When a dispatch was lost, or to make the pull request again, start the workflow by hand. An
+empty tag takes chalkos's newest release:
+
+```sh
+gh workflow run bump-upstream.yml -f dependency=chalkos -f tag=v0.32.0
+```
+
+Renovate, the Mend app, updates every other dependency each Monday. It leaves chalkos alone, so
+no second pull request competes with the workflow's. It moves the chalkos-k8s release of the
+end-to-end test and the KubeVirt guide, as [Develop](develop.md) describes.

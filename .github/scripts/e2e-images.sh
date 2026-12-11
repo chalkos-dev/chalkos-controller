@@ -3,8 +3,13 @@
 # test/e2e/e2e_test.go: bootDisk to that release's boot disk, and startImage and startDisk to the
 # release before it, the image's highest release tag below image's, which the upgrade path starts
 # the cluster on. Each by the digest a pull of its tag resolves.
+#
+# The KubeVirt guide runs the same release: the script sets the guide's image, its boot disks and
+# the release it names to image's, and the chalkctl it installs to the chalkos release that
+# chalkos-k8s pins at that tag.
 set -euo pipefail
 test=test/e2e/e2e_test.go
+guide=docs/guides/kubevirt.md
 repository=chalkos-dev/chalkos-k8s
 ref=$(sed -nE "s#^\\s*image\\s+= \"ghcr\\.io/$repository/([a-z0-9-]+):(v[0-9]+\\.[0-9]+\\.[0-9]+)@sha256:[0-9a-f]{64}\"\$#\\1 \\2#p" "$test")
 read -r image target <<<"$ref"
@@ -47,3 +52,20 @@ sed -i -E \
   -e "s#^(\\s*startDisk\\s+= )\"[^\"]*\"#\\1\"ghcr.io/$repository/$image-disk@$start_disk_digest\"#" \
   "$test"
 echo "image: $image:$target, $image-disk@$disk_digest; start: $image:$start@$start_digest, $image-disk@$start_disk_digest"
+
+chalkctl=$(curl -fsS "https://raw.githubusercontent.com/$repository/$target/flake.nix" |
+  sed -nE 's#^\s*inputs\.chalkos\.url = "github:chalkos-dev/chalkos/(v[0-9]+\.[0-9]+\.[0-9]+)";.*#\1#p')
+if [ -z "$chalkctl" ]; then
+  echo "e2e-images.sh: chalkos-k8s $target pins no chalkos release" >&2
+  exit 1
+fi
+image_digest=$(sed -nE "s#^\s*image\s+= \"ghcr\.io/$repository/$image:$target@(sha256:[0-9a-f]{64})\"\$#\1#p" "$test")
+sed -i -E \
+  -e "s#(oci: \")ghcr\.io/$repository/$image:v[^@\"]+@sha256:[0-9a-f]{64}\"#\1ghcr.io/$repository/$image:$target@$image_digest\"#" \
+  -e "s#(bootDisk: \"docker://)ghcr\.io/$repository/$image-disk@sha256:[0-9a-f]{64}\"#\1ghcr.io/$repository/$image-disk@$disk_digest\"#" \
+  -e "s#chalkos-k8s v[0-9]+\.[0-9]+\.[0-9]+#chalkos-k8s $target#g" \
+  -e "s#chalkos v[0-9]+\.[0-9]+\.[0-9]+#chalkos $chalkctl#g" \
+  -e "s#github:chalkos-dev/chalkos/v[0-9]+\.[0-9]+\.[0-9]+\#chalkctl#github:chalkos-dev/chalkos/$chalkctl\#chalkctl#g" \
+  -e "s#gh release download v[0-9]+\.[0-9]+\.[0-9]+ -R chalkos-dev/chalkos #gh release download $chalkctl -R chalkos-dev/chalkos #g" \
+  "$guide"
+echo "guide: $image:$target, chalkctl of chalkos $chalkctl"

@@ -60,7 +60,8 @@
     },
     {
       // The chalkos-k8s release the e2e runs, by tag and digest. renovate-fixup.yml then sets its
-      // boot disk and the release before it, which the upgrade path starts on.
+      // boot disk and the release before it, which the upgrade path starts on, and moves the
+      // KubeVirt guide to the same release.
       customType: 'regex',
       description: "The e2e's chalkos-k8s release",
       managerFilePatterns: ['/^test/e2e/e2e_test\\.go$/'],
@@ -126,19 +127,16 @@
       enabled: false,
     },
     {
-      // chalkos stays pinned: its flake input, and its go.mod requirement once the controller
-      // requires it, move together, in one pull request a maintainer approves on the Dependency
-      // Dashboard and merges by hand.
+      // chalkos is bump-upstream.yml's: chalkos's release dispatches it, and it moves the go.mod
+      // requirement and the flake input together in one pull request. A rule of Renovate's would
+      // open a second one.
       matchPackageNames: [
         'github.com/chalkos-dev/chalkos',
         'chalkos',
         'chalkos-dev/chalkos',
         'https://github.com/chalkos-dev/chalkos',
       ],
-      groupName: 'chalkos',
-      groupSlug: 'chalkos',
-      dependencyDashboardApproval: true,
-      automerge: false,
+      enabled: false,
     },
     {
       // The KubeVirt guide's tools, with the e2e's KubeVirt and CDI, in one pull request of type
