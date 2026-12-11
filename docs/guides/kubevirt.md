@@ -694,9 +694,11 @@ machine.fleet.chalkos.dev/prod-workers-94255 condition met
 ```
 
 In the test, the request took three minutes from the annotation to `Done`, most of it for the
-drain. The example's single control plane cannot be held this way: chalkos-k8s's `etcd-quorum`
-gate is disruptive with fewer than three etcd voters, and a disrupt Operation never allows
-disruption, so its Machine stays `Pending` with the gate's reason until the request is removed.
+drain. The example's single control plane is held only when the Cluster allows disruption:
+chalkos-k8s's `etcd-quorum` gate is disruptive with fewer than three etcd voters. Without
+`spec.rollout.allowDisruption: true` on the Cluster, its Machine stays `Pending` with the gate's
+reason and the field to set. With it, the hold goes ahead, and the cluster's API is down until
+the node is back and released.
 [How a disruption runs](../concepts/disruptions.md#how-a-disruption-runs) describes each step and
 what happens when one fails.
 

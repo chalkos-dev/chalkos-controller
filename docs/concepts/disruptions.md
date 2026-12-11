@@ -266,12 +266,45 @@ $ kubectl get events -n prod --sort-by .lastTimestamp \
 From the request to `Done` took three minutes, most of them for the drain and the uncordon. The
 node in the workload cluster is schedulable again.
 
+### Holding a control plane
+
+A hold that would cost the cluster its availability needs the cluster's consent, the same consent
+a run needs. chalkos-k8s's `etcd-quorum` gate is disruptive for an etcd voter while the cluster has
+fewer than three, so a request on the only control plane of a cluster is held back:
+
+```console
+$ kubectl annotate cmach prod-control-plane-x7k2q -n prod fleet.chalkos.dev/disrupt=maintenance
+machine.fleet.chalkos.dev/prod-control-plane-x7k2q annotated
+$ kubectl get cmach prod-control-plane-x7k2q -n prod \
+    -o jsonpath='{.status.conditions[?(@.type=="Disruption")].reason}: {.status.conditions[?(@.type=="Disruption")].message}'
+Pending: Operation prod-control-plane-x7k2q-disrupt: etcd loses its quorum while prod-control-plane-x7k2q reboots, and the cluster's API is down meanwhile; set spec.rollout.allowDisruption on the Cluster, and on a MachinePool of the nodes that sets a rollout, to go ahead
+```
+
+The Operation tries again every `--run-retry` until the request is removed or the cluster allows
+disruption. To allow it, set `allowDisruption` on the Cluster, and on the MachinePool too if the
+pool sets a `rollout` of its own:
+
+```sh
+kubectl patch cluster prod -n prod --type merge -p '{"spec":{"rollout":{"allowDisruption":true}}}'
+```
+
+The next attempt holds the node. The engine logs the gate's reason as allowed, and the Operation's
+`status.last` shows the line until the next one replaces it:
+
+```text
+prod-control-plane-x7k2q: beforeReboot gate etcd-quorum: disruptive, allowed: "etcd loses its quorum while prod-control-plane-x7k2q reboots, and the cluster's API is down meanwhile"
+```
+
+The setting covers the cluster's runs as well, so they may then take down the API too. Set it
+back to `false` once the work is done. A hold that was approved keeps the setting it started with
+when the controller resumes it.
+
 ### When a disruption does not go as asked
 
 | Situation | What happens |
 |---|---|
 | A `beforeReboot` gate denies, such as etcd's quorum gate | The hold fails, and the engine releases what ran. The Machine stays `Pending` with the error, records `DisruptionHeldBack`, and the Operation tries again after `--run-retry`. The infrastructure keeps waiting, so a KubeVirt drain blocks. |
-| A disruptive gate's condition holds | A disrupt Operation never allows disruption, unlike `chalkctl --allow-disruption`, and no field of the Operation or the Machine turns it on. The engine refuses the run before the hold starts, the Machine stays `Pending` with the gate's reason, records `DisruptionHeldBack`, and the Operation tries again every `--run-retry`. chalkos-k8s's `etcd-quorum` gate is disruptive for an etcd voter while the cluster has fewer than three, so a control plane of a cluster with one or two control planes is never held; remove the request to end the retries. |
+| A disruptive gate's condition holds | The disrupt Operation allows disruption only where the cluster's rollout does, as a run would: `spec.rollout.allowDisruption` on the Cluster, and on the node's MachinePool if the pool sets a `rollout` of its own. Without that, the engine refuses the run before the hold starts. The Machine stays `Pending` with the gate's reason and the field to set, records `DisruptionHeldBack`, and the Operation tries again every `--run-retry`. With it, the hold goes ahead and the engine logs the gate's reason. chalkos-k8s's `etcd-quorum` gate is disruptive for an etcd voter while the cluster has fewer than three, so a control plane of a cluster with one or two control planes is held only when the cluster allows disruption. [Holding a control plane](#holding-a-control-plane) shows both cases. |
 | The hold runs longer than `--operation-timeout` | The same as a gate that denies. |
 | The request is removed while the Operation waits for the Lease | The controller deletes the Operation, and the Machine turns `Cancelled`. |
 | The request is removed while the hold runs | The Operation releases the node without the wait for a boot, and the Machine turns `Cancelled`. |
