@@ -20,21 +20,21 @@ version `go.mod` requires. A change to chalkos's kinds takes three steps:
 
 1. In chalkos, change the types and their kubebuilder markers, run `nix run .#generate` there to
    write the deepcopy code, and merge the change.
-2. Wait for a chalkos release, or take the merge commit's pseudo-version.
-3. In this repository, move `go.mod` and the `chalkos` input of `flake.nix` to that version
-   together, as the `lint` check compares them:
+2. Wait for a chalkos release, or take the merge commit.
+3. Move `go.mod` and the `chalkos` input of `flake.nix` to it together, as the `lint` check
+   compares them. For a release, chalkos's release workflow starts `bump-upstream.yml` here,
+   which opens the pull request `deps: update chalkos to <tag>`, as
+   [Releases](releases.md#chalkos-releases) describes. For a commit, run the workflow's script
+   in this repository on a branch of your own:
 
    ```sh
-   nix develop -c go get github.com/chalkos-dev/chalkos@<tag-or-commit>
-   # set inputs.chalkos.url in flake.nix to the same tag or commit
-   nix flake lock
-   .github/scripts/vendor-hash.sh
-   nix run .#generate
+   .github/scripts/bump-upstream.sh chalkos <commit>
    ```
 
-   `nix run .#generate` writes the CRDs (`config/crd/`), the RBAC (`config/rbac/`) and the API
-   reference (`docs/reference/api.md`). Commit them with the bump; the `generated` check fails
-   when they are stale.
+   The script moves `go.mod`, `go.sum`, the flake input and `flake.lock`, sets the vendor hash,
+   and runs `nix run .#generate`, which writes the CRDs (`config/crd/`), the RBAC
+   (`config/rbac/`) and the API reference (`docs/reference/api.md`). Commit them with the bump;
+   the `generated` check fails when they are stale.
 
-`flake.nix` pins chalkos to a commit; the controller builds with its Go toolchain and its docs
-theme. `go.mod` requires the same commit, and the `lint` check fails when they differ.
+`flake.nix` pins chalkos to a release or a commit; the controller builds with its Go toolchain and
+its docs theme. `go.mod` requires the same version, and the `lint` check fails when they differ.

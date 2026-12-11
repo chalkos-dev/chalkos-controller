@@ -1,0 +1,154 @@
+# Opens a pull request that moves chalkos, the upstream of chalkos-controller, to a new release,
+# minutes after the release. chalkos's release workflow sends the repository dispatch
+# upstream-release, with the dependency and the release's tag as its payload, once release-please
+# has created the release. bump-upstream.sh moves chalkos's go.mod requirement and its flake input
+# together, locks the input, sets the vendor hash, and writes the CRDs, the RBAC and the API
+# reference again with nix run .#generate. The workflow commits the change as
+# deps: update <dependency> to <tag>, which release-please releases as a patch, on the branch
+# deps/<dependency>-<tag>, through GitHub's API, which signs the commit as the release GitHub App's
+# bot. It then opens the pull request, labelled dependencies, and closes the open pull requests
+# of the dependency's older releases, which the new one replaces. A maintainer merges it. The
+# App's token makes the commit and opens the pull request, so that ci runs on it. Renovate leaves
+# chalkos alone.
+#
+# Started by hand, the workflow moves the dependency to tag, or to its newest release when tag is
+# empty: a release whose dispatch was lost, or a pull request to make again.
+name: bump-upstream
+
+on:
+  repository_dispatch:
+    types: [upstream-release]
+  workflow_dispatch:
+    inputs:
+      dependency:
+        description: The upstream to move
+        type: choice
+        options: [chalkos]
+      tag:
+        description: The release's tag, such as v0.32.0; empty for the newest release
+        type: string
+        default: ""
+
+permissions: {}
+
+jobs:
+  bump:
+    if: github.repository == 'chalkos-dev/chalkos-controller'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # A dependency's releases queue; the newest one's pull request closes the older ones'.
+    concurrency:
+      group: bump-upstream-${{ github.event.client_payload.dependency || inputs.dependency }}
+      cancel-in-progress: false
+    permissions:
+      # Hestia checks which cached packs GitHub has evicted. The App's token does the rest.
+      actions: read
+    steps:
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app
+        with:
+          client-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      # The dispatch's payload is checked before it names a branch or a module.
+      - name: Check the dependency and the tag
+        id: target
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          DEPENDENCY: ${{ github.event.client_payload.dependency || inputs.dependency }}
+          TAG: ${{ github.event.client_payload.tag || inputs.tag }}
+        run: |
+          # The pull request starts at the run's commit, which must be main's.
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error title=Not main::a bump starts from main, not from $GITHUB_REF"
+            exit 1
+          fi
+          case $DEPENDENCY in
+            chalkos) ;;
+            *)
+              echo "::error title=Unknown dependency::chalkos-controller follows chalkos alone, not '$DEPENDENCY'"
+              exit 1
+              ;;
+          esac
+          if [ -z "$TAG" ]; then
+            TAG=$(gh release view --repo "chalkos-dev/$DEPENDENCY" --json tagName --jq .tagName)
+          fi
+          if ! [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error title=Not a release tag::'$TAG' is not a tag such as v0.32.0"
+            exit 1
+          fi
+          {
+            echo "dependency=$DEPENDENCY"
+            echo "tag=$TAG"
+          } >>"$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/nix
+        with:
+          read-only: true
+      - name: Move the dependency
+        id: bump
+        env:
+          DEPENDENCY: ${{ steps.target.outputs.dependency }}
+          TAG: ${{ steps.target.outputs.tag }}
+        run: |
+          .github/scripts/bump-upstream.sh "$DEPENDENCY" "$TAG"
+          if git diff --quiet; then
+            echo "chalkos-controller is at $DEPENDENCY $TAG already." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "changed=false" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The description's backticks stay as they are.
+          # shellcheck disable=SC2016
+          {
+            echo "Moves $DEPENDENCY to [$TAG](https://github.com/chalkos-dev/$DEPENDENCY/releases/tag/$TAG): its go.mod requirement and its flake input together, with \`.github/scripts/bump-upstream.sh\`."
+            echo
+            echo 'Files changed:'
+            echo
+            git status --short | sed 's/^/    /'
+          } >"$RUNNER_TEMP/body.md"
+          cat "$RUNNER_TEMP/body.md" >>"$GITHUB_STEP_SUMMARY"
+          echo "changed=true" >>"$GITHUB_OUTPUT"
+      - name: Open or update the pull request
+        if: steps.bump.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          SLUG: ${{ steps.app.outputs.app-slug }}
+          DEPENDENCY: ${{ steps.target.outputs.dependency }}
+          TAG: ${{ steps.target.outputs.tag }}
+        run: |
+          branch="deps/$DEPENDENCY-$TAG"
+          title="deps: update $DEPENDENCY to $TAG"
+          id=$(gh api "/users/$SLUG%5Bbot%5D" --jq .id)
+          git config user.name "${SLUG}[bot]"
+          git config user.email "$id+${SLUG}[bot]@users.noreply.github.com"
+          git add -A
+          git commit -s -m "$title"
+          # push-signed.sh commits the change on a branch of the run that starts at main's commit,
+          # and the branch then takes that commit, so a run again replaces what the branch held.
+          run="$branch-$GITHUB_RUN_ID"
+          gh api -X POST "repos/$GH_REPO/git/refs" -f ref="refs/heads/$run" -f sha="$GITHUB_SHA" --silent
+          trap 'gh api -X DELETE "repos/$GH_REPO/git/refs/heads/$run" --silent' EXIT
+          GITHUB_REPOSITORY=$GH_REPO .github/scripts/push-signed.sh "$run" "$GITHUB_SHA"
+          head=$(gh api "repos/$GH_REPO/git/ref/heads/$run" --jq .object.sha)
+          if gh api "repos/$GH_REPO/git/ref/heads/$branch" --silent 2>/dev/null; then
+            gh api -X PATCH "repos/$GH_REPO/git/refs/heads/$branch" -f sha="$head" -F force=true --silent
+          else
+            gh api -X POST "repos/$GH_REPO/git/refs" -f ref="refs/heads/$branch" -f sha="$head" --silent
+          fi
+          number=$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            gh pr edit "$number" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh pr create --base main --head "$branch" --title "$title" --body-file "$RUNNER_TEMP/body.md" \
+              --label dependencies
+          fi
+          # The pull requests of the dependency's other releases.
+          gh pr list --state open --label dependencies --json number,headRefName \
+            --jq ".[] | select(.headRefName | startswith(\"deps/$DEPENDENCY-v\")) | select(.headRefName != \"$branch\") | .number" |
+            while read -r older; do
+              gh pr close "$older" --delete-branch
+            done

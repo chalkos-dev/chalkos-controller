@@ -29,8 +29,8 @@ import (
 )
 
 // The chalkos-k8s release the cluster runs, by its digest, and its boot disk. Renovate moves
-// image; renovate-fixup.yml then sets bootDisk, startImage and startDisk to match it with
-// .github/scripts/e2e-images.sh.
+// image; renovate-fixup.yml then sets bootDisk, startImage and startDisk to match it, and moves
+// docs/guides/kubevirt.md to the same release, with .github/scripts/e2e-images.sh.
 const (
 	image    = "ghcr.io/chalkos-dev/chalkos-k8s/k8s-1-37-kvm:v0.10.0@sha256:ec7f2d5fdf04ce1209a7ac48d6567ed628ecadaec5945060ba04d2e4465480d4"
 	bootDisk = "ghcr.io/chalkos-dev/chalkos-k8s/k8s-1-37-kvm-disk@sha256:b64e274012af43e1a6b646531537c9237243a9a5328f4a95383d6e178c77a34e"

@@ -69,7 +69,10 @@ machine, run one at a time, for example under `flock`.
 config change and deletes the cluster. With `E2E_UPGRADE=1` the cluster starts on the release
 before, `startImage`, and the test upgrades it to `image` instead; that takes 10 to 20 minutes
 more. Renovate moves `image`, and `renovate-fixup.yml` sets the boot disk and the start release to
-match it with `.github/scripts/e2e-images.sh`.
+match it with `.github/scripts/e2e-images.sh`. The same script moves the
+[KubeVirt guide](../guides/kubevirt.md) to that release: its image and boot disks, the
+chalkos-k8s release it names, and the chalkctl it installs, from the chalkos release that
+chalkos-k8s pins at the release's tag.
 
 CI runs the default path on a ready pull request with the label `e2e`, and the upgrade path with
 the label `e2e:upgrade`; give a pull request both to run both side by side. Nightly on `main` and
