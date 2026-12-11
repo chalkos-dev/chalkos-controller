@@ -23,6 +23,16 @@ func member(name string, state api.MemberState) api.ProvisionMember {
 func TestMembers(t *testing.T) {
 	running := provision.MachineState{Exists: true, Running: true}
 	joining := provision.MachineState{Exists: true}
+	joined := provision.MachineState{Exists: true, Running: true, Joined: true}
+	flagged := func(reason string) provision.MachineState {
+		return provision.MachineState{Exists: true, Running: true, Replace: reason}
+	}
+	rr := func(name, reason string, st api.MemberState) api.ProvisionMember {
+		return api.ProvisionMember{Name: name, State: st, ReplaceReason: reason}
+	}
+	surge := func(name, replaces string, st api.MemberState) api.ProvisionMember {
+		return api.ProvisionMember{Name: name, State: st, Replaces: replaces}
+	}
 	for _, c := range []struct {
 		name     string
 		have     []api.ProvisionMember
@@ -51,12 +61,64 @@ func TestMembers(t *testing.T) {
 			want:     []api.ProvisionMember{member("a", api.MemberRemoving), member("n1", api.MemberPending)}},
 		{name: "replace joins first", replicas: 1,
 			have:     []api.ProvisionMember{member("a", api.MemberRunning)},
-			machines: map[string]provision.MachineState{"a": {Exists: true, Running: true, Replace: true}},
-			want:     []api.ProvisionMember{member("a", api.MemberRunning), {Name: "n1", State: api.MemberPending, Replaces: "a"}}},
-		{name: "replace removes once the new one runs", replicas: 1,
-			have:     []api.ProvisionMember{member("a", api.MemberRunning), {Name: "n1", State: api.MemberJoining, Replaces: "a"}},
-			machines: map[string]provision.MachineState{"a": {Exists: true, Running: true, Replace: true}, "n1": running},
-			want:     []api.ProvisionMember{member("a", api.MemberRemoving), {Name: "n1", State: api.MemberRunning, Replaces: "a"}}},
+			machines: map[string]provision.MachineState{"a": flagged("x")},
+			want:     []api.ProvisionMember{rr("a", "x", api.MemberRunning), surge("n1", "a", api.MemberPending)}},
+		{name: "replace removes once the new one joined", replicas: 1,
+			have:     []api.ProvisionMember{rr("a", "x", api.MemberRunning), surge("n1", "a", api.MemberJoining)},
+			machines: map[string]provision.MachineState{"a": flagged("x"), "n1": joined},
+			want:     []api.ProvisionMember{rr("a", "x", api.MemberRemoving), surge("n1", "a", api.MemberRunning)}},
+		{name: "replace does not remove while the new one only runs", replicas: 1,
+			have:     []api.ProvisionMember{rr("a", "x", api.MemberRunning), surge("n1", "a", api.MemberJoining)},
+			machines: map[string]provision.MachineState{"a": flagged("x"), "n1": running},
+			want:     []api.ProvisionMember{rr("a", "x", api.MemberRunning), surge("n1", "a", api.MemberRunning)}},
+		{name: "one surge per pool", replicas: 3,
+			have:     []api.ProvisionMember{member("a", api.MemberRunning), member("b", api.MemberRunning), member("c", api.MemberRunning)},
+			machines: map[string]provision.MachineState{"a": running, "b": flagged("x"), "c": flagged("x")},
+			want: []api.ProvisionMember{member("a", api.MemberRunning), rr("b", "x", api.MemberRunning), member("c", api.MemberRunning),
+				surge("n1", "b", api.MemberPending)}},
+		{name: "second waits until the first joined", replicas: 3,
+			have: []api.ProvisionMember{member("a", api.MemberRunning), rr("b", "x", api.MemberRunning), member("c", api.MemberRunning),
+				surge("d", "b", api.MemberJoining)},
+			machines: map[string]provision.MachineState{"a": running, "b": flagged("x"), "c": flagged("y"), "d": joined},
+			want: []api.ProvisionMember{member("a", api.MemberRunning), rr("b", "x", api.MemberRemoving), rr("c", "y", api.MemberRunning),
+				surge("d", "b", api.MemberRunning), surge("n1", "c", api.MemberPending)}},
+		{name: "not before joined", replicas: 2,
+			have:     []api.ProvisionMember{member("a", api.MemberRunning), rr("b", "x", api.MemberRunning), surge("d", "b", api.MemberJoining)},
+			machines: map[string]provision.MachineState{"a": running, "b": running, "d": running},
+			want:     []api.ProvisionMember{member("a", api.MemberRunning), rr("b", "x", api.MemberRunning), surge("d", "b", api.MemberRunning)}},
+		{name: "request vanished before the surge", replicas: 2,
+			have:     []api.ProvisionMember{member("a", api.MemberRunning), member("b", api.MemberRunning)},
+			machines: map[string]provision.MachineState{"a": running, "b": running},
+			want:     []api.ProvisionMember{member("a", api.MemberRunning), member("b", api.MemberRunning)}},
+		// A restarted VM drops the signal its class rendered the request from: a replacement
+		// that started still completes.
+		{name: "request vanished after the surge", replicas: 2,
+			have:     []api.ProvisionMember{member("a", api.MemberRunning), rr("b", "x", api.MemberRunning), surge("d", "b", api.MemberPending)},
+			machines: map[string]provision.MachineState{"a": running, "b": running, "d": joining},
+			want:     []api.ProvisionMember{member("a", api.MemberRunning), rr("b", "x", api.MemberRunning), surge("d", "b", api.MemberJoining)}},
+		{name: "a started replacement completes after its request cleared", replicas: 2,
+			have:     []api.ProvisionMember{member("a", api.MemberRunning), rr("b", "x", api.MemberRunning), surge("d", "b", api.MemberJoining)},
+			machines: map[string]provision.MachineState{"a": running, "b": running, "d": joined},
+			want:     []api.ProvisionMember{member("a", api.MemberRunning), rr("b", "x", api.MemberRemoving), surge("d", "b", api.MemberRunning)}},
+		{name: "scale-down prefers flagged", replicas: 2,
+			have:     []api.ProvisionMember{member("a", api.MemberRunning), member("b", api.MemberRunning), member("c", api.MemberRunning)},
+			machines: map[string]provision.MachineState{"a": running, "b": flagged("x"), "c": running},
+			want:     []api.ProvisionMember{member("a", api.MemberRunning), member("b", api.MemberRemoving), member("c", api.MemberRunning)}},
+		{name: "scale-down during a surge", replicas: 2,
+			have: []api.ProvisionMember{member("a", api.MemberRunning), rr("b", "x", api.MemberRunning), member("c", api.MemberRunning),
+				surge("d", "b", api.MemberJoining)},
+			machines: map[string]provision.MachineState{"a": running, "b": running, "c": running, "d": joining},
+			want: []api.ProvisionMember{member("a", api.MemberRunning), rr("b", "x", api.MemberRemoving), member("c", api.MemberRunning),
+				surge("d", "b", api.MemberRemoving)}},
+		{name: "surge deleted by hand", replicas: 2,
+			have:     []api.ProvisionMember{member("a", api.MemberRunning), rr("b", "x", api.MemberRunning), surge("d", "b", api.MemberJoining)},
+			machines: map[string]provision.MachineState{"a": running, "b": running, "d": {Exists: true, Deleting: true}},
+			want: []api.ProvisionMember{member("a", api.MemberRunning), rr("b", "x", api.MemberRunning), surge("d", "b", api.MemberRemoving),
+				surge("n1", "b", api.MemberPending)}},
+		{name: "true is a reason", replicas: 1,
+			have:     []api.ProvisionMember{member("a", api.MemberRunning)},
+			machines: map[string]provision.MachineState{"a": flagged("requested with fleet.chalkos.dev/replace")},
+			want:     []api.ProvisionMember{rr("a", "requested with fleet.chalkos.dev/replace", api.MemberRunning), surge("n1", "a", api.MemberPending)}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			gone := func(n string) bool { return slices.Contains(c.gone, n) }

@@ -186,7 +186,8 @@ func (r *ProvisionReconciler) members(ctx context.Context, p *api.Provision) err
 	for _, m := range l.Items {
 		machines[m.Name] = provision.MachineState{
 			Exists: true, Deleting: m.DeletionTimestamp != nil, Running: m.Status.Phase == v1.MachineRunning,
-			Replace: m.Annotations[api.AnnotationReplace] == "true",
+			Joined:  meta.IsStatusConditionTrue(m.Status.Conditions, api.ConditionJoined),
+			Replace: replaceReason(&m),
 		}
 	}
 	// A removed member's objects are gone once its Machine is gone and no object of the
@@ -211,6 +212,19 @@ func (r *ProvisionReconciler) members(ctx context.Context, p *api.Provision) err
 	before := p.DeepCopy()
 	p.Status.Members = next
 	return patchStatus(ctx, r.Client, p, client.MergeFrom(before), before.Status, p.Status)
+}
+
+// replaceReason is the reason of the Machine's replace request: the user's annotation first,
+// then the class's; "true" reads as requested with the annotation.
+func replaceReason(m *v1.Machine) string {
+	switch v := m.Annotations[api.AnnotationReplace]; v {
+	case "":
+	case "true":
+		return "requested with " + api.AnnotationReplace
+	default:
+		return v
+	}
+	return m.Annotations[api.AnnotationReplaceRequested]
 }
 
 // deleted removes every object of a deleted Provision, then lets it go.
