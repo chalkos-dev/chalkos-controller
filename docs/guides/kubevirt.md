@@ -1,20 +1,24 @@
 ---
 title: "KubeVirt"
-description: "Run a chalkos-k8s cluster of KubeVirt virtual machines with chalkos-controller: install the controller and its example classes, apply a Cluster, pools and Provisions, then reach, scale and remove the cluster"
+description: "Run a chalkos-k8s cluster of KubeVirt virtual machines with chalkos-controller: run the KubeVirt example with one script, or install the controller and its example classes, apply a Cluster, pools and Provisions by hand, then reach, scale and remove the cluster"
 ---
 
 # KubeVirt
 
 This guide runs a [chalkos-k8s](https://k8s.chalkos.dev/) cluster inside another Kubernetes
-cluster, the management cluster. The controller makes one KubeVirt virtual machine per node, boots each from the published `k8s-1-37-kvm` image of chalkos-k8s v0.10.0, installs it and
-brings the cluster up. A Service of type LoadBalancer in front of the control planes carries the
+cluster, the management cluster. The controller makes one KubeVirt virtual machine per node, boots
+each from the published `k8s-1-37-kvm` image of chalkos-k8s v0.10.0, installs it and brings the
+cluster up. A Service of type LoadBalancer in front of the control planes carries the
 cluster's API. At the end you read the cluster's nodes through that load balancer, add and replace
 a worker by editing Kubernetes objects, and remove everything again.
 
-The manifests are those of the controller's end-to-end test, which runs this guide's steps on kind
-with KubeVirt. The guide uses kind as the management cluster too. Plan about an hour: the VMs
-import their disks, install and bring the cluster up within the 40 minutes the end-to-end test
-allows for it.
+The manifests are the files of
+[`examples/kubevirt`](https://github.com/chalkos-dev/chalkos-controller/tree/main/examples/kubevirt)
+in the controller's repository, which this guide includes as they are. The controller's end-to-end
+test runs on the same files, with kind as the management cluster, as this guide does.
+[Run the example](#run-the-example) brings everything up with one script; the sections after it
+take the same steps by hand. Plan about an hour: the VMs import their disks, install and bring the
+cluster up within the 40 minutes the end-to-end test allows for it.
 
 ## What you get
 
@@ -71,7 +75,8 @@ The guide sets up kind as such a cluster, on an x86-64 Linux machine with:
 - chalkctl of chalkos v0.27.0, the chalkos release chalkos-k8s v0.10.0 builds on.
 
 The end-to-end test installs the same KubeVirt and CDI releases as this guide, and takes kind and
-cloud-provider-kind from the nixpkgs that the chalkos flake pins. chalkctl comes from the chalkos
+cloud-provider-kind from the nixpkgs that the chalkos flake pins. chalkctl is needed only to
+[give the cluster its own secrets](#give-the-cluster-its-own-secrets), and comes from the chalkos
 flake or from the release's assets:
 
 ```sh
@@ -87,6 +92,46 @@ kind and cloud-provider-kind install with Go:
 go install sigs.k8s.io/kind@v0.33.0
 go install sigs.k8s.io/cloud-provider-kind@v0.10.0
 ```
+
+The steps run from a checkout of the controller's repository at the release this guide belongs to:
+
+<!-- x-release-please-start-version -->
+```sh
+git clone --branch v0.6.3 https://github.com/chalkos-dev/chalkos-controller
+cd chalkos-controller
+```
+<!-- x-release-please-end -->
+
+## Run the example
+
+`examples/kubevirt/run.sh up` takes every step of the sections below up to
+[Watch the cluster come up](#watch-the-cluster-come-up): it creates the kind cluster
+`chalkos-example`, starts cloud-provider-kind in the background, installs KubeVirt, CDI, the
+controller's release and the example classes, and applies the cluster `prod`. It writes the output
+of each command to `run.log` in its work directory, and prints that log's end when a command fails:
+
+RUN_UP_TRANSCRIPT
+
+`nix run .#kubevirt-example -- up` runs the same script with the kind, kubectl and
+cloud-provider-kind of the flake's nixpkgs. The script reads the releases it installs from
+`examples/kubevirt/versions.env`:
+
+```sh title="examples/kubevirt/versions.env"
+--8<-- "examples/kubevirt/versions.env"
+```
+
+From here, [Watch the cluster come up](#watch-the-cluster-come-up) and the sections after it apply
+as they are. `down` deletes the kind cluster, stops cloud-provider-kind and removes its load
+balancer containers:
+
+RUN_DOWN_TRANSCRIPT
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `CLUSTER` | `chalkos-example` | the kind cluster's name |
+| `CONTROLLER_IMAGE_ARCHIVE` | unset | load this image archive into kind and install `config/default` of the checkout, in place of the release's `install.yaml`; the end-to-end test sets it |
+| `SKIP_CLUSTER` | unset | stop before applying `cluster/`; the end-to-end test applies it itself |
+| `WORKDIR` | `$TMPDIR/<cluster>` | `run.log`, and cloud-provider-kind's log and pid |
 
 ## The network the VMs need
 
@@ -123,27 +168,18 @@ The VMs run Kubernetes themselves, with the chalkos-k8s defaults: pods in `10.24
 services in `10.96.0.0/12`. kind uses the same ranges by default. Each VM takes its address from
 the management cluster's pod range, so the management cluster's ranges must stay clear of the
 inner cluster's: an inner pod or service address that equals an outer one leaves the VM two routes
-to it. The kind config below moves kind's ranges to `10.200.0.0/16` and `10.201.0.0/16`. On
+to it. The example's kind config moves kind's ranges to `10.200.0.0/16` and `10.201.0.0/16`. On
 another management cluster, either keep its ranges clear of the inner ones, or set `podCIDRs` and
 `serviceCIDRs` in the inner `Cluster` document, which chalkos-k8s's
 [Kinds](https://k8s.chalkos.dev/reference/kinds/) lists.
 
 ## Create the management cluster
 
-Write the kind config. It mounts `/dev/kvm` into the node, so that KubeVirt never falls back to
-emulation, and moves the pod and service ranges:
+The kind config mounts `/dev/kvm` into the node, so that KubeVirt never falls back to emulation,
+and moves the pod and service ranges:
 
-```yaml title="kind.yaml"
-kind: Cluster
-apiVersion: kind.x-k8s.io/v1alpha4
-networking:
-  podSubnet: 10.200.0.0/16
-  serviceSubnet: 10.201.0.0/16
-nodes:
-  - role: control-plane
-    extraMounts:
-      - hostPath: /dev/kvm
-        containerPath: /dev/kvm
+```yaml title="examples/kubevirt/kind.yaml"
+--8<-- "examples/kubevirt/kind.yaml"
 ```
 
 Create the cluster, and start cloud-provider-kind in a second terminal. It runs in the foreground
@@ -151,7 +187,7 @@ and gives each Service of type LoadBalancer an address on kind's Docker network,
 reaches:
 
 ```sh
-kind create cluster --name chalkos --config kind.yaml --wait 3m
+kind create cluster --name chalkos --config examples/kubevirt/kind.yaml --wait 3m
 ```
 
 ```sh
@@ -177,27 +213,12 @@ node seals its STATE partition to its TPM, so the TPM's state must outlive the v
 without `vmStateStorageClass`, KubeVirt refuses persistent TPMs. The CDI CR takes CDI's defaults,
 with kind's `standard` class as the default StorageClass:
 
-```yaml title="kubevirt.yaml"
-apiVersion: kubevirt.io/v1
-kind: KubeVirt
-metadata:
-  name: kubevirt
-  namespace: kubevirt
-spec:
-  configuration:
-    vmStateStorageClass: standard
-  workloadUpdateStrategy: {}
----
-apiVersion: cdi.kubevirt.io/v1beta1
-kind: CDI
-metadata:
-  name: cdi
-spec:
-  config: {}
+```yaml title="examples/kubevirt/kubevirt.yaml"
+--8<-- "examples/kubevirt/kubevirt.yaml"
 ```
 
 ```sh
-kubectl apply -f kubevirt.yaml
+kubectl apply -f examples/kubevirt/kubevirt.yaml
 kubectl wait -n kubevirt kv/kubevirt --for condition=Available --timeout 15m
 kubectl wait cdi/cdi --for condition=Available --timeout 10m
 ```
@@ -252,7 +273,7 @@ Apply them from the controller's release tag:
 
 <!-- x-release-please-start-version -->
 ```console
-$ kubectl apply -k 'https://github.com/chalkos-dev/chalkos-controller//examples/classes?ref=v0.6.3'
+$ kubectl apply -k 'https://github.com/chalkos-dev/chalkos-controller//examples/kubevirt/classes?ref=v0.6.3'
 clusterrole.rbac.authorization.k8s.io/chalkos-controller-class-kubevirt-node created
 clusterrole.rbac.authorization.k8s.io/chalkos-controller-class-service-lb created
 provisionclass.fleet.chalkos.dev/kubevirt-node created
@@ -267,7 +288,7 @@ service-lb      True    True        ["Endpoint"]   12s
 ```
 <!-- x-release-please-end -->
 
-From a checkout of the repository, `kubectl apply -k examples/classes` applies the same classes.
+From the checkout, `kubectl apply -k examples/kubevirt/classes` applies the same classes.
 
 The classes are examples to copy and adapt, such as for another network binding or a second
 disk. Each comes with a ClusterRole labelled `fleet.chalkos.dev/aggregate-to-controller: "true"`
@@ -277,15 +298,15 @@ name too. `PERMITTED` turns `True` once the controller holds every verb the clas
 [How to write a class](../concepts/provisioning.md#how-to-write-a-class) describes how to write a
 class of your own, and [The example classes](#the-example-classes) below lists their values.
 
-## Give the cluster its secrets
+## Give the cluster its own secrets
 
-A chalkos cluster's secrets are its cluster CA, its node issuer, the secret its nodes' recovery
-keys derive from, and the materials its images declare, such as the Kubernetes CAs. The controller
-keeps them in a Secret of the cluster's namespace, the secrets store, under the key
-`secrets.json`. Without `spec.secrets` on the Cluster, the controller creates the store
-`<cluster>-secrets` with a new cluster CA, as the end-to-end test lets it. Generating the file
-yourself keeps a copy of the cluster CA outside the management cluster, so the nodes stay
-reachable with chalkctl if the management cluster is lost.
+This step is optional. A chalkos cluster's secrets are its cluster CA, its node issuer, the secret
+its nodes' recovery keys derive from, and the materials its images declare, such as the Kubernetes
+CAs. The controller keeps them in a Secret of the cluster's namespace, the secrets store, under the
+key `secrets.json`. The example's Cluster has no `spec.secrets`, so the controller creates the
+store `prod-secrets` with a new cluster CA, as the end-to-end test lets it. Generating the file
+yourself keeps a copy of the cluster CA outside the management cluster, so the nodes stay reachable
+with chalkctl if the management cluster is lost.
 
 Generate the secrets file of the cluster `prod`, of the flavor `k8s`:
 
@@ -299,8 +320,8 @@ warning: prod.json holds the cluster's secrets unencrypted; protect it by other 
 
 The file holds no Kubernetes materials yet. The controller adds those the cluster's image declares
 when it first reconciles the Cluster, and writes them into the same Secret. Put the file into a
-Secret of the namespace `prod` under the key `secrets.json`, and keep `prod.json` in a safe
-place, encrypted, or delete it:
+Secret of the namespace `prod` under the key `secrets.json`, before the cluster is applied, and keep
+`prod.json` in a safe place, encrypted, or delete it:
 
 ```console
 $ kubectl create namespace prod
@@ -309,172 +330,43 @@ $ kubectl create secret generic prod-secrets -n prod --from-file=secrets.json=pr
 secret/prod-secrets created
 ```
 
-The Cluster below names the Secret in `spec.secrets.secretRef`. The store holds the cluster CA's
-key, so whoever reads the Secret administers every node of the cluster; grant `get` on it to the
-controller and the cluster's administrators alone.
-[The secrets store](../concepts/clusters.md#the-secrets-store) describes how the controller keeps
-it in step.
+[Apply the cluster](#apply-the-cluster) then names the Secret in the Cluster's
+`spec.secrets.secretRef`. The store holds the cluster CA's key, so whoever reads the Secret
+administers every node of the cluster; grant `get` on it to the controller and the cluster's
+administrators alone. [The secrets store](../concepts/clusters.md#the-secrets-store) describes how
+the controller keeps it in step.
 
 ## Apply the cluster
 
-The cluster's objects live in the namespace `prod`. Save them as one file.
+The cluster's objects live in the namespace `prod`, in the example's `cluster/` kustomization:
 
-### The documents every node gets
+- MachineConfigs hold lists of chalkos config documents, which the Cluster and the pools name in
+  `configs`. The cluster's documents are the chalkos-k8s `Cluster`, which names the API server's
+  endpoint by reference to the Endpoint `api` that the Provision `prod-api` makes and pins every
+  Kubernetes image by digest, and the `Flannel` document. The pools' documents make one pool
+  control planes and the other workers.
+- The Cluster names its flavor, the image `k8s` by tag and digest, and the cluster's
+  MachineConfig.
+- Each MachinePool names the image and its MachineConfig, and its `nodeTemplate` gives every
+  machine a `SystemDisk` document. `${machine.spec.facts.rootDisk}` reads the fact
+  `rootDisk: /dev/vda` that `kubevirt-node` sets on each Machine, so the node installs onto the VM's
+  one disk, with an 8 GB VAR partition.
+- A Provision asks for infrastructure of a class. `prod-api` makes the API's load balancer: it
+  names its Cluster in `clusterRef`, because it makes no Machines, and the backends are the control
+  plane pool's VMs. The two pool Provisions name their pool in `poolRef` and set `replicas`, which a
+  Provision of a pool requires. `bootDisk` names the `k8s-1-37-kvm-disk` containerDisk, the same
+  image as the Cluster's `k8s` packed for CDI, by its digest alone, because CDI's registry source
+  takes no tag next to a digest.
 
-MachineConfigs hold lists of chalkos config documents, which the Cluster and the pools name in
-`configs`. The cluster's documents are the chalkos-k8s `Cluster`, which names the API
-server's endpoint by reference to the Endpoint `api` that the Provision `prod-api` makes, and
-pins every Kubernetes image by digest, and the `Flannel` document. The pools' documents make one
-pool control planes and the other workers:
-
-```yaml title="cluster.yaml"
-apiVersion: fleet.chalkos.dev/v1alpha1
-kind: MachineConfig
-metadata: {name: cluster, namespace: prod}
-spec:
-  documents:
-    - apiVersion: k8s.chalkos.dev/v1alpha1
-      kind: Cluster
-      metadata: {name: default}
-      spec:
-        endpoint: {endpointRef: {name: api, port: apiserver}}
-        images:
-          apiServer: registry.k8s.io/kube-apiserver:v1.37.3@sha256:1a00343a748fe98faed757d719c4836465dfc63c96a6d3d07f2fc20397971773
-          controllerManager: registry.k8s.io/kube-controller-manager:v1.37.3@sha256:93a91189c9d78dff3143362a1e475a3edd04e8f01b91e621f23fdac3dea7cf8d
-          scheduler: registry.k8s.io/kube-scheduler:v1.37.3@sha256:baff652412202ea98dddc5caa2070800afb267374b3527b344105ae16689f933
-          proxy: registry.k8s.io/kube-proxy:v1.37.3@sha256:bc290f252d4d1dbfd92dbfc66acf2d1f5a83855a0f3e2656e2acb0128dcfcea2
-          etcd: registry.k8s.io/etcd:3.7.0-0@sha256:6ecefbe2510c4a30573a62a4d6dd175acf881ca67003fcd91849a16df7a724d5
-          coredns: registry.k8s.io/coredns/coredns:v1.14.6@sha256:900f9c109f7a33545d3c811516e8376df9019147b750f5ce3e254468769176ea
-          pause: registry.k8s.io/pause:3.10.2@sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4
-          flannel: ghcr.io/flannel-io/flannel:v0.28.9@sha256:708a2c9c1cfbfe529d1dbb249cb7113af117f3ed26b5e3e4c8ee015e10555204
-    # VXLAN between the VMs' pod addresses; 1400 leaves room under kind's 1500.
-    - apiVersion: k8s.chalkos.dev/v1alpha1
-      kind: Flannel
-      metadata: {name: default}
-      spec: {mtu: 1400}
----
-apiVersion: fleet.chalkos.dev/v1alpha1
-kind: MachineConfig
-metadata: {name: control-plane, namespace: prod}
-spec:
-  documents:
-    - apiVersion: k8s.chalkos.dev/v1alpha1
-      kind: Node
-      metadata: {name: default}
-      spec: {type: controlplane}
----
-apiVersion: fleet.chalkos.dev/v1alpha1
-kind: MachineConfig
-metadata: {name: workers, namespace: prod}
-spec:
-  documents:
-    - apiVersion: k8s.chalkos.dev/v1alpha1
-      kind: Node
-      metadata: {name: default}
-      spec: {type: worker}
----
+```yaml title="examples/kubevirt/cluster/cluster.yaml"
+--8<-- "examples/kubevirt/cluster/cluster.yaml"
 ```
 
-### The Cluster and its pools
-
-The Cluster names its flavor, the image `k8s` by tag and digest, its secrets store and the
-cluster's MachineConfig. Each MachinePool names the image and its MachineConfig, and its
-`nodeTemplate` gives every machine a `SystemDisk` document. `${machine.spec.facts.rootDisk}` reads
-the fact `rootDisk: /dev/vda` that `kubevirt-node` sets on each Machine, so the node installs onto
-the VM's one disk, with an 8 GB VAR partition:
-
-```yaml title="cluster.yaml (continued)"
-apiVersion: fleet.chalkos.dev/v1alpha1
-kind: Cluster
-metadata: {name: prod, namespace: prod}
-spec:
-  flavor: k8s
-  images:
-    k8s: {source: {oci: "ghcr.io/chalkos-dev/chalkos-k8s/k8s-1-37-kvm:v0.10.0@sha256:ec7f2d5fdf04ce1209a7ac48d6567ed628ecadaec5945060ba04d2e4465480d4"}}
-  configs: [{name: cluster}]
-  secrets:
-    secretRef: {name: prod-secrets}
----
-apiVersion: fleet.chalkos.dev/v1alpha1
-kind: MachinePool
-metadata: {name: control-plane, namespace: prod}
-spec:
-  clusterRef: {name: prod}
-  imageName: k8s
-  configs: [{name: control-plane}]
-  nodeTemplate:
-    - apiVersion: storage.chalkos.dev/v1alpha1
-      kind: SystemDisk
-      metadata: {name: system}
-      spec:
-        disk: {path: "${machine.spec.facts.rootDisk}"}
-        var: {size: 8G}
----
-apiVersion: fleet.chalkos.dev/v1alpha1
-kind: MachinePool
-metadata: {name: workers, namespace: prod}
-spec:
-  clusterRef: {name: prod}
-  imageName: k8s
-  configs: [{name: workers}]
-  nodeTemplate:
-    - apiVersion: storage.chalkos.dev/v1alpha1
-      kind: SystemDisk
-      metadata: {name: system}
-      spec:
-        disk: {path: "${machine.spec.facts.rootDisk}"}
-        var: {size: 8G}
----
-```
-
-### The Provisions
-
-A Provision asks for infrastructure of a class. `prod-api` makes the API's load balancer: it names
-its Cluster in `clusterRef`, because it makes no Machines, and the backends are the control plane
-pool's VMs. The two pool Provisions name their pool in `poolRef` and set `replicas`, which a
-Provision of a pool requires. `bootDisk` names the `k8s-1-37-kvm-disk` containerDisk, the same
-image as the Cluster's `k8s` packed for CDI, by its digest alone, because CDI's registry source
-takes no tag next to a digest:
-
-```yaml title="cluster.yaml (continued)"
-apiVersion: fleet.chalkos.dev/v1alpha1
-kind: Provision
-metadata: {name: prod-api, namespace: prod}
-spec:
-  classRef: {name: service-lb}
-  clusterRef: {name: prod}
-  values:
-    endpoint: api
-    pool: control-plane
-    ports: [{name: apiserver, port: 6443}]
----
-apiVersion: fleet.chalkos.dev/v1alpha1
-kind: Provision
-metadata: {name: prod-control-plane, namespace: prod}
-spec:
-  classRef: {name: kubevirt-node}
-  poolRef: {name: control-plane}
-  replicas: 1
-  values:
-    memory: 3Gi
-    bootDisk: "docker://ghcr.io/chalkos-dev/chalkos-k8s/k8s-1-37-kvm-disk@sha256:b64e274012af43e1a6b646531537c9237243a9a5328f4a95383d6e178c77a34e"
----
-apiVersion: fleet.chalkos.dev/v1alpha1
-kind: Provision
-metadata: {name: prod-workers, namespace: prod}
-spec:
-  classRef: {name: kubevirt-node}
-  poolRef: {name: workers}
-  replicas: 1
-  values:
-    memory: 2Gi
-    bootDisk: "docker://ghcr.io/chalkos-dev/chalkos-k8s/k8s-1-37-kvm-disk@sha256:b64e274012af43e1a6b646531537c9237243a9a5328f4a95383d6e178c77a34e"
-```
-
-Apply the file:
+Apply the kustomization:
 
 ```console
-$ kubectl apply -f cluster.yaml
+$ kubectl apply -k examples/kubevirt/cluster
+namespace/prod created
 machineconfig.fleet.chalkos.dev/cluster created
 machineconfig.fleet.chalkos.dev/control-plane created
 machineconfig.fleet.chalkos.dev/workers created
@@ -484,6 +376,16 @@ machinepool.fleet.chalkos.dev/workers created
 provision.fleet.chalkos.dev/prod-api created
 provision.fleet.chalkos.dev/prod-control-plane created
 provision.fleet.chalkos.dev/prod-workers created
+```
+
+With a secrets file of your own in the Secret `prod-secrets`, name it on the Cluster right after.
+Until then the Cluster's `SecretsReady` condition is `False` with reason `SecretsInvalid`, because
+the controller takes no Secret named `<cluster>-secrets` that it did not create, and it leaves the
+Secret as it is:
+
+```console
+$ kubectl patch cluster prod -n prod --type merge -p '{"spec":{"secrets":{"secretRef":{"name":"prod-secrets"}}}}'
+cluster.fleet.chalkos.dev/prod patched
 ```
 
 ## Watch the cluster come up
@@ -571,21 +473,15 @@ The admin kubeconfig comes from the k8s flavor's `kubeconfig` operation, which i
 certificate from the cluster's Kubernetes CA. An Operation runs it and writes the kubeconfig into
 a Secret the Operation owns:
 
-```yaml title="kubeconfig.yaml"
-apiVersion: fleet.chalkos.dev/v1alpha1
-kind: Operation
-metadata: {name: prod-kubeconfig, namespace: prod}
-spec:
-  clusterRef: {name: prod}
-  run:
-    operation: k8s/kubeconfig
-    args: {user: admin, validity: 8h}
-    outputs:
-      kubeconfig: {secret: {name: prod-kubeconfig}}
+```yaml title="examples/kubevirt/cluster/kubeconfig.yaml"
+--8<-- "examples/kubevirt/cluster/kubeconfig.yaml"
 ```
 
+The Operation is no part of the `cluster/` kustomization, because the operation needs a cluster that
+is up. Apply it once the cluster is:
+
 ```console
-$ kubectl apply -f kubeconfig.yaml
+$ kubectl apply -f examples/kubevirt/cluster/kubeconfig.yaml
 operation.fleet.chalkos.dev/prod-kubeconfig created
 $ kubectl wait cop/prod-kubeconfig -n prod --for=jsonpath='{.status.phase}'=Succeeded --timeout=5m
 operation.fleet.chalkos.dev/prod-kubeconfig condition met
@@ -674,7 +570,8 @@ kubectl delete namespace prod
 ```
 
 To remove the management cluster too, delete the kind cluster, stop cloud-provider-kind, and
-remove its load balancer containers, which run beside kind's node:
+remove its load balancer containers, which run beside kind's node. For a management cluster that
+`run.sh up` made, `examples/kubevirt/run.sh down` does the same.
 
 ```sh
 kind delete cluster --name chalkos
@@ -796,9 +693,9 @@ release as the Cluster's image: a new chalkos-k8s release changes both.
 
 ### What the end-to-end test needed
 
-The controller's end-to-end test runs these steps on one kind node with about 9 GiB of memory for
-the VMs and the management cluster. It allows 40 minutes for the cluster to come up and for each
-added or replaced worker to join. A slow registry pull or disk import is the usual reason a VM
+The controller's end-to-end test runs these steps, with `run.sh up` and the example's files, on
+one kind node with about 9 GiB of memory for the VMs and the management cluster. It allows 40
+minutes for the cluster to come up and for each added or replaced worker to join. A slow registry pull or disk import is the usual reason a VM
 takes longer.
 
 ## What next
