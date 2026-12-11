@@ -73,4 +73,6 @@ gh workflow run bump-upstream.yml -f dependency=chalkos -f tag=v0.32.0
 
 Renovate, the Mend app, updates every other dependency each Monday. It leaves chalkos alone, so
 no second pull request competes with the workflow's. It moves the chalkos-k8s release of the
-end-to-end test and the KubeVirt guide, as [Develop](develop.md) describes.
+end-to-end test and the KubeVirt guide, as [Develop](develop.md) describes. Branch protection does
+not require branches to be up to date with main, so Renovate rebases its branches only when they
+conflict with main.
