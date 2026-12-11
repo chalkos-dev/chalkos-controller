@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.7.0](https://github.com/chalkos-dev/chalkos-controller/compare/v0.6.3...v0.7.0) (2026-12-11)
+
+
+### Features
+
+* disrupt requests hold a Machine through a disruption Operation ([#104](https://github.com/chalkos-dev/chalkos-controller/issues/104)) ([b2e5417](https://github.com/chalkos-dev/chalkos-controller/commit/b2e54175159151797b3c961adef31c7d27bf009b))
+* **examples:** evacuate a KubeVirt host through a replacement ([#107](https://github.com/chalkos-dev/chalkos-controller/issues/107)) ([9258e55](https://github.com/chalkos-dev/chalkos-controller/commit/9258e55091a4dbd6a7da0441c5fbd61aa446bbb8))
+* **provision:** re-render a Provision when an object its class reads changes ([#100](https://github.com/chalkos-dev/chalkos-controller/issues/100)) ([ab61952](https://github.com/chalkos-dev/chalkos-controller/commit/ab619520e48e1e8f2f2371ca6a5c08375146ae7b))
+* **provision:** replace a provisioned machine whose address changed ([#105](https://github.com/chalkos-dev/chalkos-controller/issues/105)) ([1698f57](https://github.com/chalkos-dev/chalkos-controller/commit/1698f574a77d7e6f195e660d334827766be87ef5))
+* **provision:** replace one member per pool at a time, once its replacement joined ([#103](https://github.com/chalkos-dev/chalkos-controller/issues/103)) ([7480093](https://github.com/chalkos-dev/chalkos-controller/commit/7480093a25004d8be8f0a7ae7e71e19bd228b9bd))
+
+
+### Bug Fixes
+
+* **provision:** accept map values in class schemas ([#101](https://github.com/chalkos-dev/chalkos-controller/issues/101)) ([7991ebe](https://github.com/chalkos-dev/chalkos-controller/commit/7991ebe318f1354c947c1396dccc38a02bf88464))
+
+
+### Dependencies
+
+* update chalkos to v0.33.1 ([#98](https://github.com/chalkos-dev/chalkos-controller/issues/98)) ([d1890e4](https://github.com/chalkos-dev/chalkos-controller/commit/d1890e4badc616df1b3f32f51dd479685ca25edc))
+* update chalkos to v0.34.0 ([#102](https://github.com/chalkos-dev/chalkos-controller/issues/102)) ([1c5ce87](https://github.com/chalkos-dev/chalkos-controller/commit/1c5ce87c365faf2eae907ba47085cf5b49a9b369))
+
 ## [0.6.3](https://github.com/chalkos-dev/chalkos-controller/compare/v0.6.2...v0.6.3) (2026-12-11)
 
 
