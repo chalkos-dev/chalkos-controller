@@ -20,6 +20,8 @@ LAST SEEN   TYPE      REASON          OBJECT         MESSAGE
 ```
 
 No event message holds the value of a secret: the controller replaces each with `<redacted>`.
+[Replacing and disrupting machines](../concepts/disruptions.md) shows the replace and disruption
+events in the order a replacement and a disruption record them.
 
 ## Cluster
 

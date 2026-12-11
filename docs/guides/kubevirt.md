@@ -9,8 +9,9 @@ This guide runs a [chalkos-k8s](https://k8s.chalkos.dev/) cluster inside another
 cluster, the management cluster. The controller makes one KubeVirt virtual machine per node, boots
 each from the published `k8s-1-37-kvm` image of chalkos-k8s v0.10.0, installs it and brings the
 cluster up. A Service of type LoadBalancer in front of the control planes carries the
-cluster's API. At the end you read the cluster's nodes through that load balancer, add and replace
-a worker by editing Kubernetes objects, and remove everything again.
+cluster's API. At the end you read the cluster's nodes through that load balancer, add a worker,
+drain a VM host so that its worker is replaced on another host, hold a worker for maintenance, and
+remove everything again.
 
 The manifests are the files of
 [`examples/kubevirt`](https://github.com/chalkos-dev/chalkos-controller/tree/main/examples/kubevirt)
@@ -66,7 +67,7 @@ The guide sets up kind as such a cluster, on an x86-64 Linux machine with:
 
 - Docker, and read and write access to `/dev/kvm`;
 - about 12 GiB of free memory: the control plane VM takes 3 GiB, the worker 2 GiB, a second worker
-  another 2 GiB, and the four kind nodes, KubeVirt and the controller the rest;
+  or a replacement another 2 GiB, and the four kind nodes, KubeVirt and the controller the rest;
 - inotify limits of at least kind's recommendation, since each kind node runs a virt-handler:
   `sudo sysctl -w fs.inotify.max_user_instances=512 fs.inotify.max_user_watches=524288`;
 - free disk for two to three VM disks of 20 GiB each, which kind's local-path StorageClass keeps
@@ -96,6 +97,13 @@ go install sigs.k8s.io/cloud-provider-kind@v0.10.0
 ```
 
 The steps run from a checkout of the controller's repository at the release this guide belongs to:
+
+!!! note "Host evacuation needs a controller release newer than 0.6.3"
+    The example's Provisions set the `kubevirt-node` value `nodeSelector`, and its class turns a
+    host drain into a replace request. Both need the controller release that follows 0.6.3:
+    0.6.3 refuses the Provisions' values with `ValuesInvalid` and knows no replace requests from
+    classes. release-please moves the version in `examples/kubevirt/versions.env` and in this
+    guide with that release.
 
 <!-- x-release-please-start-version -->
 ```sh
@@ -555,8 +563,7 @@ provision.fleet.chalkos.dev/prod-workers scaled
 
 The annotation `fleet.chalkos.dev/replace` on a Provision's Machine replaces it; its value is the
 reason, and `true` gives none. A new member joins first, and the old one is removed once the new
-one joined the cluster. [Replacing a machine](../concepts/provisioning.md#replacing-a-machine)
-explains the order.
+one joined the cluster:
 
 ```console
 $ kubectl annotate cmach prod-workers-m4tzp -n prod fleet.chalkos.dev/replace=true
@@ -564,7 +571,137 @@ machine.fleet.chalkos.dev/prod-workers-m4tzp annotated
 ```
 
 A Machine of a Provision that you delete by hand is replaced too, under a new name.
-[Members and scaling](../concepts/provisioning.md#members-and-scaling) lists the members' states.
+[Replacing and disrupting machines](../concepts/disruptions.md#how-a-replacement-runs) explains the
+order and the members' states.
+
+## Evacuate a host
+
+A drain of a management cluster node that runs a VM replaces that VM's machine. `kubevirt-node`
+gives its VMs the eviction strategy `External`, so KubeVirt neither evicts nor migrates a VM
+whose host drains. It refuses the eviction of the VM's launcher pod and records the drain in the
+VM instance's `status.evacuationNodeName`. The class renders that as a replace request on the
+Machine. The Provision then adds a member, whose VM runs on another host of the pool, and
+removes the old member once the new one joined. With the old VM gone, the drain finishes.
+
+The transcripts in this section and the next come from the controller's end-to-end test, which
+runs this example on a kind cluster named `chalkos-e2e`, so its hosts are `chalkos-e2e-worker`
+to `chalkos-e2e-worker3`. On a kind cluster made with `--name chalkos` they are `chalkos-worker` to
+`chalkos-worker3`.
+
+Find the host of the worker's VM:
+
+```console
+$ kubectl get vmi -n prod -o custom-columns=NAME:.metadata.name,NODE:.status.nodeName,EVACUATING:.status.evacuationNodeName,PHASE:.status.phase
+NAME                       NODE                  EVACUATING   PHASE
+prod-control-plane-bjtvb   chalkos-e2e-worker    <none>       Running
+prod-workers-64jb9         chalkos-e2e-worker3   <none>       Running
+```
+
+Drain it. The drain retries the eviction every five seconds, and KubeVirt's eviction webhook
+refuses each attempt until the VM is gone:
+
+```console
+$ kubectl drain chalkos-e2e-worker3 --ignore-daemonsets --delete-emptydir-data --timeout 40m
+node/chalkos-e2e-worker3 cordoned
+Warning: ignoring DaemonSet-managed Pods: kube-system/kindnet-f5hzp, kube-system/kube-proxy-k6lm9, kubevirt/virt-handler-hxt2r
+evicting pod prod/virt-launcher-prod-workers-64jb9-5znct
+error when evicting pods/"virt-launcher-prod-workers-64jb9-5znct" -n "prod" (will retry after 5s): admission webhook "virt-launcher-eviction-interceptor.kubevirt.io" denied the request: Eviction triggered evacuation of VMI "prod/prod-workers-64jb9"
+evicting pod prod/virt-launcher-prod-workers-64jb9-5znct
+error when evicting pods/"virt-launcher-prod-workers-64jb9-5znct" -n "prod" (will retry after 5s): admission webhook "virt-launcher-eviction-interceptor.kubevirt.io" denied the request: Evacuation in progress: Eviction triggered evacuation of VMI "prod/prod-workers-64jb9"
+…
+evicting pod prod/virt-launcher-prod-workers-64jb9-5znct
+node/chalkos-e2e-worker3 drained
+```
+
+Meanwhile, in a second terminal, the Machine carries the request, and the new member's VM is
+made:
+
+```console
+$ kubectl get cmach prod-workers-64jb9 -n prod -o jsonpath='{.metadata.annotations}'
+{"fleet.chalkos.dev/replace-requested":"evacuating from chalkos-e2e-worker3"}
+$ kubectl get provision prod-workers -n prod \
+    -o jsonpath='{range .status.members[*]}{.name} {.state} {.replaces} {.replaceReason}{"\n"}{end}'
+prod-workers-64jb9 Running  evacuating from chalkos-e2e-worker3
+prod-workers-94255 Pending prod-workers-64jb9
+```
+
+In the test, the new VM ran on `chalkos-e2e-worker2` 45 seconds later, the new member joined the
+cluster two minutes after that, and the drain finished about three minutes after it started. The
+Provision's events record both steps:
+
+```console
+$ kubectl get events -n prod --sort-by .lastTimestamp \
+    --field-selector involvedObject.name=prod-workers,involvedObject.kind=Provision
+LAST SEEN   TYPE     REASON     OBJECT                   MESSAGE
+9m48s       Normal   Surge      provision/prod-workers   prod-workers-94255 replaces prod-workers-64jb9: evacuating from chalkos-e2e-worker3
+7m2s        Normal   Replaced   provision/prod-workers   prod-workers-94255 joined; prod-workers-64jb9 is removed
+```
+
+Make the host schedulable again once the drain is done:
+
+```console
+$ kubectl uncordon chalkos-e2e-worker3
+node/chalkos-e2e-worker3 uncordoned
+```
+
+Three things to know about evacuations:
+
+- A started drain commits the VM to its replacement. KubeVirt keeps `evacuationNodeName` until the
+  VM instance is gone, even after the drain was cancelled and the host uncordoned.
+- A restart of the VM drops the request, because the new VM instance starts without
+  `evacuationNodeName`. If the new member already exists, the replacement completes anyway; if
+  not, nothing is replaced.
+- While the controller is down, nothing renders the request and nothing is replaced, so KubeVirt
+  keeps refusing the eviction and the drain waits for the controller.
+
+A drain of the control plane's host replaces the control plane the same way, provided the pool's
+hosts have room for a second control plane VM: the old one is removed only once the new one is an
+etcd voter. The example's control-plane pool has a single host, so a drain of that host waits:
+the new VM has no host to run on.
+
+## Hold a node for maintenance
+
+A disrupt request holds a node in place while you work on it. The controller runs the flavor's
+steps before a reboot, which for chalkos-k8s cordon and drain the node in the workload cluster
+and, on a control plane, guard etcd's quorum, and then approves the work. Once you remove the
+request, it waits for the node to be back and uncordons it. Annotate the Machine with the reason:
+
+```console
+$ kubectl annotate cmach prod-workers-94255 -n prod fleet.chalkos.dev/disrupt=e2e
+machine.fleet.chalkos.dev/prod-workers-94255 annotated
+$ kubectl wait cmach/prod-workers-94255 -n prod --timeout 10m \
+    --for=jsonpath='{.status.conditions[?(@.type=="Disruption")].reason}'=Approved
+machine.fleet.chalkos.dev/prod-workers-94255 condition met
+```
+
+The Operation `prod-workers-94255-disrupt` holds the node and the cluster's Lease, so no run
+reboots another node meanwhile. The node is cordoned in the workload cluster:
+
+```console
+$ kubectl get lease chalkos-cluster-prod -n prod -o jsonpath='{.spec.holderIdentity}'
+controller/chalkos-controller-8b6947b86-x4ctc/prod-workers-94255-disrupt#1-XZ7TML4S
+$ kubectl --kubeconfig prod.kubeconfig get node prod-workers-94255 -o jsonpath='{.spec.unschedulable}'
+true
+```
+
+The node may go down now. On the pod network, though, a restarted VM comes back with a new Pod
+IP, and a new address replaces the machine, as
+[Address changes](../concepts/disruptions.md#address-changes) describes. In this example a hold
+therefore suits work that keeps the VM running, or a network on which a VM keeps its address.
+Remove the request when the work is done, and wait for the release:
+
+```console
+$ kubectl annotate cmach prod-workers-94255 -n prod fleet.chalkos.dev/disrupt-
+machine.fleet.chalkos.dev/prod-workers-94255 annotated
+$ kubectl wait cmach/prod-workers-94255 -n prod --timeout 20m \
+    --for=jsonpath='{.status.conditions[?(@.type=="Disruption")].reason}'=Done
+machine.fleet.chalkos.dev/prod-workers-94255 condition met
+```
+
+In the test, the request took three minutes from the annotation to `Done`, most of it for the
+drain.
+[How a disruption runs](../concepts/disruptions.md#how-a-disruption-runs) describes each step and
+what happens when one fails.
 
 ## Remove the cluster
 
@@ -610,6 +747,8 @@ same name, and sets the fact `rootDisk: /dev/vda` on the Machine. Its values:
 | `diskSize` | `20Gi` | the root disk's gross size; see [How big a VM's disk is](#how-big-a-vms-disk-is) |
 | `storageClass` | `""` | the root disk's StorageClass; empty takes the cluster's default |
 | `secureBoot` | `false` | UEFI Secure Boot, with SMM; see [How to turn Secure Boot on](#how-to-turn-secure-boot-on) |
+| `nodeSelector` | none | the labels of the hosts the pool's VMs run on; none lets them run on any host |
+| `hostSpread` | `ScheduleAnyway` | how the pool's VMs spread over hosts: `ScheduleAnyway` prefers one VM per host, `DoNotSchedule` requires it |
 
 A chalkos-k8s release publishes each KVM image twice: as the image a Cluster's `images` names, such
 as `k8s-1-37-kvm`, and as a containerDisk with `-disk` appended, such as `k8s-1-37-kvm-disk`. CDI
@@ -621,8 +760,9 @@ the StorageClass that the KubeVirt CR names in `vmStateStorageClass`.
 The class labels the VM's pod with `fleet.chalkos.dev/cluster`, `fleet.chalkos.dev/pool` and
 `fleet.chalkos.dev/machine`, and reads the running pod of each member through an `externalRef`.
 A Machine's address is its pod's `status.podIP`; until the pod runs, the Machine's resource is
-pending and the Machine waits. A restarted VM gets a new pod and so a new address, and the class
-updates its Machine:
+pending and the Machine waits. A restarted VM gets a new pod and so a new address. Before its node
+is installed, the class updates the Machine's address; after that, the new address replaces the
+machine, as [Address changes](../concepts/disruptions.md#address-changes) describes:
 
 ```console
 $ kubectl -n prod get pods -l kubevirt.io=virt-launcher -L fleet.chalkos.dev/machine
@@ -631,6 +771,14 @@ virt-launcher-prod-workers-m4tzp-q8d2x       3/3     Running   0          4m    
 $ kubectl -n prod get cmach prod-workers-m4tzp -o jsonpath='{.spec.address}'
 10.200.0.22
 ```
+
+The class also reads the pool's VM instances, and renders a drain of a VM's host as a replace
+request, as [Evacuate a host](#evacuate-a-host) shows. `hostSpread` spreads a pool's VMs over its
+hosts, so that one drain takes one control plane at a time. With `DoNotSchedule`, a replacement
+needs a host of its own: the drained host still counts for the spread while it is cordoned, so each
+replacement that runs at once needs one host beyond the drained one and those the pool's other VMs
+run on. Without such a host the new VM stays `Pending`, the old member stays, and the drain waits.
+The default `ScheduleAnyway` places the replacement next to another VM of the pool instead.
 
 A changed class takes effect on a VM's next restart: KubeVirt marks a running VM whose spec changed
 as `RestartRequired` and does not restart it.
@@ -712,9 +860,9 @@ release as the Cluster's image: a new chalkos-k8s release changes both.
 
 The controller's end-to-end test runs these steps, with `run.sh up` and the example's files, on
 the example's four kind nodes. At their peak, with three VMs and a replacement starting, the kind
-nodes used about 12.5 GiB of memory, page cache included. It allows 40
-minutes for the cluster to come up and for each added or replaced worker to join. A slow registry pull or disk import is the usual reason a VM
-takes longer.
+nodes used about 12.5 GiB of memory, page cache included. It allows 40 minutes for the cluster to
+come up and for each added or replaced worker to join. A slow registry pull or disk import is the
+usual reason a VM takes longer.
 
 ## What next
 

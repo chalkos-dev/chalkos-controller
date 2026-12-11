@@ -162,7 +162,8 @@ long as the node has not been installed, up to `--observe-interval`.
 
 The Machine's disruption handshake with its infrastructure, written by the Machine reconciler and
 the Operation `<machine>-disrupt`. A Machine that never had a disrupt request has no `Disruption`
-condition. [Disrupting a node](../concepts/operations.md#disrupting-a-node) describes the handshake.
+condition. [How a disruption runs](../concepts/disruptions.md#how-a-disruption-runs) describes the
+handshake.
 
 | Status | Reason | Meaning |
 |---|---|---|
@@ -193,7 +194,7 @@ Whether the node runs its pool's image and its desired config.
 ### Replacement
 
 A replace request on the Machine and how its replacement stands; see
-[Replacing a machine](../concepts/provisioning.md#replacing-a-machine). The condition is absent on
+[How a replacement runs](../concepts/disruptions.md#how-a-replacement-runs). The condition is absent on
 a Machine with no request, and a Machine that goes `Removing` keeps it until it is gone.
 
 | Status | Reason | Meaning |
@@ -206,8 +207,8 @@ a Machine with no request, and a Machine that goes `Removing` keeps it until it 
 ### Joined
 
 `True` with reason `Joined` once a bring-up found the flavor's `join.joined` true for the node, or
-the node bootstrapped the cluster; before that, the condition is absent. A Provision removes a replaced member only once
-its replacement's Machine has this condition.
+the node bootstrapped the cluster; before that, the condition is absent. A Provision removes a
+replaced member only once its replacement's Machine has this condition.
 
 ## Operation
 
@@ -284,6 +285,6 @@ at once.
 | `False` | `Conflict` | An object of a name the graph renders exists, and the Provision did not make it. |
 | `False` | `Pending` | Resources wait for data, such as a load balancer's address, or for their `readyWhen`. The message names them. |
 | `False` | `Removing` | Objects that left the graph, or of a deleted Provision, are being removed. |
-| `False` | `Replacing` | A member is being replaced. The message names it, the reason and how its replacement stands, as `replacing prod-workers-b (evacuating from kind-worker2): prod-workers-d joins`. |
+| `False` | `Replacing` | A member is being replaced. The message names it, the reason and how its replacement stands, as `replacing prod-workers-64jb9 (evacuating from chalkos-e2e-worker3): prod-workers-94255 joins`. While the replacement's Machine does not exist yet, the message ends in `is being made`. |
 | `False` | `Joining` | Members' Machines do not run yet. The message counts them, as `1 of 2 members run`. |
 | `True` | `Provisioned` | Every object of the graph is applied, and every member runs. |
