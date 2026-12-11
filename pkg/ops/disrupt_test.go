@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -12,6 +13,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/chalkos-dev/chalkos/pkg/fleet"
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 	"github.com/chalkos-dev/chalkos/pkg/hook"
 	"github.com/chalkos-dev/chalkos/pkg/sdk/deliver/delivertest"
@@ -101,13 +103,19 @@ type disruptLab struct {
 
 func newDisruptLab(t *testing.T) *disruptLab {
 	t.Helper()
+	return newDisruptLabOf(t, disruptDescriptor)
+}
+
+// newDisruptLabOf is newDisruptLab with the nodes' images carrying descriptor.
+func newDisruptLabOf(t *testing.T, descriptor string) *disruptLab {
+	t.Helper()
 	table := simnode.Table(t, "chalktest",
 		hook.Read("quorum", func(context.Context, hook.Call, hook.None) hook.Result[hook.None] { return hook.OK(hook.None{}, "") }, hook.Reasons("LAGGING")),
 		hook.Write("drain", func(context.Context, hook.Call, hook.None) hook.Result[hook.None] { return hook.OK(hook.None{}, "") }),
 		hook.Write("uncordon", func(context.Context, hook.Call, hook.None) hook.Result[hook.None] { return hook.OK(hook.None{}, "") }))
 	root := bytes.Repeat([]byte{1}, 32)
 	l := &disruptLab{cluster: &engine.MemoryStore{}}
-	l.sim = simnode.New("lab", []byte(disruptDescriptor), table,
+	l.sim = simnode.New("lab", []byte(descriptor), table,
 		&simnode.Node{Name: "n1", Running: root, Version: "v1"}, &simnode.Node{Name: "n2", Running: root, Version: "v1"})
 	l.m = &fakeMachine{store: &ops.DisruptionStore{Op: &memOp{}, Cluster: l.cluster}}
 	view := l.sim.View("controller/test/n1-disrupt")
@@ -335,4 +343,80 @@ func TestDisruptHoldDenied(t *testing.T) {
 			t.Fatalf("the retry: %+v, %v; approved %d times", out, err, l.m.approves)
 		}
 	})
+}
+
+// disruptiveDescriptor is disruptDescriptor with a disruptive gate on the target, whose condition
+// holds in a cluster of fewer than three nodes, as an etcd quorum gate's does for a voter.
+const disruptiveDescriptor = `{"apiVersion": "orchestration.chalkos.dev/v1alpha1", "flavor": "chalktest",
+	"phases": {
+		"beforeReboot": {"timeout": "1m",
+			"gates": [
+				{"hook": "quorum", "on": {"each": "node.name != target.name"}},
+				{"hook": "quorum", "on": "target", "disruptive": {"when": "cluster.nodes.size() < 3", "reason": "'the cluster loses its quorum while ' + target.name + ' is held'"}}],
+			"actions": [{"hook": "drain", "on": {"anyOf": "node.name != target.name"}}]},
+		"afterReboot": {"actions": [{"hook": "uncordon", "on": {"anyOf": "node.name != target.name"}, "completion": true}]}}}`
+
+// A disruption whose gate is disruptive is held back, unless the rollout of the Cluster and of the
+// node's MachinePool both allow disruption: the error the Operation retries says how to allow it,
+// and an allowed hold says the gate's reason.
+func TestDisruptDisruptiveGate(t *testing.T) {
+	const reason = "the cluster loses its quorum while n1 is held"
+	for _, tc := range []struct {
+		name          string
+		cluster, pool *fleet.Rollout
+		allowed       bool
+	}{
+		{name: "not allowed"},
+		{name: "allowed by the cluster", cluster: &fleet.Rollout{AllowDisruption: true}, allowed: true},
+		{name: "allowed by the cluster and the pool", cluster: &fleet.Rollout{AllowDisruption: true}, pool: &fleet.Rollout{AllowDisruption: true}, allowed: true},
+		{name: "narrowed by the pool", cluster: &fleet.Rollout{AllowDisruption: true}, pool: &fleet.Rollout{MaxUnavailable: 1}},
+		{name: "allowed by the pool alone", pool: &fleet.Rollout{AllowDisruption: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testwait.Bubble(t, func(t *testing.T) {
+				l := newDisruptLabOf(t, disruptiveDescriptor)
+				fc := l.env.Cluster.Fleet()
+				fc.Spec.Rollout, fc.Pool("n1").Spec.Rollout = tc.cluster, tc.pool
+				var said []string
+				l.env.Say = func(format string, args ...any) { said = append(said, fmt.Sprintf(format, args...)) }
+				l.m.set("fw")
+				l.m.clearAfter = 1
+				out, err := ops.Execute(t.Context(), l.env, disruptJob())
+				if !tc.allowed {
+					_, refused := errors.AsType[*ops.Refused](err)
+					if _, disruptive := errors.AsType[*engine.DisruptionError](err); !disruptive || refused ||
+						!strings.Contains(err.Error(), reason) || !strings.Contains(err.Error(), "set spec.rollout.allowDisruption on the Cluster") {
+						t.Fatalf("err = %v", err)
+					}
+					if l.m.approves != 0 || len(l.hooks()) != 0 {
+						t.Errorf("approved %d times; hooks %q", l.m.approves, l.hooks())
+					}
+					return
+				}
+				if err != nil || out.Reason != ops.ReasonDone || l.m.approves != 1 {
+					t.Fatalf("%+v, %v; approved %d times", out, err, l.m.approves)
+				}
+				if !slices.ContainsFunc(said, func(s string) bool { return strings.Contains(s, "disruptive, allowed") && strings.Contains(s, reason) }) {
+					t.Errorf("said %q", said)
+				}
+			})
+		})
+	}
+}
+
+// A run or a disruption refused for a disruptive gate names the Cluster's field that allows it,
+// not chalkctl's flag; other errors stay as they are.
+func TestDisruptionHint(t *testing.T) {
+	refused := fmt.Errorf("plan: %w", &engine.DisruptionError{Reasons: []string{"no other router carries the routes while router reboots"}})
+	got := ops.DisruptionHint(refused).Error()
+	if want := "plan: no other router carries the routes while router reboots; set spec.rollout.allowDisruption on the Cluster, and on a MachinePool of the nodes that sets a rollout, to go ahead"; got != want {
+		t.Errorf("DisruptionHint = %q, want %q", got, want)
+	}
+	if strings.Contains(got, "--allow-disruption") {
+		t.Errorf("DisruptionHint names chalkctl's flag: %q", got)
+	}
+	other := errors.New("router does not answer")
+	if got := ops.DisruptionHint(other); got != other {
+		t.Errorf("DisruptionHint(other) = %v", got)
+	}
 }

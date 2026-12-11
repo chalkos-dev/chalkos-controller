@@ -27,6 +27,7 @@ import (
 
 	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
 	"github.com/chalkos-dev/chalkos-controller/pkg/node"
+	"github.com/chalkos-dev/chalkos-controller/pkg/ops"
 	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
 )
 
@@ -122,19 +123,10 @@ func (x *Runner) Execute(ctx context.Context, key client.ObjectKey, job runs.Job
 		x.Recorder.Eventf(&c, nil, corev1.EventTypeNormal, "RunStarted", "Run", "%s of %d nodes", job.Kind, len(job.Nodes))
 	}
 	rec, err := runs.Execute(ctx, env, job)
-	err = disruptive(err)
+	err = ops.DisruptionHint(err)
 	x.ended(&c, job, rec, err, redact)
 	if err != nil && !saved.Load() {
 		return &notStarted{err: err, msg: redact(err.Error()), generation: job.Generation}
-	}
-	return err
-}
-
-// disruptive adds to the engine's refusal for a disruptive gate how a controller user allows the
-// disruption: a pool with a rollout of its own allows it only where it says so too.
-func disruptive(err error) error {
-	if _, ok := errors.AsType[*engine.DisruptionError](err); ok {
-		return fmt.Errorf("%w; set spec.rollout.allowDisruption on the Cluster, and on a MachinePool of the nodes that sets a rollout, to go ahead", err)
 	}
 	return err
 }

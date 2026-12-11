@@ -181,7 +181,7 @@ func Disrupt(ctx context.Context, env *Env, job Job) (Outcome, error) {
 	}
 	planned, err := e.Plan(ctx, req)
 	if err != nil {
-		return Outcome{}, err
+		return Outcome{}, DisruptionHint(err)
 	}
 	var taken engine.Taken
 	if req.Resume != nil {
@@ -204,7 +204,9 @@ func Disrupt(ctx context.Context, env *Env, job Job) (Outcome, error) {
 }
 
 // planDisruption is the engine and the request of a disruption of the node, as runs.Plan sets
-// them up for a reboot: a resume of rec when it is unfinished.
+// them up for a reboot: a resume of rec when it is unfinished. It allows disruption where the
+// node's rollout does, the Cluster's narrowed by its MachinePool's, as a run of the node would; a
+// resume keeps what rec recorded.
 func planDisruption(env *Env, name string, rec *engine.Record) (*engine.Engine, engine.Request, error) {
 	st := env.setup()
 	e := &engine.Engine{
@@ -221,8 +223,11 @@ func planDisruption(env *Env, name string, rec *engine.Record) (*engine.Engine, 
 		Kind: engine.KindDisrupt, Nodes: []string{name}, All: env.Cluster.NodeNames(), Timeout: env.Timeout,
 		Command: "chalkos-controller", HandOver: func(ctx context.Context, node string) error { return handOver(ctx, env, node) },
 	}
+	if fc := env.Cluster.Fleet(); fc != nil {
+		req.AllowDisruption = fc.RolloutOf([]string{name}).AllowDisruption
+	}
 	if rec.Unfinished() {
-		req.Resume = rec
+		req.Resume, req.AllowDisruption = rec, rec.Inputs.AllowDisruption
 		if t := rec.Inputs.Timeout; t != "" {
 			d, err := time.ParseDuration(t)
 			if err != nil {
@@ -232,6 +237,15 @@ func planDisruption(env *Env, name string, rec *engine.Record) (*engine.Engine, 
 		}
 	}
 	return e, req, nil
+}
+
+// DisruptionHint adds to the engine's refusal for a disruptive gate how a controller user allows
+// the disruption: a pool with a rollout of its own allows it only where it says so too.
+func DisruptionHint(err error) error {
+	if _, ok := errors.AsType[*engine.DisruptionError](err); ok {
+		return fmt.Errorf("%w; set spec.rollout.allowDisruption on the Cluster, and on a MachinePool of the nodes that sets a rollout, to go ahead", err)
+	}
+	return err
 }
 
 // leftHeld reports whether rec is a run that may have left its node held: one that was running
