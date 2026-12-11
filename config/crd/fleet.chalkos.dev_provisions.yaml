@@ -254,9 +254,15 @@ spec:
                       description: Name is the member's name, which its Machine takes.
                         It is never reused.
                       type: string
+                    replaceReason:
+                      description: |-
+                        ReplaceReason is why the member is replaced. The controller records it once the member's
+                        replacement surges, or when the class renders another address for its installed node; from
+                        then on the replacement goes on, whether the request stands or not.
+                      type: string
                     replaces:
                       description: Replaces names the member this one replaces, which
-                        is removed once this one runs.
+                        is removed once this one joined.
                       type: string
                     state:
                       description: State is where the member is.
