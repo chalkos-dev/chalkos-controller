@@ -51,25 +51,42 @@
       datasourceTemplate: 'github-releases',
     },
     {
-      // The KubeVirt and CDI releases whose operators the KubeVirt guide and the e2e apply, in
-      // both files at once. renovate-fixup.yml sets the e2e's hashes after.
+      // The KubeVirt and CDI releases whose operators the KubeVirt guide applies by hand.
       customType: 'regex',
-      description: 'KubeVirt and CDI in the KubeVirt guide and the e2e',
-      managerFilePatterns: ['/^docs/guides/kubevirt\\.md$/', '/^nix/e2e/default\\.nix$/'],
+      description: 'KubeVirt and CDI in the KubeVirt guide',
+      managerFilePatterns: ['/^docs/guides/kubevirt\\.md$/'],
       matchStrings: [
         'https://github\\.com/(?<depName>kubevirt/[^/\\s]+)/releases/download/(?<currentValue>v[^/\\s]+)/',
       ],
       datasourceTemplate: 'github-releases',
     },
     {
-      // The chalkos-k8s release the e2e runs, by tag and digest. renovate-fixup.yml then sets its
-      // boot disk and the release before it, which the upgrade path starts on, and moves the
-      // KubeVirt guide to the same release.
+      // The KubeVirt release the KubeVirt example's run.sh installs, and the e2e with it.
       customType: 'regex',
-      description: "The e2e's chalkos-k8s release",
-      managerFilePatterns: ['/^test/e2e/e2e_test\\.go$/'],
+      description: "KubeVirt in the KubeVirt example's versions.env",
+      managerFilePatterns: ['/^examples/kubevirt/versions\\.env$/'],
+      matchStrings: ['KUBEVIRT_VERSION=(?<currentValue>v\\S+)'],
+      depNameTemplate: 'kubevirt/kubevirt',
+      datasourceTemplate: 'github-releases',
+    },
+    {
+      // The CDI release the KubeVirt example's run.sh installs, and the e2e with it.
+      customType: 'regex',
+      description: "CDI in the KubeVirt example's versions.env",
+      managerFilePatterns: ['/^examples/kubevirt/versions\\.env$/'],
+      matchStrings: ['CDI_VERSION=(?<currentValue>v\\S+)'],
+      depNameTemplate: 'kubevirt/containerized-data-importer',
+      datasourceTemplate: 'github-releases',
+    },
+    {
+      // The chalkos-k8s release the KubeVirt example's cluster runs, and the e2e with it, by tag
+      // and digest. renovate-fixup.yml then sets its boot disk and the release before it, which
+      // the e2e's upgrade path starts on, and moves the KubeVirt guide to the same release.
+      customType: 'regex',
+      description: "The KubeVirt example's chalkos-k8s release",
+      managerFilePatterns: ['/^examples/kubevirt/cluster/cluster\\.yaml$/'],
       matchStrings: [
-        '\\simage\\s+= "(?<depName>ghcr\\.io/chalkos-dev/chalkos-k8s/[a-z0-9-]+):(?<currentValue>v[^@"]+)@(?<currentDigest>sha256:[0-9a-f]{64})"',
+        'oci: "(?<depName>ghcr\\.io/chalkos-dev/chalkos-k8s/[a-z0-9-]+):(?<currentValue>v[^@"]+)@(?<currentDigest>sha256:[0-9a-f]{64})"',
       ],
       datasourceTemplate: 'docker',
       versioningTemplate: 'semver',
