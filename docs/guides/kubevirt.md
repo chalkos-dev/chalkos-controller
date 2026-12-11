@@ -110,7 +110,17 @@ cd chalkos-controller
 controller's release and the example classes, and applies the cluster `prod`. It writes the output
 of each command to `run.log` in its work directory, and prints that log's end when a command fails:
 
-RUN_UP_TRANSCRIPT
+```console
+$ examples/kubevirt/run.sh up
+kind: created cluster chalkos-example
+cloud-provider-kind: started (pid 1779533, log /tmp/chalkos-example/cloud-provider-kind.log)
+kubevirt v1.10.0, cdi v1.67.0: applied; waiting for Available
+chalkos-controller 0.6.3: installed from its release
+classes: kubevirt-node, service-lb Ready
+cluster prod: applied; watch it with: kubectl get chalkos -n prod
+```
+
+It takes a few minutes, most of them waiting for KubeVirt and CDI to become available.
 
 `nix run .#kubevirt-example -- up` runs the same script with the kind, kubectl and
 cloud-provider-kind of the flake's nixpkgs. The script reads the releases it installs from
@@ -124,7 +134,10 @@ From here, [Watch the cluster come up](#watch-the-cluster-come-up) and the secti
 as they are. `down` deletes the kind cluster, stops cloud-provider-kind and removes its load
 balancer containers:
 
-RUN_DOWN_TRANSCRIPT
+```console
+$ examples/kubevirt/run.sh down
+kind: deleted cluster chalkos-example; cloud-provider-kind stopped; load balancer containers removed
+```
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -370,10 +383,10 @@ Apply the kustomization:
 ```console
 $ kubectl apply -k examples/kubevirt/cluster
 namespace/prod created
+cluster.fleet.chalkos.dev/prod created
 machineconfig.fleet.chalkos.dev/cluster created
 machineconfig.fleet.chalkos.dev/control-plane created
 machineconfig.fleet.chalkos.dev/workers created
-cluster.fleet.chalkos.dev/prod created
 machinepool.fleet.chalkos.dev/control-plane created
 machinepool.fleet.chalkos.dev/workers created
 provision.fleet.chalkos.dev/prod-api created
