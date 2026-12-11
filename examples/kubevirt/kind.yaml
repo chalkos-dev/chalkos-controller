@@ -1,8 +1,10 @@
 # The management cluster: a control-plane node, which runs the controller and KubeVirt's and CDI's
 # own pods, and three workers, which host the VMs. The control plane's VM runs on the worker
 # labelled control-plane, the workers' VMs on the two labelled workers, so a drain of a worker's
-# host moves that worker alone, onto the other host. The control-plane node keeps no taint, so the
-# infrastructure runs there and a drain of a VM host evicts only VMs.
+# host moves that worker alone, onto the other host. The control plane's VM has no second host: a
+# drain of its host waits until a node labelled control-plane joins for the replacement to run on.
+# The control-plane node keeps no taint, so the infrastructure runs there and a drain of a VM host
+# evicts only VMs.
 #
 # kind's nodes are privileged containers; /dev/kvm is mounted explicitly into the VM hosts so
 # KubeVirt never falls back to emulation. The VMs take their pods' addresses and run Kubernetes
