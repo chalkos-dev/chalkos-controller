@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	cel.dev/cel-go v0.33.4
 	connectrpc.com/connect/v2 v2.0.2
-	github.com/chalkos-dev/chalkos v0.33.0
+	github.com/chalkos-dev/chalkos v0.33.1
 	github.com/go-logr/logr v1.4.4
 	github.com/google/go-containerregistry v0.22.1
 	github.com/kubernetes-sigs/kro v0.10.0
