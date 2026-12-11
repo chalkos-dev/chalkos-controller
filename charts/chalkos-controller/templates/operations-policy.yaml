@@ -27,6 +27,7 @@ spec:
         has(object.spec.unrevoke) ? 'core.unrevoke' :
         has(object.spec.pruneRevoked) ? 'core.prune-revoked' :
         has(object.spec.remove) ? 'core.remove' :
+        has(object.spec.disrupt) ? 'core.disrupt' :
         'core.renew'
   validations:
     - expression: >-

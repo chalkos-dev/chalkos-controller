@@ -29,6 +29,7 @@ func TestKindsAndSubresources(t *testing.T) {
 		{v1.OperationSpec{ClusterRef: prod, Renew: &v1.RenewOperation{All: true}}, ops.KindRenew, "core.renew", "renew every node of prod"},
 		{v1.OperationSpec{ClusterRef: prod, Renew: &v1.RenewOperation{Nodes: []string{"w1", "w2"}}}, ops.KindRenew, "core.renew", "renew w1 and w2 of prod"},
 		{v1.OperationSpec{ClusterRef: prod, Run: &v1.RunOperation{Operation: "kubernetes/kubeconfig"}}, ops.KindRun, "kubernetes.kubeconfig", "run kubernetes/kubeconfig on prod"},
+		{v1.OperationSpec{ClusterRef: prod, Disrupt: &v1.NameOperation{Name: "w3"}}, ops.KindDisrupt, "core.disrupt", "disrupt w3 on prod"},
 	} {
 		if got := ops.KindOf(c.spec); got != c.kind {
 			t.Errorf("%s: kind %q", c.describe, got)

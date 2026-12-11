@@ -44,6 +44,7 @@ import (
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machines,verbs=patch;update
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=operations,verbs=get;list;watch;create;delete
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=operations/core.remove,verbs=create
+// +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=operations/core.disrupt,verbs=create
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machines/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=clusters;machineconfigs,verbs=get;list;watch

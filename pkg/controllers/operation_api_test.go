@@ -82,3 +82,23 @@ func TestPolicyChecksTheKind(t *testing.T) {
 		t.Fatalf("rotate as carol: %v", err)
 	}
 }
+
+// A disrupt Operation needs operations/core.disrupt: core.remove, which the controller's other
+// Operation of a Machine takes, does not grant it.
+func TestPolicyChecksDisrupt(t *testing.T) {
+	ns := namespace(t)
+	dave, erin := userClient(t, "dave"), userClient(t, "erin")
+	grant(t, ns, "dave", "operations", "operations/core.remove")
+	grant(t, ns, "erin", "operations", "operations/core.disrupt")
+	disrupt := op(ns, "w3-disrupt", v1.OperationSpec{ClusterRef: prod, Disrupt: &v1.NameOperation{Name: "w3"}})
+	eventually(t, func() error {
+		err := dave.Create(t.Context(), disrupt.DeepCopy())
+		if err == nil || !strings.Contains(err.Error(), "may not create operations/core.disrupt") {
+			return fmt.Errorf("disrupt as dave: %v", err)
+		}
+		return nil
+	})
+	if err := erin.Create(t.Context(), disrupt); err != nil {
+		t.Fatalf("disrupt as erin: %v", err)
+	}
+}
