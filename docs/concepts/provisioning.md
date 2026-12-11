@@ -220,6 +220,13 @@ names its kind: with a fixed `metadata.name`, the name must match, and with a se
 `${…}`, the labels must match. A name or selector with an expression matches every object of the
 kind. Every `--provision-resync`, the controller renders each Provision again in any case.
 
+!!! warning "Grant `watch` on every kind an externalRef reads"
+    A class's ClusterRole must grant `watch`, next to `get` and `list`, on each kind its
+    externalRefs read. Without it the class stays `Permitted=False`, the controller adds no watch
+    for that kind, and its Provisions follow a change of those objects only at the next
+    `--provision-resync`, a minute later by default. A class that reads its machines' addresses
+    from Pods, as `kubevirt-node` does, then takes that long to notice a restarted VM.
+
 A watch stays until the controller restarts, because controller-runtime cannot stop one. A kind
 that no class reads any more, after its class was deleted or edited, keeps an idle watch until
 then.

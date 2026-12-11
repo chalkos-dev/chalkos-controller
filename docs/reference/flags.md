@@ -25,7 +25,7 @@ any other, as [Helm values](helm-values.md) describes.
 | `--run-poll` | `3s` | How often a run looks at a node it waits for, such as one that reboots. |
 | `--operation-timeout` | `10m` | How long a rotation waits for one node to confirm a phase, as `chalkctl rotate --timeout`. |
 | `--operation-history` | `168h` | How long the controller keeps the Operations it created itself, such as a Machine's removal, once they finished. |
-| `--provision-resync` | `1m` | How often the controller evaluates a Provision whose `Ready` condition is `True`; a change of an object its class reads evaluates it at once. |
+| `--provision-resync` | `1m` | How often the controller evaluates a Provision whose `Ready` condition is `True`; a change of an object its class reads evaluates it at once, provided the class's ClusterRole grants `watch` on that object's kind; otherwise the resync is the only trigger. |
 
 The controller also takes controller-runtime's logging flags, such as `--zap-log-level` and
 `--zap-devel`.
