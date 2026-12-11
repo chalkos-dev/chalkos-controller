@@ -32,6 +32,13 @@ quiet() {
 }
 
 up() {
+  # Every kind node's virt-handler watches files with inotify; below kind's recommended limits it
+  # exits with "too many open files" and KubeVirt never becomes Available.
+  instances=$(cat /proc/sys/fs/inotify/max_user_instances 2>/dev/null || echo 512)
+  if [ "$instances" -lt 512 ]; then
+    echo "run.sh: fs.inotify.max_user_instances is $instances; KubeVirt needs about 512 on four kind nodes:" >&2
+    echo "  sudo sysctl -w fs.inotify.max_user_instances=512 fs.inotify.max_user_watches=524288" >&2
+  fi
   mkdir -p "$workdir"
   : >"$log"
   quiet kind create cluster --name "$cluster" --config "$dir/kind.yaml" --wait 3m

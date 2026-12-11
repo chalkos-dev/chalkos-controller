@@ -20,7 +20,9 @@ walks through them step by step.
 ## What it needs
 
 An x86-64 Linux machine with Docker, read and write access to `/dev/kvm`, about 12 GiB of free
-memory and 60 GB of free disk. On the `PATH`: kubectl, [kind](https://kind.sigs.k8s.io/) and
+memory, 60 GB of free disk, and inotify limits of at least `fs.inotify.max_user_instances=512`
+and `fs.inotify.max_user_watches=524288`: below them KubeVirt's virt-handler exits with "too many
+open files", and `run.sh up` warns. On the `PATH`: kubectl, [kind](https://kind.sigs.k8s.io/) and
 [cloud-provider-kind](https://github.com/kubernetes-sigs/cloud-provider-kind). With Nix,
 `nix run github:chalkos-dev/chalkos-controller#kubevirt-example -- up` brings its own kind,
 kubectl and cloud-provider-kind.

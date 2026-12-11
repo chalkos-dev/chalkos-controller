@@ -65,8 +65,10 @@ The management cluster needs:
 The guide sets up kind as such a cluster, on an x86-64 Linux machine with:
 
 - Docker, and read and write access to `/dev/kvm`;
-- about 9 GiB of free memory: the control plane VM takes 3 GiB, the worker 2 GiB, a second worker
-  another 2 GiB, and kind, KubeVirt and the controller the rest;
+- about 12 GiB of free memory: the control plane VM takes 3 GiB, the worker 2 GiB, a second worker
+  another 2 GiB, and the four kind nodes, KubeVirt and the controller the rest;
+- inotify limits of at least kind's recommendation, since each kind node runs a virt-handler:
+  `sudo sysctl -w fs.inotify.max_user_instances=512 fs.inotify.max_user_watches=524288`;
 - free disk for two to three VM disks of 20 GiB each, which kind's local-path StorageClass keeps
   on the host's disk;
 - kubectl, Helm,
