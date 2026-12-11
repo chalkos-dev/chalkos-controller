@@ -54,6 +54,7 @@ No event message holds the value of a secret: the controller replaces each with 
 | `Removing` | Normal | The controller removes the node through its `<machine>-remove` Operation. |
 | `NameNotRetired` | Warning | The Machine's Cluster is gone, so the Machine goes without its name being retired. |
 | `ReplaceRequested` | Normal | A replace request appeared on a Machine of a Provision; the message names its source and reason. |
+| `AddressChanged` | Warning | The class renders another address for an installed node; the Machine keeps its address and is replaced. |
 | `ReplaceIgnored` | Warning | A replace request on a Machine no Provision made, which the controller does not replace. |
 
 ## Operation

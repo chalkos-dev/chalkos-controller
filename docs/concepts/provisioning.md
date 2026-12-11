@@ -170,6 +170,14 @@ request stands or not. Some infrastructure drops its signal on its own: KubeVirt
 evacuation request when the VM restarts. A request that clears
 before its surge exists cancels the replacement, and its `Replacement` condition goes.
 
+A changed address replaces the member too. A class renders a Machine's `spec.address` from its
+infrastructure's state, such as a VM's Pod IP, which a restarted VM changes. Once the node was
+installed, the Machine keeps the address its node was installed and joined under, and the
+controller records the reason `address changed from <old> to <new>` on the member and an
+`AddressChanged` event on the Machine. The replacement then runs as for any request. Before the
+first install, the new address is applied in place, since the node holds nothing yet. No setting
+turns this off.
+
 A replace request on a Machine no Provision made, such as one a MachinePool lists, changes
 nothing: the Machine gets `Replacement=False/NotProvisioned` and one `ReplaceIgnored` event.
 
