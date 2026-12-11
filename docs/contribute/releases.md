@@ -40,6 +40,13 @@ chalkos release that is still open. A maintainer reviews and merges it, adding `
 release warrants the end-to-end test. The `deps:` type makes release-please release the
 controller.
 
+The Go release comes with chalkos. The development shell and the Nix builds use the Go that the
+pinned chalkos builds with, and Renovate leaves the `go` directive of go.mod alone.
+`bump-upstream.sh` pins the flake input before it runs `go get`, so when a chalkos release
+requires a newer Go, `go get` runs with that Go and raises the `go` directive to match. Do not
+raise the directive ahead of chalkos: the Nix builds run with `GOTOOLCHAIN=local` and fail with
+`go: go.mod requires go >= 1.27.5 (running go 1.27.4; GOTOOLCHAIN=local)`.
+
 When a dispatch was lost, or to make the pull request again, start the workflow by hand. An
 empty tag takes chalkos's newest release:
 
