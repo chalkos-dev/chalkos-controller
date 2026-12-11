@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.6.2](https://github.com/chalkos-dev/chalkos-controller/compare/v0.6.1...v0.6.2) (2026-12-11)
+
+
+### Bug Fixes
+
+* **controllers:** read a cluster's nodes again when its run ends ([#80](https://github.com/chalkos-dev/chalkos-controller/issues/80)) ([4e8c901](https://github.com/chalkos-dev/chalkos-controller/commit/4e8c9014bfae34f859bba0ee9945facbb605402c))
+
+
+### Dependencies
+
+* update chalkos to v0.32.1 ([#85](https://github.com/chalkos-dev/chalkos-controller/issues/85)) ([b879c7e](https://github.com/chalkos-dev/chalkos-controller/commit/b879c7ee0c9ad83e63b5bd3ac67227aeb211b73f))
+
 ## [0.6.1](https://github.com/chalkos-dev/chalkos-controller/compare/v0.6.0...v0.6.1) (2026-12-10)
 
 

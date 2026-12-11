@@ -16,7 +16,7 @@ cluster runs the image the release built.
 Apply the release's `install.yaml`:
 
 ```console
-$ kubectl apply -f https://github.com/chalkos-dev/chalkos-controller/releases/download/v0.6.1/install.yaml # x-release-please-version
+$ kubectl apply -f https://github.com/chalkos-dev/chalkos-controller/releases/download/v0.6.2/install.yaml # x-release-please-version
 namespace/chalkos-system created
 customresourcedefinition.apiextensions.k8s.io/clusters.fleet.chalkos.dev created
 customresourcedefinition.apiextensions.k8s.io/endpoints.fleet.chalkos.dev created
@@ -38,7 +38,7 @@ $ kubectl -n chalkos-system rollout status deployment/chalkos-controller
 deployment "chalkos-controller" successfully rolled out
 ```
 
-Replace `v0.6.1` with the release you want. Applying a newer release's `install.yaml` upgrades the <!-- x-release-please-version -->
+Replace `v0.6.2` with the release you want. Applying a newer release's `install.yaml` upgrades the <!-- x-release-please-version -->
 controller and its CRDs in place.
 
 `install.yaml` creates:
@@ -62,8 +62,8 @@ The chart's version is the release's version without the `v`. Install it into th
 <!-- x-release-please-start-version -->
 ```console
 $ helm install chalkos-controller oci://ghcr.io/chalkos-dev/charts/chalkos-controller \
-    --version 0.6.1 --namespace chalkos-system --create-namespace
-Pulled: ghcr.io/chalkos-dev/charts/chalkos-controller:0.6.1
+    --version 0.6.2 --namespace chalkos-system --create-namespace
+Pulled: ghcr.io/chalkos-dev/charts/chalkos-controller:0.6.2
 Digest: sha256:<digest>
 NAME: chalkos-controller
 NAMESPACE: chalkos-system
@@ -90,7 +90,7 @@ fails with `namespaces "chalkos-system" not found`. The value `namespace.create`
 <!-- x-release-please-start-version -->
 ```sh
 helm template chalkos-controller oci://ghcr.io/chalkos-dev/charts/chalkos-controller \
-  --version 0.6.1 --namespace chalkos-system --include-crds --set namespace.create=true |
+  --version 0.6.2 --namespace chalkos-system --include-crds --set namespace.create=true |
   kubectl apply --server-side -f -
 ```
 <!-- x-release-please-end -->
@@ -104,10 +104,10 @@ CRDs before the upgrade:
 
 <!-- x-release-please-start-version -->
 ```sh
-helm show crds oci://ghcr.io/chalkos-dev/charts/chalkos-controller --version 0.6.1 |
+helm show crds oci://ghcr.io/chalkos-dev/charts/chalkos-controller --version 0.6.2 |
   kubectl apply --server-side -f -
 helm upgrade chalkos-controller oci://ghcr.io/chalkos-dev/charts/chalkos-controller \
-  --version 0.6.1 --namespace chalkos-system
+  --version 0.6.2 --namespace chalkos-system
 ```
 <!-- x-release-please-end -->
 
@@ -132,10 +132,10 @@ also takes the chart's tag, its version, and checks the digest the tag names now
 
 <!-- x-release-please-start-version -->
 ```sh
-cosign verify ghcr.io/chalkos-dev/charts/chalkos-controller:0.6.1 \
+cosign verify ghcr.io/chalkos-dev/charts/chalkos-controller:0.6.2 \
   --certificate-identity https://github.com/chalkos-dev/chalkos-controller/.github/workflows/release.yml@refs/heads/main \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
-gh attestation verify oci://ghcr.io/chalkos-dev/charts/chalkos-controller:0.6.1 \
+gh attestation verify oci://ghcr.io/chalkos-dev/charts/chalkos-controller:0.6.2 \
   --repo chalkos-dev/chalkos-controller
 ```
 <!-- x-release-please-end -->
@@ -164,11 +164,11 @@ each endpoint:
 <!-- x-release-please-start-version -->
 ```sh
 skopeo copy --all --preserve-digests --dest-cert-dir registry-certs \
-  docker://ghcr.io/chalkos-dev/chalkos-controller:v0.6.1 \
-  docker://registry.lab:5000/ghcr.io/chalkos-dev/chalkos-controller:v0.6.1
+  docker://ghcr.io/chalkos-dev/chalkos-controller:v0.6.2 \
+  docker://registry.lab:5000/ghcr.io/chalkos-dev/chalkos-controller:v0.6.2
 skopeo copy --preserve-digests --dest-cert-dir registry-certs \
-  docker://ghcr.io/chalkos-dev/charts/chalkos-controller:0.6.1 \
-  docker://registry.lab:5000/ghcr.io/chalkos-dev/charts/chalkos-controller:0.6.1
+  docker://ghcr.io/chalkos-dev/charts/chalkos-controller:0.6.2 \
+  docker://registry.lab:5000/ghcr.io/chalkos-dev/charts/chalkos-controller:0.6.2
 ```
 <!-- x-release-please-end -->
 
@@ -183,9 +183,9 @@ CA:
 <!-- x-release-please-start-version -->
 ```console
 $ helm install chalkos-controller oci://registry.lab:5000/ghcr.io/chalkos-dev/charts/chalkos-controller \
-    --version 0.6.1 --namespace chalkos-system --create-namespace \
+    --version 0.6.2 --namespace chalkos-system --create-namespace \
     --cert-file registry-certs/client.cert --key-file registry-certs/client.key --ca-file registry-certs/ca.crt
-Pulled: registry.lab:5000/ghcr.io/chalkos-dev/charts/chalkos-controller:0.6.1
+Pulled: registry.lab:5000/ghcr.io/chalkos-dev/charts/chalkos-controller:0.6.2
 Digest: sha256:<digest>
 NAME: chalkos-controller
 NAMESPACE: chalkos-system
@@ -218,7 +218,7 @@ built:
 <!-- x-release-please-start-version -->
 ```sh
 helm install chalkos-controller oci://registry.lab:5000/ghcr.io/chalkos-dev/charts/chalkos-controller \
-  --version 0.6.1 --namespace chalkos-system --create-namespace \
+  --version 0.6.2 --namespace chalkos-system --create-namespace \
   --cert-file registry-certs/client.cert --key-file registry-certs/client.key --ca-file registry-certs/ca.crt \
   --set image.repository=registry.lab:5000/ghcr.io/chalkos-dev/chalkos-controller
 ```
