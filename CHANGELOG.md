@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.3](https://github.com/chalkos-dev/chalkos-controller/compare/v0.6.2...v0.6.3) (2026-12-11)
+
+
+### Dependencies
+
+* update chalkos to v0.33.0 ([#88](https://github.com/chalkos-dev/chalkos-controller/issues/88)) ([4a01886](https://github.com/chalkos-dev/chalkos-controller/commit/4a01886d5bababd0089eca42d92c48308f01ca05))
+
 ## [0.6.2](https://github.com/chalkos-dev/chalkos-controller/compare/v0.6.1...v0.6.2) (2026-12-11)
 
 
