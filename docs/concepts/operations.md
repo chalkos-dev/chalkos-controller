@@ -1,6 +1,6 @@
 ---
 title: "Operations"
-description: "How to ask the chalkos controller to rotate a cluster's CA or materials, revoke or retire a name, remove a node, renew certificates or run a flavor's operation, and how Operations share a cluster with its runs"
+description: "How to ask the chalkos controller to rotate a cluster's CA or materials, revoke or retire a name, remove a node, renew certificates, run a flavor's operation or hold a node for a disruption, and how Operations share a cluster with its runs"
 ---
 
 # Operations
@@ -43,6 +43,7 @@ An Operation names its cluster in `spec.clusterRef` and sets exactly one kind:
 | `pruneRevoked: {}` | `prune-revoked` | `chalkctl node prune-revoked` |
 | `remove: {name}` | `remove` | `chalkctl node remove <name>`; the controller creates it when a Machine is deleted |
 | `renew: {nodes}` or `renew: {all: true}` | `renew` | `chalkctl node renew` |
+| `disrupt: {name}` | `disrupt` | none; the controller creates it for a Machine's disrupt request |
 | `run: {operation, args, outputs}` | `<flavor>/<operation>` | `chalkctl run <flavor> <operation>` |
 
 ```yaml
@@ -331,6 +332,64 @@ remove phase that keeps failing, delete `<machine>-remove`, create a `revoke` Op
 A Machine whose Cluster is gone goes at once, with a `NameNotRetired` warning event: no store is
 left to retire its name in. A new Cluster of the same name has a new CA, which the old
 certificates do not reach.
+
+## Disrupting a node
+
+A disrupt request asks the controller to hold a node while its infrastructure interrupts it in
+place, as for a firmware update or a host's maintenance, and to release the node once it is back.
+The request is an annotation on the Machine whose value is the reason: a user sets
+`fleet.chalkos.dev/disrupt`, a class's graph renders `fleet.chalkos.dev/disrupt-requested`. An
+empty value is no request. Requests work on every Machine, a pool's as well as a Provision's.
+
+For an installed node, the controller creates the Operation `<machine>-disrupt`, labelled and owned
+as a remove Operation is:
+
+```yaml
+apiVersion: fleet.chalkos.dev/v1alpha1
+kind: Operation
+metadata:
+  name: node4-disrupt
+  namespace: chalkos
+  labels:
+    fleet.chalkos.dev/machine: node4
+    fleet.chalkos.dev/created-by: chalkos-controller
+  ownerReferences: [{apiVersion: fleet.chalkos.dev/v1alpha1, kind: Cluster, name: site, …}]
+spec:
+  clusterRef: {name: site}
+  disrupt: {name: node4}
+```
+
+The Operation queues for the cluster's Lease like any other. It holds the node with the flavor's
+`beforeReboot` gates and actions, such as a quorum check and a drain, and then sets the Machine's
+`Disruption` condition `Approved`: the infrastructure may interrupt the node now. The Operation
+holds the Lease and keeps the node held until the request clears. Once it clears, the Machine turns
+`Returning`, the Operation waits for the node to come back healthy in any boot and pass its `ready`
+gates, runs the `afterReboot` actions, and the Machine turns `Done`. A request that clears before
+approval releases the node at once, and the Machine turns `Cancelled`.
+
+The run's record lives in the Operation's `status.disruption.record`, with `approved` and
+`returned` times beside it, so the cluster's own run record in `status.run` keeps its last run.
+The token the disruption takes goes into the cluster's record too, and the cluster's next run takes
+a token above it. A controller that restarts resumes the recorded run: a node held before the
+restart is not held again, and one handed over waits for the same request to clear.
+
+How the controller handles a disruption that does not go as asked:
+
+- A hold that fails, such as a quorum gate that denies it, leaves the Operation to try again after
+  `--run-retry`. The Machine stays `Pending` with the error, and records `DisruptionHeldBack`.
+- A disruption approved longer than `--disruption-overdue` records `DisruptionOverdue` once. The
+  controller keeps waiting, since it cannot undo an interruption; removing the request ends it.
+- A request that clears while the Operation waits in the queue deletes the Operation, and the
+  Machine turns `Cancelled`. Once the Operation runs, it sees the cleared request itself.
+- A request on a Machine whose node was never installed is approved at once, with no Operation:
+  nothing runs there to hold.
+- A Machine whose Provision member is being replaced, or whose cluster the controller released,
+  stays `Pending` without an Operation.
+- A `disrupt` Operation made by hand, for a Machine without a request, fails: the request is what
+  the infrastructure clears, so the Operation would approve nothing.
+
+A new request after a finished disruption deletes the old Operation, and the controller creates a
+new one.
 
 ## Renewing node certificates
 

@@ -103,6 +103,7 @@ rules:
 - apiGroups:
   - fleet.chalkos.dev
   resources:
+  - operations/core.disrupt
   - operations/core.remove
   verbs:
   - create

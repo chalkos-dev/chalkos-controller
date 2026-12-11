@@ -26,6 +26,7 @@ const (
 	KindRemove   Kind = "remove"
 	KindRenew    Kind = "renew"
 	KindRun      Kind = "run"
+	KindDisrupt  Kind = "disrupt"
 )
 
 // LabelCreatedBy marks the Operations the controller creates itself, with the value CreatedBy:
@@ -54,6 +55,8 @@ func KindOf(spec v1.OperationSpec) Kind {
 		return KindRenew
 	case spec.Run != nil:
 		return KindRun
+	case spec.Disrupt != nil:
+		return KindDisrupt
 	}
 	return ""
 }
@@ -91,6 +94,8 @@ func Describe(spec v1.OperationSpec) string {
 		return fmt.Sprintf("renew %s of %s", strs.And(spec.Renew.Nodes), c)
 	case KindRun:
 		return fmt.Sprintf("run %s on %s", spec.Run.Operation, c)
+	case KindDisrupt:
+		return fmt.Sprintf("disrupt %s on %s", spec.Disrupt.Name, c)
 	}
 	return ""
 }

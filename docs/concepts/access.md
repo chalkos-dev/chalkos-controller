@@ -51,7 +51,7 @@ authorizer whether the user may `create` the virtual subresource of the Operatio
 
 | Kind | Subresource |
 |---|---|
-| `rotate`, `revoke`, `retire`, `unrevoke`, `prune-revoked`, `remove`, `renew` | `operations/core.<kind>` |
+| `rotate`, `revoke`, `retire`, `unrevoke`, `prune-revoked`, `remove`, `renew`, `disrupt` | `operations/core.<kind>` |
 | a flavor operation `<flavor>/<operation>` | `operations/<flavor>.<operation>`, as `operations/k8s.kubeconfig` |
 
 A release's `install.yaml` and the Helm chart install the policy with the CRDs and the controller;
@@ -80,5 +80,6 @@ $ kubectl --as carol create -f site-retire-node7.yaml
 Error from server (Forbidden): error when creating "site-retire-node7.yaml": operations.fleet.chalkos.dev "site-retire-node7" is forbidden: ValidatingAdmissionPolicy 'operations.fleet.chalkos.dev' with binding 'operations.fleet.chalkos.dev' denied request: user carol may not create operations/core.retire in namespace chalkos
 ```
 
-The controller's ClusterRole in `config/rbac/` grants `operations/core.remove`, for the removals it
-creates. Without the policy, nothing checks the kind.
+The controller's ClusterRole in `config/rbac/` grants `operations/core.remove` and
+`operations/core.disrupt`, for the removals and disruptions it creates. Without the policy,
+nothing checks the kind.

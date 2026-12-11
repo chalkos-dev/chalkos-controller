@@ -40,6 +40,7 @@ import (
 	"github.com/chalkos-dev/chalkos/pkg/sdk/sdktest"
 	"github.com/chalkos-dev/chalkos/pkg/sdk/simnode"
 	"github.com/chalkos-dev/chalkos/pkg/tool/tooltest"
+	"github.com/chalkos-dev/chalkos/pkg/uki/ukitest"
 )
 
 // RootHash is the root hash a test node runs.
@@ -75,6 +76,18 @@ func Running(t testing.TB, secrets clustersecrets.Secrets, name, version string)
 // changes the cluster CAs it verifies clients by.
 func Delivered(t testing.TB, secrets clustersecrets.Secrets, name, version, tag, documents string) sdktest.Node {
 	t.Helper()
+	return delivered(t, secrets, name, version, tag, documents, false)
+}
+
+// Booted is Delivered with the UKI it booted on its ESP: a blessed entry of the image test-metal
+// that boots RootHash. Its status then knows its boot, which a disruption waits for.
+func Booted(t testing.TB, secrets clustersecrets.Secrets, name, version, tag, documents string) sdktest.Node {
+	t.Helper()
+	return delivered(t, secrets, name, version, tag, documents, true)
+}
+
+func delivered(t testing.TB, secrets clustersecrets.Secrets, name, version, tag, documents string, booted bool) sdktest.Node {
+	t.Helper()
 	docs, err := config.Parse(strings.NewReader(documents))
 	if err != nil {
 		t.Fatal(err)
@@ -107,6 +120,11 @@ func Delivered(t testing.TB, secrets clustersecrets.Secrets, name, version, tag,
 		// As chalkd, it verifies clients by the cluster CAs it trusts now, which a rotation of
 		// the cluster CA changes.
 		s.ClientCAs = func() *x509.CertPool { return s.Certificate.ClientCAs() }
+		if booted {
+			writeFile(t, filepath.Join(s.Paths.ESP, "EFI", "Linux", "chalkos_1.efi"), string(ukitest.UKI(
+				map[string]string{"IMAGE_ID": "chalkos", "IMAGE_VERSION": "", "CHALKOS_IMAGE": "test-metal", "CHALKOS_PLATFORM": "metal"},
+				"init=/x usrhash="+RootHash)))
+		}
 	})
 }
 

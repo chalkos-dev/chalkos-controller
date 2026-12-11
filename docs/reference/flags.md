@@ -24,6 +24,7 @@ any other, as [Helm values](helm-values.md) describes.
 | `--run-retry` | `5m` | How long the controller waits before it resumes a run that failed, paused or was fenced out, starts again a run that failed to start or was refused on a degraded cluster, tries a failed Operation attempt or refresh again, or runs the maintenance job `revocations` again. |
 | `--run-poll` | `3s` | How often a run looks at a node it waits for, such as one that reboots. |
 | `--operation-timeout` | `10m` | How long a rotation waits for one node to confirm a phase, as `chalkctl rotate --timeout`. |
+| `--disruption-overdue` | `1h` | How long a disruption may stay `Approved` before the controller records the warning `DisruptionOverdue`. The controller keeps waiting after that, since it cannot undo an interruption. |
 | `--operation-history` | `168h` | How long the controller keeps the Operations it created itself, such as a Machine's removal, once they finished. |
 | `--provision-resync` | `1m` | How often the controller evaluates a Provision whose `Ready` condition is `True`; a change of an object its class reads evaluates it at once, provided the class's ClusterRole grants `watch` on that object's kind; otherwise the resync is the only trigger. |
 

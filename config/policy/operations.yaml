@@ -1,7 +1,7 @@
 # Who may create which kind of Operation: RBAC grants each kind as a virtual subresource of
 # operations, which this policy checks with the API server's authorizer. The kinds are
 # core.rotate, core.revoke, core.retire, core.unrevoke, core.prune-revoked, core.remove,
-# core.renew, and <flavor>.<operation> for spec.run.
+# core.renew, core.disrupt, and <flavor>.<operation> for spec.run.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -27,6 +27,7 @@ spec:
         has(object.spec.unrevoke) ? 'core.unrevoke' :
         has(object.spec.pruneRevoked) ? 'core.prune-revoked' :
         has(object.spec.remove) ? 'core.remove' :
+        has(object.spec.disrupt) ? 'core.disrupt' :
         'core.renew'
   validations:
     - expression: >-

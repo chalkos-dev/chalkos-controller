@@ -44,6 +44,7 @@ import (
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machines,verbs=patch;update
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=operations,verbs=get;list;watch;create;delete
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=operations/core.remove,verbs=create
+// +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=operations/core.disrupt,verbs=create
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machines/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=clusters;machineconfigs,verbs=get;list;watch
@@ -93,7 +94,7 @@ const (
 	ReasonRemoveFailed = "RemoveFailed"
 )
 
-// LabelMachine is the label of a remove Operation: the Machine it removes.
+// LabelMachine is the label of a remove or disrupt Operation: the Machine it acts on.
 const LabelMachine = "fleet.chalkos.dev/machine"
 
 // Timing is how often and how long the Machine reconciler works on nodes.
@@ -124,6 +125,9 @@ type MachineReconciler struct {
 	Timing   Timing
 	// Observations hear when it read each installed node; nil drops them.
 	Observations *Observations
+	// RetryAfter is how long a failed disrupt Operation stays before the next one is created:
+	// --run-retry.
+	RetryAfter time.Duration
 }
 
 // Observations are when the Machine reconciler last read each installed node, by Machine, and
@@ -181,11 +185,12 @@ func (o *Observations) set(key client.ObjectKey, at time.Time, config, image str
 	o.at[key] = observation{at: at, config: config, image: image, materials: materials}
 }
 
-// SetupWithManager registers the reconciler. It runs for a change of a Machine's spec or labels,
-// for each Machine of a pool when its spec changes, of a Cluster when its spec or annotations
-// change or its run ends, and again after each Timing interval. It reads Secrets past the cache
-// and does not watch them: an install that waits on a bootstrap client tries again after
-// Timing.Observe and then reads the Secret anew.
+// SetupWithManager registers the reconciler. It runs for a change of a Machine's spec, labels or
+// annotations, which carry its replace and disrupt requests, for each Machine of a pool when its
+// spec changes, of a Cluster when its spec or annotations change or its run ends, for the Machine
+// of a remove or disrupt Operation when that changes, and again after each Timing interval. It
+// reads Secrets past the cache and does not watch them: an install that waits on a bootstrap
+// client tries again after Timing.Observe and then reads the Secret anew.
 func (r *MachineReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("machine").
@@ -232,7 +237,7 @@ func (r *MachineReconciler) members(ctx context.Context, o client.Object) []reco
 	return out
 }
 
-// removes is the Machine a remove Operation removes.
+// removes is the Machine a remove or disrupt Operation acts on.
 func removes(_ context.Context, o client.Object) []reconcile.Request {
 	if name := o.GetLabels()[LabelMachine]; name != "" {
 		return []reconcile.Request{{NamespacedName: client.ObjectKey{Namespace: o.GetNamespace(), Name: name}}}
@@ -240,8 +245,9 @@ func removes(_ context.Context, o client.Object) []reconcile.Request {
 	return nil
 }
 
-// Reconcile removes a deleted Machine's node; otherwise it sets the Machine's cluster label and
-// reads its node, holding the Machine of an installed node with the remove finalizer. A Machine
+// Reconcile removes a deleted Machine's node; otherwise it sets the Machine's cluster label, acts
+// on its disrupt request and reads its node, holding the Machine of an installed node with the
+// remove finalizer. A Machine
 // of a released Cluster loses the remove finalizer and its node is not read.
 func (r *MachineReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var m v1.Machine
@@ -264,7 +270,13 @@ func (r *MachineReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	if err := r.replaceIgnored(ctx, &m); err != nil {
 		return ctrl.Result{}, err
 	}
-	return r.observe(ctx, &m)
+	disrupt, err := r.disruption(ctx, &m)
+	if err != nil {
+		return disrupt, err
+	}
+	result, err := r.observe(ctx, &m)
+	result.RequeueAfter = sooner(result.RequeueAfter, disrupt.RequeueAfter)
+	return result, err
 }
 
 // replaceIgnored answers a replace request on a Machine no Provision made, which the controller

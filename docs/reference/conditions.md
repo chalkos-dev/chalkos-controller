@@ -158,6 +158,23 @@ long as the node has not been installed, up to `--observe-interval`.
 | `BuildFailed` | no | The cluster's objects do not build it. |
 | `NotInCluster` | yes | The machine is no node of its cluster, as when its pool no longer lists it. |
 
+### Disruption
+
+The Machine's disruption handshake with its infrastructure, written by the Machine reconciler and
+the Operation `<machine>-disrupt`. A Machine that never had a disrupt request has no `Disruption`
+condition. [Disrupting a node](../concepts/operations.md#disrupting-a-node) describes the handshake.
+
+| Status | Reason | Meaning |
+|---|---|---|
+| `True` | `Pending` | A request stands, and the controller holds the node or waits to: for the cluster's Lease, for the `beforeReboot` steps, or to retry a hold that failed. The message says which. A Machine whose member is being replaced, or whose cluster the controller released, waits here too. |
+| `True` | `Approved` | The node is held. The infrastructure may interrupt it now. A Machine whose node was never installed is approved at once, since nothing runs there to hold. |
+| `True` | `Returning` | The request cleared. The controller waits for the node to be healthy and pass its `ready` gates, then releases it. |
+| `False` | `Done` | The last disruption finished: the node came back and was released. `lastTransitionTime` says when. |
+| `False` | `Cancelled` | The request cleared before approval. The node was released without an interruption. |
+
+A class acts on the reason `Approved` alone: `status: True` also covers `Pending`, before the node
+is held, and `Returning`, once the infrastructure is done.
+
 ### UpToDate
 
 Whether the node runs its pool's image and its desired config.
