@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -24,6 +25,7 @@ import (
 	enginekube "github.com/chalkos-dev/chalkos/pkg/sdk/engine/kube"
 	"github.com/chalkos-dev/chalkos/pkg/strs"
 
+	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
 	"github.com/chalkos-dev/chalkos-controller/pkg/node"
 	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
 )
@@ -199,10 +201,25 @@ func (x *Runner) env(ctx context.Context, c *v1.Cluster, job runs.Job, lease *en
 		},
 		Lease: lease, Executor: x.Executor, Rollout: ce.fc.RolloutOf(job.Nodes), Poll: x.Poll,
 		// Say hears every line of the run, those of its trail too, which the record counts.
-		Say:  func(format string, args ...any) { log.Info(redact(fmt.Sprintf(format, args...))) },
-		Warn: func(format string, args ...any) { log.Info(redact(fmt.Sprintf(format, args...)), "warning", true) },
+		Say:      func(format string, args ...any) { log.Info(redact(fmt.Sprintf(format, args...))) },
+		Warn:     func(format string, args ...any) { log.Info(redact(fmt.Sprintf(format, args...)), "warning", true) },
+		OnJoined: x.joined(c, log),
+		Await:    job.Await,
 	}
 	return env, redact, nil
+}
+
+// joined records the Joined condition on the Machine of each node a bring-up of c joined, which a
+// replacement's member waits for before the member it replaces is removed.
+func (x *Runner) joined(c *v1.Cluster, log logr.Logger) func(ctx context.Context, node string) {
+	return func(ctx context.Context, node string) {
+		key := client.ObjectKey{Namespace: c.Namespace, Name: node}
+		if err := setMachineStatus(ctx, x.Client, key, func(m *v1.Machine) {
+			condition(m, api.ConditionJoined, metav1.ConditionTrue, "Joined", "the node joined cluster "+c.Name)
+		}); err != nil {
+			log.Error(err, "set the Joined condition", "machine", node)
+		}
+	}
 }
 
 // redactor removes the values of the Secret documents of every node of the cluster from a line.

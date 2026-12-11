@@ -52,6 +52,12 @@ type Env struct {
 	Say, Warn func(format string, args ...any)
 	// Front, when set, is a delivery's front end in place of deliver.Front, as a test's.
 	Front engine.FrontEnd
+	// OnJoined, when set, hears each node a bring-up found joined, and the node that bootstrapped
+	// the cluster.
+	OnJoined func(ctx context.Context, node string)
+	// Await are nodes that hold materials already, whose joined a bring-up waits for and reports
+	// through OnJoined, as a replacement whose report a stopped bring-up lost.
+	Await []string
 }
 
 func (env Env) say(format string, args ...any) {
@@ -136,7 +142,7 @@ func BringUp(ctx context.Context, env Env) error {
 		return errors.New("nothing writes the secrets store back, so the bootstrap could not be recorded")
 	}
 	err := bringup.Cluster{
-		Setup: env.setup(), Poll: env.Poll,
+		Setup: env.setup(), Poll: env.Poll, OnJoined: env.OnJoined, Await: env.Await,
 		Record: func(ctx context.Context, id string) error {
 			return env.update(ctx, func(s *clustersecrets.Secrets) (bool, error) {
 				if i := s.Initialized; i != nil && i.ID == id {

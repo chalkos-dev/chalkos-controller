@@ -75,6 +75,19 @@ func TestDecide(t *testing.T) {
 	}
 }
 
+// A bring-up's job awaits the unreported replacements among the nodes it reaches.
+func TestDecideAwaitsUnreportedNodes(t *testing.T) {
+	surge, far := current("n2"), current("n3")
+	surge.Unreported = true
+	far.Unreported, far.Reached = true, false
+	s := state(current("n1"), surge, far)
+	s.BringUp = true
+	d := runs.Decide(s)
+	if d.Action != runs.Start || d.Reason != runs.ReasonBringUp || !slices.Equal(d.Job.Await, []string{"n2"}) {
+		t.Errorf("Decide = %+v", d)
+	}
+}
+
 // A job that runs is stopped when its cluster is paused or its target changed, and left
 // alone otherwise.
 func TestDecideWithAJobRunning(t *testing.T) {

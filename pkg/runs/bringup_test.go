@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -188,6 +189,53 @@ func TestBringUpRefusesBeforeCallingANode(t *testing.T) {
 				}
 				if h := l.sim.History(); len(h) != 0 {
 					t.Errorf("the nodes were called: %v", l.sim.Events())
+				}
+			})
+		})
+	}
+}
+
+// A bring-up reports each node it found joined through OnJoined: the one that bootstrapped and
+// the one that joined.
+func TestBringUpReportsJoinedNodes(t *testing.T) {
+	testwait.Bubble(t, func(t *testing.T) {
+		l := newUpLab(t)
+		var joined []string
+		l.env.OnJoined = func(_ context.Context, node string) { joined = append(joined, node) }
+		if err := runs.BringUp(t.Context(), l.env); err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{"cp1", "w1"}; !slices.Equal(joined, want) {
+			t.Errorf("joined %v, want %v", joined, want)
+		}
+	})
+}
+
+// A later bring-up reports a node that holds materials already only when Await names it, as a
+// replacement whose report a stopped bring-up lost.
+func TestBringUpAwaitsNodesWithMaterials(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		await []string
+		want  []string
+	}{
+		{"await", []string{"w1"}, []string{"w1"}},
+		{"none", nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testwait.Bubble(t, func(t *testing.T) {
+				l := newUpLab(t)
+				if err := runs.BringUp(t.Context(), l.env); err != nil {
+					t.Fatal(err)
+				}
+				var joined []string
+				l.env.OnJoined = func(_ context.Context, node string) { joined = append(joined, node) }
+				l.env.Await = tc.await
+				if err := runs.BringUp(t.Context(), l.env); err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Equal(joined, tc.want) {
+					t.Errorf("joined %v, want %v", joined, tc.want)
 				}
 			})
 		})

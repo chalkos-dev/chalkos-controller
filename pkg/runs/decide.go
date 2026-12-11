@@ -39,6 +39,10 @@ type Member struct {
 	// Unjoined is set when the controller's last read found the node holding no materials, as a
 	// node installed after the cluster's bootstrap until it joins.
 	Unjoined bool
+	// Unreported is set on an installed node the controller provisioned as a replacement whose
+	// Joined condition is not True yet, though it holds materials: a bring-up waits for its
+	// joined and reports it.
+	Unreported bool
 }
 
 // eligible reports whether a run over the cluster changes the node.
@@ -84,6 +88,8 @@ type Job struct {
 	Resume *engine.Record
 	// Generation is the Cluster's metadata.generation the job was decided from.
 	Generation int64
+	// Await are the Unreported nodes among Nodes, whose joined the job's bring-up waits for.
+	Await []string
 }
 
 // State is what Decide decides from.
@@ -258,6 +264,9 @@ func decide(s State) Decision {
 			continue
 		}
 		job.Nodes = append(job.Nodes, m.Name)
+		if m.Unreported {
+			job.Await = append(job.Await, m.Name)
+		}
 		switch {
 		case m.imageDrift():
 			image = append(image, m.Name)
@@ -267,6 +276,7 @@ func decide(s State) Decision {
 	}
 	slices.Sort(job.All)
 	slices.Sort(job.Nodes)
+	slices.Sort(job.Await)
 	note := ""
 	if len(left) > 0 {
 		slices.Sort(left)

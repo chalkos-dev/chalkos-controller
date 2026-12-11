@@ -299,6 +299,10 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		conds = append(conds, readyCondition(metav1.ConditionFalse, ReasonBuildFailed, msg))
 		return result, r.clusterStatus(ctx, before, &cluster, cluster.Status.Members, conds...)
 	}
+	replacing, err := replacements(ctx, r.Client, req.Namespace)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
 	var members []v1.ClusterMember
 	var runMembers []runs.Member
 	var failed []string
@@ -344,6 +348,10 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			}
 			rm.Observed = r.Observations.At(client.ObjectKeyFromObject(m), rm.Config, rm.Image)
 			rm.Unjoined = r.Observations.Unjoined(client.ObjectKeyFromObject(m))
+			// A replacement whose report a stopped bring-up lost holds materials but never gets
+			// Joined from the normal path, and its old member would stay.
+			rm.Unreported = !rm.Unjoined && replacing[name] && m.Labels[api.LabelProvision] != "" && ranInstalled(m) &&
+				!meta.IsStatusConditionTrue(m.Status.Conditions, api.ConditionJoined)
 		}
 		runMembers = append(runMembers, rm)
 		// A Machine of the pool's inline machines that the MachinePool reconciler has not created
@@ -559,7 +567,7 @@ func (r *ClusterReconciler) bringUp(ctx context.Context, c *v1.Cluster, dc *deli
 	secrets := &store.Secrets
 	if i := store.Secrets.Initialized; i != nil {
 		bootstrapped := cond(metav1.ConditionTrue, "Bootstrapped", fmt.Sprintf("the cluster %s was bootstrapped at %s", i.ID, i.At.UTC().Format(time.RFC3339)))
-		joins := slices.ContainsFunc(members, func(m runs.Member) bool { return m.Reached && !m.Locked && m.Unjoined })
+		joins := slices.ContainsFunc(members, func(m runs.Member) bool { return m.Reached && !m.Locked && (m.Unjoined || m.Unreported) })
 		if !joins {
 			return false, secrets, bootstrapped
 		}
@@ -575,6 +583,24 @@ func (r *ClusterReconciler) bringUp(ctx context.Context, c *v1.Cluster, dc *deli
 		return false, secrets, cond(metav1.ConditionTrue, "NoBootstrap", "the cluster's images declare no bootstrap")
 	}
 	return true, secrets, cond(metav1.ConditionFalse, "NotBootstrapped", "the cluster's images declare a bootstrap, which the secrets store does not record yet")
+}
+
+// replacements are the members the Provisions of the namespace provision as replacements of
+// another member.
+func replacements(ctx context.Context, c client.Client, ns string) (map[string]bool, error) {
+	var l api.ProvisionList
+	if err := c.List(ctx, &l, client.InNamespace(ns)); err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, p := range l.Items {
+		for _, m := range p.Status.Members {
+			if m.Replaces != "" {
+				out[m.Name] = true
+			}
+		}
+	}
+	return out, nil
 }
 
 // runConditions sets the conditions of the Cluster at its generation and patches its status.
