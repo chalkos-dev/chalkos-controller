@@ -424,10 +424,35 @@ func replacing(p *api.Provision) string {
 	return ""
 }
 
+// addressChanged records the reason of each member whose installed Machine the class renders at
+// another address, which the next pass of Members replaces, and the AddressChanged event on the
+// Machine. A member that is already being replaced or removed keeps its reason. It reports
+// whether it recorded any.
+func (r *ProvisionReconciler) addressChanged(ctx context.Context, p *api.Provision, changes []provision.AddressChange) bool {
+	recorded := false
+	for _, c := range changes {
+		i := slices.IndexFunc(p.Status.Members, func(m api.ProvisionMember) bool { return m.Name == c.Machine })
+		if i < 0 || p.Status.Members[i].ReplaceReason != "" || p.Status.Members[i].State == api.MemberRemoving {
+			continue
+		}
+		p.Status.Members[i].ReplaceReason = fmt.Sprintf("address changed from %s to %s", c.From, c.To)
+		recorded = true
+		var m v1.Machine
+		if err := r.Client.Get(ctx, client.ObjectKey{Namespace: p.Namespace, Name: c.Machine}, &m); err != nil {
+			ctrl.LoggerFrom(ctx).Error(err, "read the Machine whose address changed", "machine", c.Machine)
+			continue
+		}
+		r.Recorder.Eventf(&m, nil, corev1.EventTypeWarning, "AddressChanged", "Replace",
+			"the class renders %s for the installed node at %s; the machine keeps its address and is replaced", c.To, c.From)
+	}
+	return recorded
+}
+
 // status records a pass of the loop, even one that failed, and decides when the next one runs.
 func (r *ProvisionReconciler) status(ctx context.Context, before, p *api.Provision, res provision.Result, loopErr error) (ctrl.Result, error) {
 	p.Status.ObservedGeneration = p.Generation
 	p.Status.Inventory, p.Status.Pending = res.Inventory, res.Pending
+	recorded := r.addressChanged(ctx, p, res.AddressChanged)
 	p.Status.Replicas, p.Status.ReadyReplicas = 0, 0
 	for _, m := range p.Status.Members {
 		if m.State == api.MemberRemoving {
@@ -446,7 +471,7 @@ func (r *ProvisionReconciler) status(ctx context.Context, before, p *api.Provisi
 	}
 	after := r.Resync
 	// A removed member is dropped on a later pass, once its objects are gone.
-	if cond.Status != metav1.ConditionTrue || slices.ContainsFunc(p.Status.Members, func(m api.ProvisionMember) bool { return m.State == api.MemberRemoving }) {
+	if cond.Status != metav1.ConditionTrue || recorded || slices.ContainsFunc(p.Status.Members, func(m api.ProvisionMember) bool { return m.State == api.MemberRemoving }) {
 		after = r.Poll
 	}
 	return ctrl.Result{RequeueAfter: after}, patchStatus(ctx, r.Client, p, client.MergeFrom(before), before.Status, p.Status)

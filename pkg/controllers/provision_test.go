@@ -611,3 +611,68 @@ func TestReplaceRequestOnAStaticMachine(t *testing.T) {
 	eventually(t, replacement(t, ns, "n1", metav1.ConditionFalse, api.ReplacementNotProvisioned, "no Provision made the machine; replace it by hand"))
 	eventually(t, func() error { return eventSays(t, ns, "n1", "ReplaceIgnored", "requested with "+api.AnnotationReplace) })
 }
+
+// addressClass renders a Machine per member at the address its values give.
+func addressClass(t *testing.T, name string) *api.ProvisionClass {
+	members := []map[string]string{{"m": "${schema.spec.chalkos.members}"}}
+	return &api.ProvisionClass{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: api.ProvisionClassSpec{
+		Schema: jsonOf(t, map[string]any{"address": "string"}),
+		Resources: []api.ProvisionResource{
+			{ID: "machines", ForEach: members, Template: jsonOf(t, map[string]any{
+				"apiVersion": "fleet.chalkos.dev/v1alpha1", "kind": "Machine", "metadata": map[string]any{"name": "${m.name}"},
+				"spec": map[string]any{
+					"clusterRef": map[string]any{"name": "${schema.spec.chalkos.cluster}"},
+					"poolRef":    map[string]any{"name": "${schema.spec.chalkos.pool}"},
+					"address":    "${schema.spec.address}",
+				}})},
+		}}}
+}
+
+// A class that renders another address for an installed node, as for a restarted VM, replaces
+// the member: the Machine keeps the address its node joined under, and a surge joins.
+func TestAnAddressChangeReplacesTheMember(t *testing.T) {
+	ns := namespace(t)
+	class := addressClass(t, "address-"+ns)
+	one := int32(1)
+	create(t, "", class)
+	create(t, ns, clusterObj("c"), machineConfig("a", secretDoc("a")), machineConfig("c", secretDoc("c")), pool("p", nil),
+		&api.Provision{ObjectMeta: metav1.ObjectMeta{Name: "w"}, Spec: api.ProvisionSpec{
+			ClassRef: v1.LocalRef{Name: class.Name}, PoolRef: &v1.LocalRef{Name: "p"}, Replicas: &one,
+			Values: jsonOf(t, map[string]any{"address": "10.200.1.5"})}})
+	b := members(t, ns, "w", 1)[0].Name
+	eventually(t, func() error {
+		return machine(t, ns, b, func(m *v1.Machine) error {
+			if m.Spec.Address != "10.200.1.5" {
+				return fmt.Errorf("address %q", m.Spec.Address)
+			}
+			return nil
+		})
+	})
+	setMachine(t, ns, b, func(m *v1.Machine) {
+		if m.Status.OS == nil {
+			m.Status.OS = &v1.MachineOS{}
+		}
+		m.Status.OS.RootHash = "sha256:installed"
+	})
+	update(t, ns, "w", &api.Provision{}, func(p *api.Provision) {
+		p.Spec.Values = jsonOf(t, map[string]any{"address": "10.200.2.7"})
+	})
+	const reason = "address changed from 10.200.1.5 to 10.200.2.7"
+	provisionHas(t, ns, "w", func(p *api.Provision) error {
+		if memberOf(p, b).ReplaceReason != reason || surgeOf(p, b) == "" {
+			return fmt.Errorf("members %+v", p.Status.Members)
+		}
+		return nil
+	})
+	eventually(t, func() error {
+		return eventSays(t, ns, b, "AddressChanged", "the class renders 10.200.2.7 for the installed node at 10.200.1.5")
+	})
+	if err := machine(t, ns, b, func(m *v1.Machine) error {
+		if m.Spec.Address != "10.200.1.5" {
+			return fmt.Errorf("address %q", m.Spec.Address)
+		}
+		return nil
+	}); err != nil {
+		t.Error(err)
+	}
+}

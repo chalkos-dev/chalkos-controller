@@ -242,3 +242,55 @@ func TestLoopHoldsEndpointsInUse(t *testing.T) {
 		t.Errorf("Endpoint = %v, want gone", err)
 	}
 }
+
+// setPodIP moves the member's Pod to another address, as a restarted VM's launcher.
+func setPodIP(t *testing.T, namespace, member, ip string) {
+	t.Helper()
+	var p corev1.Pod
+	if err := k8sClient.Get(t.Context(), client.ObjectKey{Namespace: namespace, Name: member + "-launcher"}, &p); err != nil {
+		t.Fatal(err)
+	}
+	p.Status.PodIP = ip
+	if err := k8sClient.Status().Update(t.Context(), &p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A Machine whose node was installed keeps the address it was installed and joined under, and
+// the loop reports the change; one that was never installed takes the new address.
+func TestLoopKeepsAnInstalledMachinesAddress(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		installed bool
+		want      string
+		changed   []provision.AddressChange
+	}{
+		{"installed", true, "10.200.1.5", []provision.AddressChange{{Machine: "b", From: "10.200.1.5", To: "10.200.2.7"}}},
+		{"never installed", false, "10.200.2.7", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			namespace := ns(t)
+			p, l, class := provisionIn(t, namespace), loop(), machinesClass(t)
+			runPod(t, namespace, "b", "10.200.1.5")
+			pass(t, l, p, class, "b")
+			var m v1.Machine
+			if err := k8sClient.Get(t.Context(), client.ObjectKey{Namespace: namespace, Name: "b"}, &m); err != nil {
+				t.Fatal(err)
+			}
+			if tc.installed {
+				m.Status.OS = &v1.MachineOS{RootHash: "sha256:abc"}
+				if err := k8sClient.Status().Update(t.Context(), &m); err != nil {
+					t.Fatal(err)
+				}
+			}
+			setPodIP(t, namespace, "b", "10.200.2.7")
+			res := pass(t, l, p, class, "b")
+			if err := k8sClient.Get(t.Context(), client.ObjectKey{Namespace: namespace, Name: "b"}, &m); err != nil {
+				t.Fatal(err)
+			}
+			if m.Spec.Address != tc.want || !slices.Equal(res.AddressChanged, tc.changed) {
+				t.Errorf("address %s, changed %+v; want %s, %+v", m.Spec.Address, res.AddressChanged, tc.want, tc.changed)
+			}
+		})
+	}
+}

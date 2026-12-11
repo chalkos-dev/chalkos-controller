@@ -47,7 +47,13 @@ type Result struct {
 	Gone []string
 	// Conflicts are objects of a name the Provision did not make: "<Kind> <name>".
 	Conflicts []string
+	// AddressChanged are installed Machines whose class rendered another address; each keeps
+	// its address, and its member is replaced.
+	AddressChanged []AddressChange
 }
+
+// AddressChange is a Machine whose class rendered another address for its installed node.
+type AddressChange struct{ Machine, From, To string }
 
 // fieldManager is the field manager of a Provision's objects.
 func fieldManager(p *api.Provision) string { return "fleet.chalkos.dev/provision/" + p.Name }
@@ -186,21 +192,34 @@ func (l *Loop) apply(ctx context.Context, p *api.Provision, node string, obj *un
 		lbls[v1.LabelCluster] = cluster
 	}
 	obj.SetLabels(lbls)
-	raw, err := json.Marshal(obj.Object)
-	if err != nil {
-		return nil, api.ProvisionObject{}, err
-	}
-	sum := sha256.Sum256(raw)
-	entry := api.ProvisionObject{APIVersion: obj.GetAPIVersion(), Kind: obj.GetKind(), Name: obj.GetName(), Node: node, Hash: hex.EncodeToString(sum[:])}
+	entry := api.ProvisionObject{APIVersion: obj.GetAPIVersion(), Kind: obj.GetKind(), Name: obj.GetName(), Node: node}
 	prev, had := last[keyOf(entry)]
 
 	live := &unstructured.Unstructured{}
 	live.SetGroupVersionKind(obj.GroupVersionKind())
-	err = l.Reader.Get(ctx, client.ObjectKeyFromObject(obj), live)
+	err := l.Reader.Get(ctx, client.ObjectKeyFromObject(obj), live)
 	exists := err == nil
 	if err != nil && !apierrors.IsNotFound(err) {
 		return nil, entry, err
 	}
+	if gk == machineGK && exists {
+		rendered, _, _ := unstructured.NestedString(obj.Object, "spec", "address")
+		was, _, _ := unstructured.NestedString(live.Object, "spec", "address")
+		if rendered != "" && was != "" && rendered != was && ranInstalled(live) {
+			// The Machine keeps the address its node was installed and joined under, which a
+			// restarted VM may have lost; the member is replaced instead.
+			if err := unstructured.SetNestedField(obj.Object, was, "spec", "address"); err != nil {
+				return nil, entry, err
+			}
+			res.AddressChanged = append(res.AddressChanged, AddressChange{Machine: obj.GetName(), From: was, To: rendered})
+		}
+	}
+	raw, err := json.Marshal(obj.Object)
+	if err != nil {
+		return nil, entry, err
+	}
+	sum := sha256.Sum256(raw)
+	entry.Hash = hex.EncodeToString(sum[:])
 	switch {
 	case had && !recreated(gk) && (!exists || live.GetDeletionTimestamp() != nil):
 		res.Gone = append(res.Gone, obj.GetName())
@@ -218,4 +237,13 @@ func (l *Loop) apply(ctx context.Context, p *api.Provision, node string, obj *un
 	}
 	entry.Generation = obj.GetGeneration()
 	return obj, entry, nil
+}
+
+// ranInstalled reports whether the controller ever read the Machine's node as an installed node,
+// by the same rule as the Machine reconciler's: its status has a root hash or a certificate
+// expiry.
+func ranInstalled(m *unstructured.Unstructured) bool {
+	root, _, _ := unstructured.NestedString(m.Object, "status", "os", "rootHash")
+	_, expires, _ := unstructured.NestedFieldNoCopy(m.Object, "status", "os", "certificateNotAfter")
+	return root != "" || expires
 }
