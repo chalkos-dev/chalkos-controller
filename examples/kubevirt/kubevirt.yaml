@@ -1,5 +1,7 @@
 # KubeVirt keeps the VMs' TPM and EFI state in PVCs of kind's local-path class, standard: a node
 # seals its STATE partition to its TPM, so the TPM's state must outlive the virt-launcher pod.
+# KubeVirt's own pods run on the control-plane node, so that draining a node that hosts VMs evicts
+# only the VMs.
 apiVersion: kubevirt.io/v1
 kind: KubeVirt
 metadata:
@@ -8,12 +10,22 @@ metadata:
 spec:
   configuration:
     vmStateStorageClass: standard
+  infra:
+    nodePlacement:
+      nodeSelector:
+        node-role.kubernetes.io/control-plane: ""
   workloadUpdateStrategy: {}
 ---
-# CDI with its defaults: kind's standard class is the default StorageClass.
+# CDI with kind's standard class as the default StorageClass. HonorWaitForFirstConsumer makes an
+# import wait for the VM's pod and run on its node, so a local-path root disk lands where its VM
+# runs. CDI's own pods run on the control-plane node, as KubeVirt's do.
 apiVersion: cdi.kubevirt.io/v1beta1
 kind: CDI
 metadata:
   name: cdi
 spec:
-  config: {}
+  config:
+    featureGates: [HonorWaitForFirstConsumer]
+  infra:
+    nodeSelector:
+      node-role.kubernetes.io/control-plane: ""

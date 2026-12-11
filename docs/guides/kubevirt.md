@@ -210,8 +210,11 @@ kubectl wait --for condition=Established --timeout 1m \
 
 The KubeVirt CR keeps the VMs' TPM and EFI state in PVCs of kind's `standard` StorageClass. A
 node seals its STATE partition to its TPM, so the TPM's state must outlive the virt-launcher pod;
-without `vmStateStorageClass`, KubeVirt refuses persistent TPMs. The CDI CR takes CDI's defaults,
-with kind's `standard` class as the default StorageClass:
+without `vmStateStorageClass`, KubeVirt refuses persistent TPMs. CDI uses kind's `standard` class
+as the default StorageClass. Its feature gate `HonorWaitForFirstConsumer` makes an import wait for
+the VM's pod and run on that pod's node, so a local-path root disk lands on the node that runs its
+VM. Both CRs place KubeVirt's and CDI's own pods on the control-plane node, so that draining a node
+that hosts VMs evicts only the VMs:
 
 ```yaml title="examples/kubevirt/kubevirt.yaml"
 --8<-- "examples/kubevirt/kubevirt.yaml"

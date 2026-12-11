@@ -20,6 +20,7 @@ cluster=${CLUSTER:-chalkos-example}
 workdir=${WORKDIR:-${TMPDIR:-/tmp}/$cluster}
 log=$workdir/run.log
 pidfile=$workdir/cloud-provider-kind.pid
+pin='{"spec":{"template":{"spec":{"nodeSelector":{"node-role.kubernetes.io/control-plane":""}}}}}'
 
 # quiet runs a command with its output in the log, and prints the log's end when it fails.
 quiet() {
@@ -51,6 +52,9 @@ up() {
     -f "https://github.com/kubevirt/kubevirt/releases/download/$KUBEVIRT_VERSION/kubevirt-operator.yaml" \
     -f "https://github.com/kubevirt/containerized-data-importer/releases/download/$CDI_VERSION/cdi-operator.yaml"
   quiet kubectl wait --for condition=Established --timeout 1m crd/kubevirts.kubevirt.io crd/cdis.cdi.kubevirt.io
+  # cdi-operator and the controller run on the control-plane node, as the pods that kubevirt.yaml
+  # places do, so that draining a node that hosts VMs evicts only the VMs.
+  quiet kubectl patch -n cdi deploy/cdi-operator --type merge -p "$pin"
   quiet kubectl apply -f "$dir/kubevirt.yaml"
   echo "kubevirt $KUBEVIRT_VERSION, cdi $CDI_VERSION: applied; waiting for Available"
   quiet kubectl wait -n kubevirt kv/kubevirt --for condition=Available --timeout 15m
@@ -64,7 +68,8 @@ up() {
     quiet kubectl apply -f "https://github.com/chalkos-dev/chalkos-controller/releases/download/v$CONTROLLER_VERSION/install.yaml"
     from="from its release"
   fi
-  quiet kubectl wait -n chalkos-system deploy/chalkos-controller --for condition=Available --timeout 5m
+  quiet kubectl patch -n chalkos-system deploy/chalkos-controller --type merge -p "$pin"
+  quiet kubectl rollout status -n chalkos-system deploy/chalkos-controller --timeout 5m
   echo "chalkos-controller $CONTROLLER_VERSION: installed $from"
 
   quiet kubectl apply -k "$dir/classes"
