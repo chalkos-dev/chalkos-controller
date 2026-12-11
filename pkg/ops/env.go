@@ -70,12 +70,34 @@ type Env struct {
 	// Poll is the time between two Steps of a rotation that waits for nodes; Timeout bounds each
 	// wait for a node and each call, as chalkctl rotate's --timeout.
 	Poll, Timeout time.Duration
+	// Disruption is how a disrupt Operation talks to its Machine; nil for the other kinds.
+	// Overdue is how long a disruption may stay approved before the controller warns.
+	Disruption Disruption
+	Overdue    time.Duration
 	// Progress hears the job's outcome so far; an error stops the job, as when the Operation is
 	// gone. A job that must record something before it acts, as a revoke's cutoff, acts only once
 	// Progress returned nil.
 	Progress func(Outcome) error
 	// Say and Warn hear the job's lines; nil drops them.
 	Say, Warn func(format string, args ...any)
+}
+
+// Disruption is how a disrupt Operation talks to its Machine: the controller builds it, tests
+// fake it.
+type Disruption interface {
+	// Requested is the reason of the Machine's disrupt request; "" for none.
+	Requested(ctx context.Context) (string, error)
+	// State is what status.disruption records: when the node was handed over and when its
+	// request cleared after that; zero for not yet.
+	State(ctx context.Context) (approved, returned time.Time, err error)
+	// Approve sets the Machine's Disruption condition Approved and status.disruption.approved,
+	// with the event DisruptionApproved; Returned sets Returning and status.disruption.returned,
+	// with DisruptionReturned; Overdue records DisruptionOverdue.
+	Approve(ctx context.Context, reason string) error
+	Returned(ctx context.Context) error
+	Overdue(ctx context.Context, since time.Duration) error
+	// Store is the run store on status.disruption.record.
+	Store() engine.Store
 }
 
 // Outcome is where a job leaves its Operation.

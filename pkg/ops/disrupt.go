@@ -6,12 +6,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
+	"time"
 
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 	"github.com/chalkos-dev/chalkos/pkg/sdk/engine"
+	"github.com/chalkos-dev/chalkos/pkg/sdk/runsetup"
+
+	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
 )
 
 // DisruptionOp is where a DisruptionStore reads and writes the Operation's status.disruption.
@@ -123,4 +128,193 @@ func (s *DisruptionStore) Trail(_ context.Context, e engine.TrailEntry) error {
 		s.OnTrail(e)
 	}
 	return nil
+}
+
+// The reasons a disrupt Operation succeeds with: the node was handed over, came back and was
+// released; or the request cleared before that, and the node was released at once.
+const (
+	ReasonDone      = "Done"
+	ReasonCancelled = "Cancelled"
+)
+
+// Disrupt holds the Operation's node for an interruption in place, as its Machine's disrupt
+// request asks, and releases it once the request cleared and the node is back. A Machine that
+// carries no request when the Operation first starts is refused: the request is what the
+// infrastructure clears, so a hand-made Operation would approve nothing. A retry without the
+// request is cancelled, unless an earlier attempt left the node held, which the resumed run
+// releases. A run the Operation's status records unfinished is resumed, so a restart neither holds
+// the node twice nor forgets that it was handed over.
+func Disrupt(ctx context.Context, env *Env, job Job) (Outcome, error) {
+	d, name := env.Disruption, job.Spec.Disrupt.Name
+	if d == nil {
+		return Outcome{}, errors.New("the controller gave the disruption no way to reach its Machine")
+	}
+	if !slices.Contains(env.Cluster.NodeNames(), name) {
+		return Outcome{}, &Refused{Err: fmt.Errorf("%s: no node of cluster %s", name, env.Cluster.Name())}
+	}
+	rec, _, err := d.Store().Load(ctx)
+	if err != nil {
+		return Outcome{}, err
+	}
+	if rec != nil && !rec.Unfinished() {
+		// The run ended before the status said so.
+		return disrupted(rec), nil
+	}
+	reason, err := d.Requested(ctx)
+	if err != nil {
+		return Outcome{}, err
+	}
+	approved, _, err := d.State(ctx)
+	if err != nil {
+		return Outcome{}, err
+	}
+	if reason == "" && approved.IsZero() && !leftHeld(rec) {
+		if job.Status.Started == nil && job.Status.Disruption == nil {
+			return Outcome{}, &Refused{Err: fmt.Errorf("the Machine %s carries no %s or %s annotation; the controller creates a disrupt Operation for one that does",
+				name, api.AnnotationDisrupt, api.AnnotationDisruptRequested)}
+		}
+		return Outcome{Phase: v1.OperationSucceeded, Reason: ReasonCancelled, Message: "the request cleared before the node was held"}, nil
+	}
+	e, req, err := planDisruption(env, name, rec)
+	if err != nil {
+		return Outcome{}, err
+	}
+	planned, err := e.Plan(ctx, req)
+	if err != nil {
+		return Outcome{}, err
+	}
+	var taken engine.Taken
+	if req.Resume != nil {
+		ctx, taken, err = e.Resume(ctx, planned)
+	} else {
+		ctx, taken, err = e.Start(ctx, planned)
+	}
+	if err == nil {
+		env.setup().Started(ctx, taken, e.TrustGeneration)
+		err = e.Run(ctx)
+	}
+	end := e.Record()
+	if end == nil {
+		return Outcome{}, err
+	}
+	if err != nil {
+		return Outcome{Fence: fenceOf(end), Last: end.Trail.Last}, err
+	}
+	return disrupted(end), nil
+}
+
+// planDisruption is the engine and the request of a disruption of the node, as runs.Plan sets
+// them up for a reboot: a resume of rec when it is unfinished.
+func planDisruption(env *Env, name string, rec *engine.Record) (*engine.Engine, engine.Request, error) {
+	st := env.setup()
+	e := &engine.Engine{
+		Nodes: env.Nodes, Executor: env.Executor, Store: env.Disruption.Store(), Lease: env.Lease,
+		Say: env.say, Warn: env.warn, Dial: env.Dial, Poll: env.Poll,
+	}
+	if st.Renews() {
+		e.Renewer = runsetup.Renewer{Setup: st}
+	}
+	if env.Secrets != nil {
+		e.TrustGeneration, e.Secrets, e.Trust = env.Secrets.TrustGeneration, env.SecretsName, st.CatchUpTrust()
+	}
+	req := engine.Request{
+		Kind: engine.KindDisrupt, Nodes: []string{name}, All: env.Cluster.NodeNames(), Timeout: env.Timeout,
+		Command: "chalkos-controller", HandOver: func(ctx context.Context, node string) error { return handOver(ctx, env, node) },
+	}
+	if rec.Unfinished() {
+		req.Resume = rec
+		if t := rec.Inputs.Timeout; t != "" {
+			d, err := time.ParseDuration(t)
+			if err != nil {
+				return nil, req, fmt.Errorf("run %s recorded the timeout %q: %w", rec.ID, t, err)
+			}
+			req.Timeout = d
+		}
+	}
+	return e, req, nil
+}
+
+// leftHeld reports whether rec is a run that may have left its node held: one that was running
+// when its executor stopped, or one that ended with the node held or handed over.
+func leftHeld(rec *engine.Record) bool {
+	if !rec.Unfinished() {
+		return false
+	}
+	if rec.State == engine.Running {
+		return true
+	}
+	for _, st := range rec.Plan {
+		for _, nr := range st.Nodes {
+			if nr != nil && (nr.Held || nr.State == engine.HandedOver) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// disrupted is the outcome of the disruption run rec that succeeded.
+func disrupted(rec *engine.Record) Outcome {
+	out := Outcome{Phase: v1.OperationSucceeded, Reason: ReasonDone, Message: "the node came back and was released",
+		Fence: fenceOf(rec), Last: rec.Trail.Last}
+	if rec.Reason == engine.ReasonNotHandedOver {
+		out.Reason, out.Message = ReasonCancelled, "the request cleared before approval; the node was released without an interruption"
+	}
+	return out
+}
+
+// fenceOf is the token rec took, as prod/43; "" for none.
+func fenceOf(rec *engine.Record) string {
+	if rec.Fence.Generation == 0 {
+		return ""
+	}
+	return rec.Fence.String()
+}
+
+// handOver approves the disruption, unless it was approved before a resume, and waits until the
+// request cleared, warning once when it stays approved longer than env.Overdue; then it marks the
+// node returning. A request gone before approval hands over nothing. A disruption whose request
+// cleared before a resume returns at once, so the engine goes on to wait for the node.
+func handOver(ctx context.Context, env *Env, node string) error {
+	d := env.Disruption
+	approved, returned, err := d.State(ctx)
+	if err != nil || !returned.IsZero() {
+		return err
+	}
+	if approved.IsZero() {
+		reason, err := d.Requested(ctx)
+		if err != nil {
+			return err
+		}
+		if reason == "" {
+			return engine.ErrNotHandedOver
+		}
+		if err := d.Approve(ctx, reason); err != nil {
+			return err
+		}
+		env.say("%s: handed over: %s", node, reason)
+		approved = time.Now()
+	}
+	warned := false
+	for {
+		reason, err := d.Requested(ctx)
+		if err != nil {
+			return err
+		}
+		if reason == "" {
+			env.say("%s: the request cleared; the controller waits for the node to come back", node)
+			return d.Returned(ctx)
+		}
+		if since := time.Since(approved); !warned && env.Overdue > 0 && since >= env.Overdue {
+			warned = true
+			if err := d.Overdue(ctx, since); err != nil {
+				return err
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		case <-time.After(env.Poll):
+		}
+	}
 }
