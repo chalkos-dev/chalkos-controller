@@ -1,6 +1,7 @@
 package provision
 
 import (
+	"cmp"
 	"slices"
 
 	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
@@ -14,8 +15,11 @@ type MachineState struct {
 	Deleting bool
 	// Running: the Machine's phase is Running.
 	Running bool
-	// Replace: the Machine carries the annotation fleet.chalkos.dev/replace=true.
-	Replace bool
+	// Joined: the Machine's Joined condition is True.
+	Joined bool
+	// Replace is the reason of the replace request the Machine carries, from AnnotationReplace or
+	// AnnotationReplaceRequested; "" for none.
+	Replace string
 }
 
 // Member is a member as a class reads it.
@@ -28,13 +32,18 @@ type Member struct {
 //   - each member's state follows its Machine;
 //   - a member whose Machine was deleted by hand, or vanished after it existed, is removed, and
 //     the replica count brings a new one;
-//   - a member whose Machine asks to be replaced gets a replacement first, and is removed once
-//     the replacement runs;
-//   - missing replicas are appended with names from newName, the newest beyond replicas are
-//     removed;
+//   - beyond replicas, flagged members are removed first, then members that do not run, newest
+//     first, then the newest;
+//   - a flagged member, one whose Machine carries a replace request or that has a ReplaceReason,
+//     gets a replacement member, one per Provision at a time, and is removed once its
+//     replacement joined;
+//   - missing replicas are appended with names from newName;
 //   - a removed member is dropped once gone says its objects are gone.
 //
-// A replacement whose member is still active is a surge and counts for no replica.
+// A replacement whose member is still active is a surge and counts for no replica. The request's
+// reason is recorded in ReplaceReason when the surge is appended; from then on the replacement
+// completes whether the request stands or not. A request that clears before its surge exists
+// cancels it.
 func Members(have []api.ProvisionMember, replicas int, machines map[string]MachineState, gone func(string) bool, newName func() string) []api.ProvisionMember {
 	out := slices.Clone(have)
 	for i := range out {
@@ -54,19 +63,6 @@ func Members(have []api.ProvisionMember, replicas int, machines map[string]Machi
 			m.State = api.MemberPending
 		}
 	}
-	// Replacements: join first, then remove the member they replace.
-	for i := range out {
-		if out[i].State == api.MemberRemoving || !machines[out[i].Name].Replace {
-			continue
-		}
-		r := slices.IndexFunc(out, func(o api.ProvisionMember) bool { return o.Replaces == out[i].Name })
-		switch {
-		case r < 0:
-			out = append(out, api.ProvisionMember{Name: newName(), State: api.MemberPending, Replaces: out[i].Name})
-		case out[r].State == api.MemberRunning:
-			out[i].State = api.MemberRemoving
-		}
-	}
 	active := func(name string) bool {
 		i := slices.IndexFunc(out, func(o api.ProvisionMember) bool { return o.Name == name })
 		return i >= 0 && out[i].State != api.MemberRemoving
@@ -80,15 +76,59 @@ func Members(have []api.ProvisionMember, replicas int, machines map[string]Machi
 		}
 		return idx
 	}
+	// Scale-down goes first, so a flagged member beyond replicas is removed without a surge.
+	for c := counted(); len(c) > replicas; c = counted() {
+		out[scaleDownPick(out, c, machines)].State = api.MemberRemoving
+	}
+	replacement := func(name string) int {
+		return slices.IndexFunc(out, func(o api.ProvisionMember) bool { return o.Replaces == name && o.State != api.MemberRemoving })
+	}
+	liveSurge := func() bool {
+		return slices.ContainsFunc(out, func(o api.ProvisionMember) bool {
+			return o.Replaces != "" && o.State != api.MemberRemoving && active(o.Replaces)
+		})
+	}
+	// Flagged members, oldest first; a surge appended here is never flagged itself.
+	for i := range out {
+		if out[i].State == api.MemberRemoving {
+			continue
+		}
+		reason := cmp.Or(out[i].ReplaceReason, machines[out[i].Name].Replace)
+		if reason == "" {
+			continue
+		}
+		switch r := replacement(out[i].Name); {
+		case r >= 0 && out[r].State == api.MemberRunning && machines[out[r].Name].Joined:
+			out[i].State = api.MemberRemoving
+		case r >= 0:
+			// The surge joins.
+		case !liveSurge():
+			out[i].ReplaceReason = reason
+			out = append(out, api.ProvisionMember{Name: newName(), State: api.MemberPending, Replaces: out[i].Name})
+		}
+	}
 	for len(counted()) < replicas {
 		out = append(out, api.ProvisionMember{Name: newName(), State: api.MemberPending})
-	}
-	for c := counted(); len(c) > replicas; c = counted() {
-		out[c[len(c)-1]].State = api.MemberRemoving
 	}
 	return slices.DeleteFunc(out, func(m api.ProvisionMember) bool {
 		return m.State == api.MemberRemoving && gone(m.Name)
 	})
+}
+
+// scaleDownPick is the counted member scale-down removes first: a flagged one, oldest first;
+// then one that does not run, newest first; then the newest.
+func scaleDownPick(out []api.ProvisionMember, counted []int, machines map[string]MachineState) int {
+	for _, i := range counted {
+		if out[i].ReplaceReason != "" || machines[out[i].Name].Replace != "" {
+			return i
+		}
+	}
+	for _, i := range slices.Backward(counted) {
+		if out[i].State != api.MemberRunning {
+			return i
+		}
+	}
+	return counted[len(counted)-1]
 }
 
 // Active are the members the graph renders: every member not being removed.

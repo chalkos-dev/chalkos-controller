@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -47,6 +48,8 @@ const (
 	ReasonConflict = "Conflict"
 	// ReasonPending: resources of the graph wait for data or for readiness.
 	ReasonPending = "Pending"
+	// ReasonReplacing: a member is being replaced; its replacement has not joined yet.
+	ReasonReplacing = "Replacing"
 	// ReasonJoining: members' Machines do not run yet.
 	ReasonJoining = "Joining"
 	// ReasonProvisioned: every object of the graph is applied, and every member runs.
@@ -186,7 +189,8 @@ func (r *ProvisionReconciler) members(ctx context.Context, p *api.Provision) err
 	for _, m := range l.Items {
 		machines[m.Name] = provision.MachineState{
 			Exists: true, Deleting: m.DeletionTimestamp != nil, Running: m.Status.Phase == v1.MachineRunning,
-			Replace: m.Annotations[api.AnnotationReplace] == "true",
+			Joined:  meta.IsStatusConditionTrue(m.Status.Conditions, api.ConditionJoined),
+			Replace: replaceReason(&m),
 		}
 	}
 	// A removed member's objects are gone once its Machine is gone and no object of the
@@ -205,12 +209,138 @@ func (r *ProvisionReconciler) members(ctx context.Context, p *api.Provision) err
 		}
 	}
 	next := provision.Members(p.Status.Members, int(ptr.Deref(p.Spec.Replicas, 0)), machines, gone, newName)
-	if equality.Semantic.DeepEqual(next, p.Status.Members) {
+	if !equality.Semantic.DeepEqual(next, p.Status.Members) {
+		before := p.DeepCopy()
+		p.Status.Members = next
+		if err := patchStatus(ctx, r.Client, p, client.MergeFrom(before), before.Status, p.Status); err != nil {
+			return err
+		}
+		r.replaceEvents(p, before.Status.Members, next)
+	}
+	return r.replacements(ctx, p, l.Items)
+}
+
+// replaceEvents records a Surge event for each member that surged from have to next, and a
+// Replaced event for each member that went Removing once its replacement joined.
+func (r *ProvisionReconciler) replaceEvents(p *api.Provision, have, next []api.ProvisionMember) {
+	was := map[string]api.ProvisionMember{}
+	for _, m := range have {
+		was[m.Name] = m
+	}
+	for _, m := range next {
+		old, existed := was[m.Name]
+		switch {
+		case m.Replaces != "" && !existed:
+			r.Recorder.Eventf(p, nil, corev1.EventTypeNormal, "Surge", "Replace", "%s replaces %s: %s", m.Name, m.Replaces, reasonOf(next, m.Replaces))
+		case m.State == api.MemberRemoving && existed && old.State != api.MemberRemoving && m.ReplaceReason != "":
+			if s := surgeFor(next, m.Name); s != nil && s.State == api.MemberRunning {
+				r.Recorder.Eventf(p, nil, corev1.EventTypeNormal, "Replaced", "Replace", "%s joined; %s is removed", s.Name, m.Name)
+			}
+		}
+	}
+}
+
+// replacements writes each member Machine's Replacement condition, where it changed, and records
+// ReplaceRequested on a Machine whose request is new. The condition is absent on a Machine with no
+// request whose replacement has not started.
+func (r *ProvisionReconciler) replacements(ctx context.Context, p *api.Provision, machines []v1.Machine) error {
+	members := map[string]api.ProvisionMember{}
+	for _, m := range p.Status.Members {
+		members[m.Name] = m
+	}
+	// The member whose surge is live, which the other flagged members wait for.
+	busy := ""
+	for _, m := range p.Status.Members {
+		if old, ok := members[m.Replaces]; ok && m.State != api.MemberRemoving && old.State != api.MemberRemoving {
+			busy = old.Name
+			break
+		}
+	}
+	for i := range machines {
+		m := &machines[i]
+		member, ok := members[m.Name]
+		if !ok || m.DeletionTimestamp != nil {
+			continue
+		}
+		reason := cmp.Or(member.ReplaceReason, replaceReason(m))
+		var want *metav1.Condition
+		if reason != "" {
+			want = &metav1.Condition{Type: api.ConditionReplacement, Status: metav1.ConditionTrue}
+			s := surgeFor(p.Status.Members, m.Name)
+			switch {
+			case member.State == api.MemberRemoving && s != nil && s.State == api.MemberRunning:
+				want.Reason, want.Message = api.ReplacementRemoving, s.Name+" joined; the member is removed"
+			case member.State == api.MemberRemoving:
+				want.Reason, want.Message = api.ReplacementRemoving, "the Provision scales down; the member is removed"
+			case s != nil:
+				want.Reason, want.Message = api.ReplacementSurging, s.Name+" joins: "+reason
+			case busy != "":
+				want.Reason, want.Message = api.ReplacementRequested, "waits: "+busy+" is being replaced"
+			default:
+				want.Reason, want.Message = api.ReplacementRequested, "waits for its replacement to be made"
+			}
+		}
+		have := meta.FindStatusCondition(m.Status.Conditions, api.ConditionReplacement)
+		switch {
+		case want == nil && have == nil:
+			continue
+		case want != nil && have != nil && have.Status == want.Status && have.Reason == want.Reason && have.Message == want.Message:
+			continue
+		case want != nil && have == nil:
+			r.Recorder.Eventf(m, nil, corev1.EventTypeNormal, "ReplaceRequested", "Replace", "%s: %s", replaceSource(m), reason)
+		}
+		if err := setMachineStatus(ctx, r.Client, client.ObjectKeyFromObject(m), func(now *v1.Machine) {
+			if want == nil {
+				meta.RemoveStatusCondition(&now.Status.Conditions, api.ConditionReplacement)
+				return
+			}
+			condition(now, want.Type, want.Status, want.Reason, want.Message)
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// surgeFor is the member that replaces name and is not being removed, nil for none.
+func surgeFor(members []api.ProvisionMember, name string) *api.ProvisionMember {
+	i := slices.IndexFunc(members, func(m api.ProvisionMember) bool { return m.Replaces == name && m.State != api.MemberRemoving })
+	if i < 0 {
 		return nil
 	}
-	before := p.DeepCopy()
-	p.Status.Members = next
-	return patchStatus(ctx, r.Client, p, client.MergeFrom(before), before.Status, p.Status)
+	return &members[i]
+}
+
+// reasonOf is the ReplaceReason of the member of the name.
+func reasonOf(members []api.ProvisionMember, name string) string {
+	if i := slices.IndexFunc(members, func(m api.ProvisionMember) bool { return m.Name == name }); i >= 0 {
+		return members[i].ReplaceReason
+	}
+	return ""
+}
+
+// replaceSource names where the Machine's replace request comes from.
+func replaceSource(m *v1.Machine) string {
+	if m.Annotations[api.AnnotationReplace] != "" {
+		return "requested with " + api.AnnotationReplace
+	}
+	if m.Annotations[api.AnnotationReplaceRequested] != "" {
+		return "requested by the class with " + api.AnnotationReplaceRequested
+	}
+	return "recorded by the controller"
+}
+
+// replaceReason is the reason of the Machine's replace request: the user's annotation first,
+// then the class's; "true" reads as requested with the annotation.
+func replaceReason(m *v1.Machine) string {
+	switch v := m.Annotations[api.AnnotationReplace]; v {
+	case "":
+	case "true":
+		return "requested with " + api.AnnotationReplace
+	default:
+		return v
+	}
+	return m.Annotations[api.AnnotationReplaceRequested]
 }
 
 // deleted removes every object of a deleted Provision, then lets it go.
@@ -269,10 +399,29 @@ func provisionReady(p *api.Provision, res provision.Result, loopErr error) metav
 		return readyCondition(metav1.ConditionFalse, ReasonPending, "waiting for "+strings.Join(slices.Concat(res.Pending, res.NotReady), ", "))
 	case res.Removing > 0:
 		return readyCondition(metav1.ConditionFalse, ReasonRemoving, removingMessage(res))
+	case replacing(p) != "":
+		return readyCondition(metav1.ConditionFalse, ReasonReplacing, replacing(p))
 	case p.Status.ReadyReplicas < p.Status.Replicas:
 		return readyCondition(metav1.ConditionFalse, ReasonJoining, fmt.Sprintf("%d of %d members run", p.Status.ReadyReplicas, p.Status.Replicas))
 	}
 	return readyCondition(metav1.ConditionTrue, ReasonProvisioned, "every object of the graph is applied, and every member runs")
+}
+
+// replacing says which member is being replaced, why, and how its surge stands; "" when none is.
+func replacing(p *api.Provision) string {
+	for _, m := range p.Status.Members {
+		if m.State == api.MemberRemoving {
+			continue
+		}
+		if s := surgeFor(p.Status.Members, m.Name); s != nil {
+			how := "joins"
+			if s.State == api.MemberPending {
+				how = "is being made"
+			}
+			return fmt.Sprintf("replacing %s (%s): %s %s", m.Name, m.ReplaceReason, s.Name, how)
+		}
+	}
+	return ""
 }
 
 // status records a pass of the loop, even one that failed, and decides when the next one runs.
@@ -296,7 +445,8 @@ func (r *ProvisionReconciler) status(ctx context.Context, before, p *api.Provisi
 		r.Recorder.Eventf(p, nil, corev1.EventTypeNormal, "MachineGone", "Replace", "Machine %s was deleted; the Provision replaces its member", name)
 	}
 	after := r.Resync
-	if cond.Status != metav1.ConditionTrue {
+	// A removed member is dropped on a later pass, once its objects are gone.
+	if cond.Status != metav1.ConditionTrue || slices.ContainsFunc(p.Status.Members, func(m api.ProvisionMember) bool { return m.State == api.MemberRemoving }) {
 		after = r.Poll
 	}
 	return ctrl.Result{RequeueAfter: after}, patchStatus(ctx, r.Client, p, client.MergeFrom(before), before.Status, p.Status)

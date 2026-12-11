@@ -53,6 +53,8 @@ No event message holds the value of a secret: the controller replaces each with 
 | `UnknownIdentity` | Warning | The server at an installed node's address presents a certificate the cluster CA did not issue, and gets no install. |
 | `Removing` | Normal | The controller removes the node through its `<machine>-remove` Operation. |
 | `NameNotRetired` | Warning | The Machine's Cluster is gone, so the Machine goes without its name being retired. |
+| `ReplaceRequested` | Normal | A replace request appeared on a Machine of a Provision; the message names its source and reason. |
+| `ReplaceIgnored` | Warning | A replace request on a Machine no Provision made, which the controller does not replace. |
 
 ## Operation
 
@@ -75,3 +77,5 @@ No event message holds the value of a secret: the controller replaces each with 
 | Reason | Type | Meaning |
 |---|---|---|
 | `MachineGone` | Normal | A Machine of the Provision was deleted; the Provision replaces its member. |
+| `Surge` | Normal | A member surges to replace another; the message names both and the reason. |
+| `Replaced` | Normal | A replacement joined, and the member it replaces is removed. |

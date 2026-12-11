@@ -21,6 +21,7 @@ import (
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 	"github.com/chalkos-dev/chalkos/pkg/ociimage/ocitest"
 
+	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
 	"github.com/chalkos-dev/chalkos-controller/pkg/controllers"
 )
 
@@ -29,6 +30,9 @@ func fakeClient(t *testing.T, funcs *interceptor.Funcs, objs ...client.Object) c
 	t.Helper()
 	s := runtime.NewScheme()
 	if err := clientgoscheme.AddToScheme(s); err != nil {
+		t.Fatal(err)
+	}
+	if err := api.AddToScheme(s); err != nil {
 		t.Fatal(err)
 	}
 	if err := v1.AddToScheme(s); err != nil {

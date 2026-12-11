@@ -20,6 +20,7 @@ import (
 	"github.com/chalkos-dev/chalkos/pkg/sdk/engine"
 	enginekube "github.com/chalkos-dev/chalkos/pkg/sdk/engine/kube"
 
+	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
 	"github.com/chalkos-dev/chalkos-controller/pkg/controllers"
 	"github.com/chalkos-dev/chalkos-controller/pkg/node/nodetest"
 	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
@@ -279,4 +280,21 @@ func TestAForeignRunWaitsForTheOperator(t *testing.T) {
 		}
 		return nil
 	}))
+}
+
+// A bring-up's report of a joined node sets the Joined condition on its Machine, which a
+// replacement's member waits for; a node of no Machine is skipped.
+func TestABringUpRecordsJoined(t *testing.T) {
+	ns := namespace(t)
+	create(t, ns, machineOf("n1", "p", v1.MachineSettings{Address: "10.0.0.1"}))
+	c := clusterObj("c")
+	c.Namespace = ns
+	joined := (&controllers.Runner{Client: k8sClient}).Joined(c)
+	joined(t.Context(), "n1")
+	joined(t.Context(), "gone")
+	eventually(t, func() error {
+		return machine(t, ns, "n1", func(m *v1.Machine) error {
+			return condition(m.Status.Conditions, api.ConditionJoined, metav1.ConditionTrue, "Joined")
+		})
+	})
 }

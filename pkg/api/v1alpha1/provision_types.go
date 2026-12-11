@@ -11,13 +11,45 @@ const (
 	// LabelProvision names the Provision whose graph made an object. The controller sets it on
 	// every object it applies for a Provision.
 	LabelProvision = "fleet.chalkos.dev/provision"
-	// AnnotationReplace, set to "true" on a Machine a Provision made, asks the controller to
-	// replace the machine: a new member joins, then the Machine is removed.
+	// AnnotationReplace, set by a user on a Machine a Provision made, asks the controller to
+	// replace the machine; the value is the reason, "true" when none is given.
 	AnnotationReplace = "fleet.chalkos.dev/replace"
+	// AnnotationReplaceRequested is AnnotationReplace as a class's graph renders it from its
+	// infrastructure's state; empty or absent is no request. A request that clears before its
+	// replacement member exists cancels the replacement; once that member exists, the
+	// replacement completes whether the request stands or not, since infrastructure such as a
+	// restarted VM may drop the signal it rendered the request from.
+	AnnotationReplaceRequested = "fleet.chalkos.dev/replace-requested"
+	// AnnotationDisrupt, set by a user on an installed Machine, asks the controller to hold the
+	// node for an interruption in place; the value is the reason.
+	AnnotationDisrupt = "fleet.chalkos.dev/disrupt"
+	// AnnotationDisruptRequested is AnnotationDisrupt as a class's graph renders it.
+	AnnotationDisruptRequested = "fleet.chalkos.dev/disrupt-requested"
+
+	// ConditionReplacement is a Machine's replacement: True while it is requested or runs.
+	ConditionReplacement = "Replacement"
+	// ConditionDisruption is a Machine's disruption handshake with its infrastructure.
+	ConditionDisruption = "Disruption"
+	// ConditionJoined is whether the node joined its flavor's cluster.
+	ConditionJoined = "Joined"
 
 	// ConditionPermitted is whether the controller may make and read every object a
 	// ProvisionClass names.
 	ConditionPermitted = "Permitted"
+)
+
+// Reasons of a Machine's Replacement condition.
+const (
+	// ReplacementRequested: a request stands, and the replacement has not started, because
+	// another member of the pool is being replaced or the Provision is paused.
+	ReplacementRequested = "Requested"
+	// ReplacementSurging: the replacement member joins.
+	ReplacementSurging = "Surging"
+	// ReplacementRemoving: the replacement joined; the member is removed.
+	ReplacementRemoving = "Removing"
+	// ReplacementNotProvisioned: a replace request on a Machine no Provision made; nothing
+	// happens.
+	ReplacementNotProvisioned = "NotProvisioned"
 )
 
 // ProvisionClassSpec is a ProvisionClass's spec: the values a Provision may set and the resource
@@ -201,9 +233,14 @@ type ProvisionMember struct {
 	Name string `json:"name"`
 	// State is where the member is.
 	State MemberState `json:"state"`
-	// Replaces names the member this one replaces, which is removed once this one runs.
+	// Replaces names the member this one replaces, which is removed once this one joined.
 	// +optional
 	Replaces string `json:"replaces,omitempty"`
+	// ReplaceReason is why the member is replaced. The controller records it once the member's
+	// replacement surges, or when the class renders another address for its installed node; from
+	// then on the replacement goes on, whether the request stands or not.
+	// +optional
+	ReplaceReason string `json:"replaceReason,omitempty"`
 }
 
 // ProvisionObject is an object the Provision's graph made, as the controller last applied it.

@@ -640,8 +640,10 @@ provision.fleet.chalkos.dev/prod-workers scaled
 
 ### Replace a worker
 
-The annotation `fleet.chalkos.dev/replace=true` on a Provision's Machine replaces it: a new member
-joins first, and the old one is removed once the new one runs.
+The annotation `fleet.chalkos.dev/replace` on a Provision's Machine replaces it; its value is the
+reason, and `true` gives none. A new member joins first, and the old one is removed once the new
+one joined the cluster. [Replacing a machine](../concepts/provisioning.md#replacing-a-machine)
+explains the order.
 
 ```console
 $ kubectl annotate cmach prod-workers-m4tzp -n prod fleet.chalkos.dev/replace=true

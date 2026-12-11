@@ -1082,7 +1082,8 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `name` _string_ | Name is the member's name, which its Machine takes. It is never reused. |  |  |
 | `state` _[MemberState](#memberstate)_ | State is where the member is. |  | Enum: [Pending Joining Running Removing] <br /> |
-| `replaces` _string_ | Replaces names the member this one replaces, which is removed once this one runs. |  | Optional: \{\} <br /> |
+| `replaces` _string_ | Replaces names the member this one replaces, which is removed once this one joined. |  | Optional: \{\} <br /> |
+| `replaceReason` _string_ | ReplaceReason is why the member is replaced. The controller records it once the member's<br />replacement surges, or when the class renders another address for its installed node; from<br />then on the replacement goes on, whether the request stands or not. |  | Optional: \{\} <br /> |
 
 
 #### ProvisionObject

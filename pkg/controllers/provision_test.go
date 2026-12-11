@@ -388,3 +388,226 @@ func TestProvisionFollowsAWatchedRef(t *testing.T) {
 	}
 	eventually(t, phase(corev1.PodRunning))
 }
+
+// replaceClass renders a Machine per member without an address, so no node is read and a test
+// sets the Machines' status by hand. The members its values list under replace carry a class
+// replace request of the reason.
+func replaceClass(t *testing.T, name string) *api.ProvisionClass {
+	members := []map[string]string{{"m": "${schema.spec.chalkos.members}"}}
+	return &api.ProvisionClass{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: api.ProvisionClassSpec{
+		Schema: jsonOf(t, map[string]any{"replace": "[]string", "reason": "string"}),
+		Resources: []api.ProvisionResource{
+			{ID: "machines", ForEach: members, Template: jsonOf(t, map[string]any{
+				"apiVersion": "fleet.chalkos.dev/v1alpha1", "kind": "Machine",
+				"metadata": map[string]any{"name": "${m.name}", "annotations": map[string]any{
+					api.AnnotationReplaceRequested: "${m.name in schema.spec.replace ? schema.spec.reason : ''}"}},
+				"spec": map[string]any{
+					"clusterRef": map[string]any{"name": "${schema.spec.chalkos.cluster}"},
+					"poolRef":    map[string]any{"name": "${schema.spec.chalkos.pool}"},
+				}})},
+		}}}
+}
+
+// replaceValues are the values of replaceClass that request the members' replacement.
+func replaceValues(t *testing.T, reason string, members ...string) *apiextensionsv1.JSON {
+	return jsonOf(t, map[string]any{"replace": append([]string{}, members...), "reason": reason})
+}
+
+// setMachine changes the Machine's status, again after a conflict.
+func setMachine(t *testing.T, ns, name string, change func(*v1.Machine)) {
+	t.Helper()
+	eventually(t, func() error {
+		var m v1.Machine
+		if err := get(t, ns, name, &m); err != nil {
+			return err
+		}
+		change(&m)
+		return k8sClient.Status().Update(t.Context(), &m)
+	})
+}
+
+// nodeRuns stands for a node that runs, and has joined when joined is set.
+func nodeRuns(joined bool) func(*v1.Machine) {
+	return func(m *v1.Machine) {
+		m.Status.Phase = v1.MachineRunning
+		if joined {
+			meta.SetStatusCondition(&m.Status.Conditions, metav1.Condition{Type: api.ConditionJoined, Status: metav1.ConditionTrue, Reason: "Joined", Message: "joined"})
+		}
+	}
+}
+
+// provisionHas waits until check holds for the Provision, and returns it.
+func provisionHas(t *testing.T, ns, name string, check func(p *api.Provision) error) *api.Provision {
+	t.Helper()
+	var p api.Provision
+	eventually(t, func() error {
+		if err := get(t, ns, name, &p); err != nil {
+			return err
+		}
+		return check(&p)
+	})
+	return &p
+}
+
+// memberOf is the member of the name, or the zero member.
+func memberOf(p *api.Provision, name string) api.ProvisionMember {
+	for _, m := range p.Status.Members {
+		if m.Name == name {
+			return m
+		}
+	}
+	return api.ProvisionMember{}
+}
+
+// surgeOf is the member that replaces old, or "".
+func surgeOf(p *api.Provision, old string) string {
+	for _, m := range p.Status.Members {
+		if m.Replaces == old {
+			return m.Name
+		}
+	}
+	return ""
+}
+
+// replacement checks the Machine's Replacement condition.
+func replacement(t *testing.T, ns, name string, status metav1.ConditionStatus, reason, msg string) func() error {
+	return func() error {
+		return machine(t, ns, name, func(m *v1.Machine) error {
+			c := meta.FindStatusCondition(m.Status.Conditions, api.ConditionReplacement)
+			if c == nil || c.Status != status || c.Reason != reason || c.Message != msg {
+				return fmt.Errorf("Replacement = %+v, want %s %s %q", c, status, reason, msg)
+			}
+			return nil
+		})
+	}
+}
+
+// A pool replaces one member at a time: the class requests two, the first surges, and the
+// second waits until the first's replacement joined and the first is removed.
+func TestProvisionReplacesOneMemberAtATime(t *testing.T) {
+	ns := namespace(t)
+	class := replaceClass(t, "replace-"+ns)
+	three := int32(3)
+	create(t, "", class)
+	create(t, ns, clusterObj("c"), machineConfig("a", secretDoc("a")), machineConfig("c", secretDoc("c")), pool("p", nil),
+		&api.Provision{ObjectMeta: metav1.ObjectMeta{Name: "w"}, Spec: api.ProvisionSpec{
+			ClassRef: v1.LocalRef{Name: class.Name}, PoolRef: &v1.LocalRef{Name: "p"}, Replicas: &three, Values: replaceValues(t, "")}})
+	ms := members(t, ns, "w", 3)
+	for _, m := range ms {
+		setMachine(t, ns, m.Name, nodeRuns(true))
+	}
+	provisionHas(t, ns, "w", func(p *api.Provision) error {
+		return ready(p.Status.Conditions, metav1.ConditionTrue, controllers.ReasonProvisioned, "")
+	})
+	b, c := ms[1].Name, ms[2].Name
+	const reason = "evacuating from kind-worker2"
+	update(t, ns, "w", &api.Provision{}, func(p *api.Provision) { p.Spec.Values = replaceValues(t, reason, b, c) })
+
+	// One surge, for the oldest member flagged.
+	p := provisionHas(t, ns, "w", func(p *api.Provision) error {
+		if surgeOf(p, b) == "" || memberOf(p, b).ReplaceReason != reason {
+			return fmt.Errorf("members %+v", p.Status.Members)
+		}
+		return nil
+	})
+	d := surgeOf(p, b)
+	if len(p.Status.Members) != 4 || surgeOf(p, c) != "" {
+		t.Fatalf("members %+v", p.Status.Members)
+	}
+	eventually(t, replacement(t, ns, b, metav1.ConditionTrue, api.ReplacementSurging, d+" joins: "+reason))
+	eventually(t, replacement(t, ns, c, metav1.ConditionTrue, api.ReplacementRequested, "waits: "+b+" is being replaced"))
+	eventually(t, func() error { return eventSays(t, ns, "w", "Surge", d+" replaces "+b+": "+reason) })
+	eventually(t, func() error { return eventSays(t, ns, b, "ReplaceRequested", reason) })
+
+	// The surge runs, but has not joined: b stays.
+	setMachine(t, ns, d, nodeRuns(false))
+	p = provisionHas(t, ns, "w", func(p *api.Provision) error {
+		if memberOf(p, d).State != api.MemberRunning {
+			return fmt.Errorf("members %+v", p.Status.Members)
+		}
+		return nil
+	})
+	if st := memberOf(p, b).State; st == api.MemberRemoving {
+		t.Fatalf("%s removed before its replacement joined: %+v", b, p.Status.Members)
+	}
+
+	// The surge joined: b goes, and c surges.
+	setMachine(t, ns, d, nodeRuns(true))
+	p = provisionHas(t, ns, "w", func(p *api.Provision) error {
+		if surgeOf(p, c) == "" {
+			return fmt.Errorf("members %+v", p.Status.Members)
+		}
+		return nil
+	})
+	if st := memberOf(p, b).State; st != api.MemberRemoving && st != "" {
+		t.Errorf("%s is %s, want Removing or gone", b, st)
+	}
+	e := surgeOf(p, c)
+	eventually(t, func() error { return eventSays(t, ns, "w", "Replaced", d+" joined; "+b+" is removed") })
+	gone(t, ns, map[string]client.Object{b: &v1.Machine{}})
+	eventually(t, replacement(t, ns, c, metav1.ConditionTrue, api.ReplacementSurging, e+" joins: "+reason))
+	provisionHas(t, ns, "w", func(p *api.Provision) error {
+		return ready(p.Status.Conditions, metav1.ConditionFalse, controllers.ReasonReplacing, "replacing "+c+" ("+reason+"): "+e+" joins")
+	})
+
+	// The request clears, as when a restarted VM drops the signal: the replacement that started
+	// completes.
+	update(t, ns, "w", &api.Provision{}, func(p *api.Provision) { p.Spec.Values = replaceValues(t, "") })
+	setMachine(t, ns, e, nodeRuns(true))
+	provisionHas(t, ns, "w", func(p *api.Provision) error {
+		if st := memberOf(p, c).State; st != api.MemberRemoving && st != "" {
+			return fmt.Errorf("members %+v", p.Status.Members)
+		}
+		return nil
+	})
+	gone(t, ns, map[string]client.Object{c: &v1.Machine{}})
+	provisionHas(t, ns, "w", func(p *api.Provision) error {
+		if len(p.Status.Members) != 3 {
+			return fmt.Errorf("members %+v", p.Status.Members)
+		}
+		return ready(p.Status.Conditions, metav1.ConditionTrue, controllers.ReasonProvisioned, "")
+	})
+}
+
+// A request that clears before its replacement surges cancels it: the Machine's Replacement
+// condition goes, and no member surges.
+func TestProvisionReplaceRequestCancelled(t *testing.T) {
+	ns := namespace(t)
+	class := replaceClass(t, "cancel-"+ns)
+	two := int32(2)
+	create(t, "", class)
+	create(t, ns, clusterObj("c"), machineConfig("a", secretDoc("a")), machineConfig("c", secretDoc("c")), pool("p", nil),
+		&api.Provision{ObjectMeta: metav1.ObjectMeta{Name: "w"}, Spec: api.ProvisionSpec{
+			ClassRef: v1.LocalRef{Name: class.Name}, PoolRef: &v1.LocalRef{Name: "p"}, Replicas: &two, Values: replaceValues(t, "")}})
+	ms := members(t, ns, "w", 2)
+	a, b := ms[0].Name, ms[1].Name
+	setMachine(t, ns, a, nodeRuns(true))
+	setMachine(t, ns, b, nodeRuns(true))
+	// Both wait: a surges, b waits for it.
+	update(t, ns, "w", &api.Provision{}, func(p *api.Provision) { p.Spec.Values = replaceValues(t, "maintenance", a, b) })
+	eventually(t, replacement(t, ns, b, metav1.ConditionTrue, api.ReplacementRequested, "waits: "+a+" is being replaced"))
+	update(t, ns, "w", &api.Provision{}, func(p *api.Provision) { p.Spec.Values = replaceValues(t, "maintenance", a) })
+	eventually(t, func() error {
+		return machine(t, ns, b, func(m *v1.Machine) error {
+			if c := meta.FindStatusCondition(m.Status.Conditions, api.ConditionReplacement); c != nil {
+				return fmt.Errorf("Replacement = %+v", c)
+			}
+			return nil
+		})
+	})
+	p := provisionHas(t, ns, "w", func(*api.Provision) error { return nil })
+	if surgeOf(p, b) != "" {
+		t.Errorf("members %+v", p.Status.Members)
+	}
+}
+
+// A replace request on a Machine no Provision made changes nothing but its Replacement condition
+// and one event.
+func TestReplaceRequestOnAStaticMachine(t *testing.T) {
+	ns := namespace(t)
+	m := machineOf("n1", "p", v1.MachineSettings{})
+	m.Annotations = map[string]string{api.AnnotationReplace: "true"}
+	create(t, ns, clusterObj("c"), machineConfig("a", secretDoc("a")), machineConfig("c", secretDoc("c")), pool("p", nil), m)
+	eventually(t, replacement(t, ns, "n1", metav1.ConditionFalse, api.ReplacementNotProvisioned, "no Provision made the machine; replace it by hand"))
+	eventually(t, func() error { return eventSays(t, ns, "n1", "ReplaceIgnored", "requested with "+api.AnnotationReplace) })
+}
