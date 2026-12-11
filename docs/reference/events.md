@@ -55,6 +55,13 @@ No event message holds the value of a secret: the controller replaces each with 
 | `NameNotRetired` | Warning | The Machine's Cluster is gone, so the Machine goes without its name being retired. |
 | `ReplaceRequested` | Normal | A replace request appeared on a Machine of a Provision; the message names its source and reason. |
 | `ReplaceIgnored` | Warning | A replace request on a Machine no Provision made, which the controller does not replace. |
+| `DisruptionRequested` | Normal | A disrupt request appeared, and the controller created `<machine>-disrupt`; the message gives the request's reason. |
+| `DisruptionApproved` | Normal | The node is held; the infrastructure may interrupt it. |
+| `DisruptionHeldBack` | Warning | The hold failed, such as a quorum gate that denied it. The message gives the error and when the controller tries again. |
+| `DisruptionOverdue` | Warning | The disruption has been approved longer than `--disruption-overdue`; the controller keeps the node held and waits for the request to clear. |
+| `DisruptionReturned` | Normal | The request cleared after approval; the controller checks the node. |
+| `DisruptionDone` | Normal | The node passed its ready gates and was released. |
+| `DisruptionCancelled` | Normal | The request cleared before approval. |
 
 ## Operation
 
