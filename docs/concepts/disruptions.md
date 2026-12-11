@@ -271,6 +271,7 @@ node in the workload cluster is schedulable again.
 | Situation | What happens |
 |---|---|
 | A `beforeReboot` gate denies, such as etcd's quorum gate | The hold fails, and the engine releases what ran. The Machine stays `Pending` with the error, records `DisruptionHeldBack`, and the Operation tries again after `--run-retry`. The infrastructure keeps waiting, so a KubeVirt drain blocks. |
+| A disruptive gate's condition holds | A disrupt Operation never allows disruption, unlike `chalkctl --allow-disruption`, and no field of the Operation or the Machine turns it on. The engine refuses the run before the hold starts, the Machine stays `Pending` with the gate's reason, records `DisruptionHeldBack`, and the Operation tries again every `--run-retry`. chalkos-k8s's `etcd-quorum` gate is disruptive for an etcd voter while the cluster has fewer than three, so a control plane of a cluster with one or two control planes is never held; remove the request to end the retries. |
 | The hold runs longer than `--operation-timeout` | The same as a gate that denies. |
 | The request is removed while the Operation waits for the Lease | The controller deletes the Operation, and the Machine turns `Cancelled`. |
 | The request is removed while the hold runs | The Operation releases the node without the wait for a boot, and the Machine turns `Cancelled`. |

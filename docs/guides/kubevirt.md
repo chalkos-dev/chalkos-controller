@@ -98,13 +98,6 @@ go install sigs.k8s.io/cloud-provider-kind@v0.10.0
 
 The steps run from a checkout of the controller's repository at the release this guide belongs to:
 
-!!! note "Host evacuation needs a controller release newer than 0.6.3"
-    The example's Provisions set the `kubevirt-node` value `nodeSelector`, and its class turns a
-    host drain into a replace request. Both need the controller release that follows 0.6.3:
-    0.6.3 refuses the Provisions' values with `ValuesInvalid` and knows no replace requests from
-    classes. release-please moves the version in `examples/kubevirt/versions.env` and in this
-    guide with that release.
-
 <!-- x-release-please-start-version -->
 ```sh
 git clone --branch v0.6.3 https://github.com/chalkos-dev/chalkos-controller
@@ -699,7 +692,9 @@ machine.fleet.chalkos.dev/prod-workers-94255 condition met
 ```
 
 In the test, the request took three minutes from the annotation to `Done`, most of it for the
-drain.
+drain. The example's single control plane cannot be held this way: chalkos-k8s's `etcd-quorum`
+gate is disruptive with fewer than three etcd voters, and a disrupt Operation never allows
+disruption, so its Machine stays `Pending` with the gate's reason until the request is removed.
 [How a disruption runs](../concepts/disruptions.md#how-a-disruption-runs) describes each step and
 what happens when one fails.
 
