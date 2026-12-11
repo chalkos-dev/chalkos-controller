@@ -1,0 +1,27 @@
+# Runs CI on main each night, which builds nix flake check and runs govulncheck: the Go
+# vulnerability database changes without a push, so a new advisory against main's code shows the
+# next morning. A failing check opens or updates the issue labelled ci-failure. Forks do not run
+# it. The kind + KubeVirt end-to-end test runs at night in the e2e workflow, which reports to the
+# same issue. No vulnix scan runs: the controller's image holds only its static binary, which
+# govulncheck covers, and the CA certificates.
+name: nightly
+
+on:
+  schedule:
+    - cron: "47 2 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  ci:
+    if: github.repository == 'chalkos-dev/chalkos-controller'
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      actions: read
+      contents: read
+      issues: write

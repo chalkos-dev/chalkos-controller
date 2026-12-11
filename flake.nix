@@ -71,6 +71,9 @@
           program = pkgs.lib.getExe generate;
           meta.description = "Regenerate the CRDs, the RBAC and the API reference";
         };
+        # nix run .#govulncheck: chalkos's govulncheck, with the Go release chalkos's go.mod names,
+        # which go.mod here follows; it checks the Go code of the working directory.
+        govulncheck = chalkos.apps.${system}.govulncheck;
         # nix run .#e2e [-- <go test flags>]: the kind + KubeVirt end-to-end test.
         e2e = {
           type = "app";

@@ -71,6 +71,17 @@ repository:
         comment: >-
           Runs each week and on each push to main, in .github/workflows/scorecard.yml, and
           publishes its results at https://scorecard.dev/viewer/?uri=github.com/chalkos-dev/chalkos-controller.
+      - name: govulncheck
+        type: SCA
+        rulesets: [default]
+        integration:
+          adhoc: true
+          ci: true
+          release: false
+        results: {}
+        comment: >-
+          Checks the Go code for known vulnerabilities that it calls, on every pull request, every
+          push to main and every night, in the govulncheck job of .github/workflows/ci.yml.
       - name: Renovate
         type: SCA
         rulesets: [default]

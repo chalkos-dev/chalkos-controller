@@ -1,8 +1,9 @@
 # The kind + KubeVirt end-to-end test, in two paths that run side by side: current runs the
 # cluster on the chalkos-k8s release the test pins, and upgrade starts it on the release before and
 # upgrades it (E2E_UPGRADE=1). A ready pull request runs current with the label e2e and upgrade
-# with the label e2e:upgrade; nightly on main and by hand run both. Adding a label runs its path
-# alone. GitHub's ubuntu-latest runners have /dev/kvm. It is no required check: the labels ask for
+# with the label e2e:upgrade; nightly on main and by hand run both, and a failure there opens or
+# updates the issue labelled ci-failure. Adding a label runs its path alone. GitHub's
+# ubuntu-latest runners have /dev/kvm. It is no required check: the labels ask for
 # it where a change touches installs, upgrades or the e2e itself.
 name: e2e
 
@@ -106,3 +107,26 @@ jobs:
           name: e2e-artifacts-${{ matrix.path }}
           path: ${{ runner.temp }}/e2e-artifacts
           retention-days: 7
+
+  # A failed path in the nightly run or a run by hand opens the issue labelled ci-failure, or
+  # comments on the open one.
+  report:
+    needs: [paths, kind-kubevirt]
+    if: always() && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the issue
+        if: contains(needs.*.result, 'failure')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BODY: "The ${{ github.event_name }} run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} of ${{ github.sha }} failed."
+        run: |
+          number=$(gh issue list --label ci-failure --state open --json number --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "$BODY"
+          else
+            gh issue create --title "CI fails on main" --label ci-failure --body "$BODY"
+          fi

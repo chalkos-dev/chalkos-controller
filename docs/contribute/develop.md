@@ -76,7 +76,8 @@ chalkos-k8s pins at the release's tag.
 
 CI runs the default path on a ready pull request with the label `e2e`, and the upgrade path with
 the label `e2e:upgrade`; give a pull request both to run both side by side. Nightly on `main` and
-by hand from the Actions tab, both paths run. It is no required check.
+by hand from the Actions tab, both paths run, and a failure there opens the issue labelled
+`ci-failure` or comments on the open one. It is no required check.
 
 ## Run a local build in kind
 

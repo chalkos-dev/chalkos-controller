@@ -1,8 +1,12 @@
 # Runs nix flake check, which builds the Go tests, the lint, the strict docs build, the image,
 # install.yaml (kustomize build config/default), the example classes and the SBOM, on every pull
-# request and every push to main. A pull request's title, which a squash merge makes the subject of
+# request and every push to main. Every run but a draft's also runs govulncheck, which reads the Go
+# vulnerability database from the network and so runs outside the flake's checks, and the release
+# pull request runs release-pr. A pull request's title, which a squash merge makes the subject of
 # its commit on main, must be a Conventional Commit, and each of its commits must carry its
-# author's DCO sign-off. The job result is the one check that branch protection requires.
+# author's DCO sign-off. A push to main and the nightly run, which calls this workflow, open or
+# update an issue labelled ci-failure when a check fails. The job result is the one check that
+# branch protection requires. The kind + KubeVirt end-to-end test runs in the e2e workflow.
 name: ci
 
 on:
@@ -10,6 +14,7 @@ on:
     types: [opened, synchronize, reopened, edited, ready_for_review]
   push:
     branches: [main]
+  workflow_call:
 
 # A pull request's newer run cancels its older one; every commit on main runs to its end.
 concurrency:
@@ -35,6 +40,63 @@ jobs:
       - uses: ./.github/actions/nix
       - name: nix flake check
         run: nix flake check --print-build-logs --keep-going
+
+  # govulncheck checks the Go code against the Go vulnerability database, which it reads from
+  # vuln.go.dev, and fails when the code calls a function with a known vulnerability; one in a
+  # module the code requires but does not call passes. The database changes every day, so the
+  # nightly run also finds a new advisory against main.
+  govulncheck:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      # Hestia checks which cached packs GitHub has evicted.
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/nix
+      - name: Check for vulnerabilities the Go code calls
+        run: nix run .#govulncheck
+
+  # The release pull request holds exactly one commit, release-please's, on the tip of its base.
+  # Its versioned files and changelog are then those of every pull request merged before it.
+  # GitHub runs no check again when main moves; release-please rebuilds the pull request then,
+  # and branch protection, which wants branches up to date, holds the merge until it has.
+  # "Update branch" adds a merge commit with main's changes but none of the release's, which this
+  # job refuses. Every other pull request skips it, and so does the release pull request while it
+  # is a draft.
+  release-pr:
+    if: github.event_name == 'pull_request' && github.head_ref == 'release-please--branches--main' && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Check the release pull request's commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.base_ref }}
+          # The commits of release-please, which acts as the release GitHub App's bot.
+          RELEASE_BOT: 365722850+chalkos-releaser[bot]@users.noreply.github.com
+        run: |
+          commit=$(gh api "repos/$GH_REPO/commits/$HEAD" --jq '{author: .commit.author.email, parents: [.parents[].sha]}')
+          author=$(jq -r .author <<<"$commit")
+          parents=$(jq -r '.parents | join(" ")' <<<"$commit")
+          tip=$(gh api "repos/$GH_REPO/git/ref/heads/$BASE" --jq .object.sha)
+          echo "head $HEAD by $author, parents $parents; $BASE is at $tip"
+          if [ "$author" != "$RELEASE_BOT" ] || [ "$(wc -w <<<"$parents")" != 1 ]; then
+            echo "::error title=Not release-please's commit::the release pull request has a commit release-please did not make, such as a merge from Update branch; keep the pull request open, and push to $BASE or run the release workflow again so that release-please rebuilds it"
+            exit 1
+          fi
+          if [ "$parents" != "$tip" ]; then
+            echo "::error title=Older $BASE::the release pull request was built on an older $BASE; release-please rebuilds it within a minute of a push to $BASE"
+            exit 1
+          fi
 
   # A squash merge makes the pull request's title the subject of its commit on main.
   pr-title:
@@ -72,19 +134,49 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: .github/scripts/dco.sh "$BASE" "$HEAD"
 
-  # The jobs of pull requests alone pass on a push when skipped.
+  # The jobs of pull requests alone pass on a push or the nightly run when skipped, and govulncheck
+  # on a draft pull request.
   result:
-    needs: [check, pr-title, dco]
+    needs: [check, govulncheck, release-pr, pr-title, dco]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Every check passed
         env:
+          DRAFT: ${{ github.event.pull_request.draft }}
           EVENT: ${{ github.event_name }}
           CHECK: ${{ needs.check.result }}
+          GOVULNCHECK: ${{ needs.govulncheck.result }}
+          RELEASE_PR: ${{ needs.release-pr.result }}
           PR_TITLE: ${{ needs.pr-title.result }}
           DCO: ${{ needs.dco.result }}
         run: |
-          echo "checks: $CHECK, title: $PR_TITLE, sign-offs: $DCO"
+          echo "checks: $CHECK, govulncheck: $GOVULNCHECK, release pull request: $RELEASE_PR, title: $PR_TITLE, sign-offs: $DCO"
           passed() { [ "$1" = success ] || { [ "$EVENT" != pull_request ] && [ "$1" = skipped ]; }; }
-          [ "$CHECK" = success ] && passed "$PR_TITLE" && passed "$DCO"
+          # release-pr skips on every pull request but the release's.
+          [ "$CHECK" = success ] && passed "$PR_TITLE" && passed "$DCO" &&
+            { [ "$GOVULNCHECK" = success ] || { [ "$DRAFT" = true ] && [ "$GOVULNCHECK" = skipped ]; }; } &&
+            { [ "$RELEASE_PR" = success ] || [ "$RELEASE_PR" = skipped ]; }
+
+  # A failed check on a push to main or in the nightly run opens the issue labelled ci-failure, or
+  # comments on the open one.
+  report:
+    needs: [check, govulncheck]
+    if: always() && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the issue
+        if: contains(needs.*.result, 'failure')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BODY: "The ${{ github.event_name }} run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} of ${{ github.sha }} failed."
+        run: |
+          number=$(gh issue list --label ci-failure --state open --json number --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "$BODY"
+          else
+            gh issue create --title "CI fails on main" --label ci-failure --body "$BODY"
+          fi
