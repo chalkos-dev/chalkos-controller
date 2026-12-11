@@ -1,5 +1,5 @@
-# Prepares a runner to build the flake: installs Nix and wires up the binary cache. The ci and
-# renovate-fixup workflows run it after the checkout.
+# Prepares a runner to build the flake: installs Nix and wires up the binary cache. Each workflow
+# that builds the flake runs it after the checkout.
 name: nix
 description: Install Nix and the binary cache
 

@@ -20,3 +20,6 @@
 - name: e2e
   color: "5319e7"
   description: Runs the kind + KubeVirt end-to-end test
+- name: ci-failure
+  color: "b60205"
+  description: CI failed on main or in the nightly run
