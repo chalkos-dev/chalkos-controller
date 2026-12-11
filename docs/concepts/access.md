@@ -81,4 +81,5 @@ Error from server (Forbidden): error when creating "site-retire-node7.yaml": ope
 ```
 
 The controller's ClusterRole in `config/rbac/` grants `operations/core.remove` and
-`operations/core.disrupt`, for the removals and disruptions it creates. Without the policy, nothing checks the kind.
+`operations/core.disrupt`, for the removals and disruptions it creates. Without the policy,
+nothing checks the kind.
