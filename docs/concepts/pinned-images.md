@@ -43,7 +43,7 @@ later does not move the nodes: the pin stays, the Cluster's `ImagesPinned` condi
 `False` with reason `TagMoved`, and the Cluster gets a `TagMoved` warning event:
 
 ```text
-$ kubectl get cluster site -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="ImagesPinned")].message}'
+$ kubectl get cluster site -n chalkos -o jsonpath='{.status.conditions[?(@.type=="ImagesPinned")].message}'
 the tag registry.site.local/chalkos/node-metal:v1 of the image node-metal names sha256:9b2e4c7a1d05 now; the nodes keep sha256:3f1c9a02d4b6; annotate the Cluster with fleet.chalkos.dev/resolve-images to pin the new digests
 ```
 
@@ -57,9 +57,9 @@ records an `ImagesResolved` event and removes the annotation. The new pins chang
 desired root hashes, and the next decision starts an upgrade:
 
 ```text
-$ kubectl annotate cluster site -n fleet-site fleet.chalkos.dev/resolve-images=
+$ kubectl annotate cluster site -n chalkos fleet.chalkos.dev/resolve-images=
 cluster.fleet.chalkos.dev/site annotated
-$ kubectl events -n fleet-site --for cluster.fleet.chalkos.dev/site
+$ kubectl events -n chalkos --for cluster.fleet.chalkos.dev/site
 LAST SEEN   TYPE      REASON           OBJECT         MESSAGE
 40m         Warning   TagMoved         Cluster/site   the tag registry.site.local/chalkos/node-metal:v1 of the image node-metal names sha256:9b2e4c7a1d05 now; …
 3s          Normal    ImagesResolved   Cluster/site   resolved the images again: node-metal sha256:9b2e4c7a1d05

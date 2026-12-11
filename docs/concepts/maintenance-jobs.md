@@ -18,9 +18,9 @@ a fencing token over the cluster's nodes under the cluster's [Lease](lease.md), 
 | `renew` | The renewal of due node certificates, on clusters whose nodes do not renew their certificates themselves. | `CertificatesDue` |
 
 ```text
-$ kubectl get cluster site -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="Progressing")].message}'
+$ kubectl get cluster site -n chalkos -o jsonpath='{.status.conditions[?(@.type=="Progressing")].message}'
 renewing the node certificates of node2 and node3, which are due
-$ kubectl events -n fleet-site --for cluster.fleet.chalkos.dev/site
+$ kubectl events -n chalkos --for cluster.fleet.chalkos.dev/site
 LAST SEEN   TYPE     REASON         OBJECT         MESSAGE
 40s         Normal   RunStarted     Cluster/site   renewing the node certificates of node2 and node3
 31s         Normal   RunSucceeded   Cluster/site   renewed the node certificates of node2 and node3
@@ -50,7 +50,7 @@ due certificates by itself:
   renewal ended.
 
 ```text
-$ kubectl get cmach -n fleet-site -o custom-columns=NAME:.metadata.name,RENEW-AT:.status.os.certificateRenewAt
+$ kubectl get cmach -n chalkos -o custom-columns=NAME:.metadata.name,RENEW-AT:.status.os.certificateRenewAt
 NAME    RENEW-AT
 node1   2027-08-07T18:00:00Z
 node2   2026-12-09T08:12:40Z

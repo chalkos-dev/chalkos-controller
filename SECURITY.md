@@ -1,7 +1,7 @@
 # Security policy
 
 This file says which releases of chalkos-controller receive security fixes, how to report a
-vulnerability, and what the maintainers do with a report. chalkos-controller manages fleets of
+vulnerability, and what the maintainers do with a report. chalkos-controller manages clusters of
 [chalkos](https://github.com/chalkos-dev/chalkos), whose [security
 policy](https://github.com/chalkos-dev/chalkos/blob/main/SECURITY.md) covers chalkos itself.
 

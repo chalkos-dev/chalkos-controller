@@ -58,7 +58,7 @@ from. `paused: true` stops the controller from acting on the cluster.
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: Cluster
-metadata: {name: prod, namespace: fleet-site}
+metadata: {name: prod, namespace: chalkos}
 spec:
   flavor: k8s
   images:
@@ -95,7 +95,7 @@ entry: the controller undoes an edit of the Machine's spec.
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: MachinePool
-metadata: {name: prod-workers, namespace: fleet-site}
+metadata: {name: prod-workers, namespace: chalkos}
 spec:
   clusterRef: {name: prod}
   imageName: k8s-metal
@@ -129,7 +129,7 @@ the controller from an entry of its pool's `machines`; the pool owns such a Mach
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: Machine
-metadata: {name: prod-workers-7xk2p, namespace: fleet-site}
+metadata: {name: prod-workers-7xk2p, namespace: chalkos}
 spec:
   clusterRef: {name: prod}
   poolRef: {name: prod-workers}
@@ -168,7 +168,7 @@ Machine goes, with the phase `Removing` meanwhile;
 [Removing a node](operations.md#removing-a-node) describes it.
 
 ```text
-$ kubectl get cmach -n fleet-site
+$ kubectl get cmach -n chalkos
 NAME                 CLUSTER   POOL           ADDRESS       PHASE     UP-TO-DATE   AGE
 prod-workers-7xk2p   prod      prod-workers   10.244.3.17   Running   True         3d
 ```
@@ -188,7 +188,7 @@ the controller resolves them.
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: MachineConfig
-metadata: {name: prod-cluster, namespace: fleet-site}
+metadata: {name: prod-cluster, namespace: chalkos}
 spec:
   documents:
     - apiVersion: chalkos.dev/v1alpha1
@@ -209,7 +209,7 @@ The controller writes `status`.
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: Operation
-metadata: {name: prod-node-issuer-2026-12, namespace: fleet-site}
+metadata: {name: prod-node-issuer-2026-12, namespace: chalkos}
 spec:
   clusterRef: {name: prod}
   rotate: {target: node-issuer}
@@ -233,7 +233,7 @@ made from, and has a `Stale` condition that turns `True` once a rotation changes
 controller then runs it again.
 
 ```text
-$ kubectl get cop -n fleet-site
+$ kubectl get cop -n chalkos
 NAME                       CLUSTER   OPERATION                    PHASE       STALE   AGE
 alice-kubeconfig           prod      run k8s/kubeconfig on prod   Succeeded   True    19d
 prod-node-issuer-2026-12   prod      rotate prod/node-issuer      Succeeded           17m
@@ -254,7 +254,7 @@ cluster's config.
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: Provision
-metadata: {name: prod-workers, namespace: fleet-site}
+metadata: {name: prod-workers, namespace: chalkos}
 spec:
   classRef: {name: kubevirt-node}
   poolRef: {name: workers}

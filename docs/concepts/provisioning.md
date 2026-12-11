@@ -105,7 +105,7 @@ A Provision names its class in `classRef`, and either a MachinePool in `poolRef`
 the class's schema lacks is refused. `classRef`, `poolRef` and `clusterRef` are immutable.
 
 ```console
-$ kubectl -n fleet-site get provisions
+$ kubectl -n chalkos get provisions
 NAME                 CLASS           POOL            REPLICAS   RUNNING   READY   AGE
 prod-api             service-lb                                           True    6m
 prod-control-plane   kubevirt-node   control-plane   1          1         True    6m
@@ -119,7 +119,7 @@ every member runs, `Provisioned`. [Conditions](../reference/conditions.md#provis
 each. While members join, the message counts them:
 
 ```console
-$ kubectl -n fleet-site get provision prod-workers -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}'
+$ kubectl -n chalkos get provision prod-workers -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}'
 1 of 2 members run
 ```
 
@@ -131,7 +131,7 @@ characters>`, which its Machine and, in `kubevirt-node`, its VM take. A name is 
 exists, `Joining` until it runs, `Running`, and `Removing` once it leaves.
 
 ```console
-$ kubectl -n fleet-site scale provision prod-workers --replicas 3
+$ kubectl -n chalkos scale provision prod-workers --replicas 3
 provision.fleet.chalkos.dev/prod-workers scaled
 ```
 
@@ -143,7 +143,7 @@ The annotation `fleet.chalkos.dev/replace=true` on a Machine of a Provision repl
 member joins first, and the old one is removed once the new one runs.
 
 ```console
-$ kubectl -n fleet-site annotate cmach prod-workers-7xk2p fleet.chalkos.dev/replace=true
+$ kubectl -n chalkos annotate cmach prod-workers-7xk2p fleet.chalkos.dev/replace=true
 machine.fleet.chalkos.dev/prod-workers-7xk2p annotated
 ```
 

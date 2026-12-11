@@ -9,7 +9,7 @@ The controller records Kubernetes Events on the objects it acts on. `kubectl eve
 of one object:
 
 ```text
-$ kubectl events -n fleet-site --for cluster.fleet.chalkos.dev/site
+$ kubectl events -n chalkos --for cluster.fleet.chalkos.dev/site
 LAST SEEN   TYPE      REASON          OBJECT         MESSAGE
 3h          Normal    RunStarted      Cluster/site   upgrade of 3 nodes
 3h          Normal    RunSucceeded    Cluster/site   run site-20261208-41 succeeded

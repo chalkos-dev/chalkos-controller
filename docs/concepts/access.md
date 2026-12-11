@@ -33,7 +33,7 @@ namespace: a rule's `resourceNames` cannot name `<cluster>-secrets` for every cl
 clusters, bind the ClusterRole with a RoleBinding in each of them instead:
 
 ```sh
-kubectl create rolebinding chalkos-controller -n fleet-site \
+kubectl create rolebinding chalkos-controller -n chalkos \
   --clusterrole=chalkos-controller --serviceaccount=chalkos-system:chalkos-controller
 ```
 
@@ -62,7 +62,7 @@ The API server has no such subresources. A Role names them for the policy to che
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
-metadata: {name: rotator, namespace: fleet-site}
+metadata: {name: rotator, namespace: chalkos}
 rules:
   - apiGroups: [fleet.chalkos.dev]
     resources: [operations]
@@ -77,7 +77,7 @@ needs `operations/core.rotate` as well. A user without the subresource is refuse
 
 ```text
 $ kubectl --as carol create -f site-retire-node7.yaml
-Error from server (Forbidden): error when creating "site-retire-node7.yaml": operations.fleet.chalkos.dev "site-retire-node7" is forbidden: ValidatingAdmissionPolicy 'operations.fleet.chalkos.dev' with binding 'operations.fleet.chalkos.dev' denied request: user carol may not create operations/core.retire in namespace fleet-site
+Error from server (Forbidden): error when creating "site-retire-node7.yaml": operations.fleet.chalkos.dev "site-retire-node7" is forbidden: ValidatingAdmissionPolicy 'operations.fleet.chalkos.dev' with binding 'operations.fleet.chalkos.dev' denied request: user carol may not create operations/core.retire in namespace chalkos
 ```
 
 The controller's ClusterRole in `config/rbac/` grants `operations/core.remove`, for the removals it

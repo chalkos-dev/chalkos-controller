@@ -11,8 +11,8 @@ pause is how a cluster waits for another, and how an operator takes the cluster 
 for a while.
 
 ```sh
-kubectl patch cluster site -n fleet-site --type merge -p '{"spec":{"paused":true}}'
-kubectl patch cluster site -n fleet-site --type merge -p '{"spec":{"paused":false}}'
+kubectl patch cluster site -n chalkos --type merge -p '{"spec":{"paused":true}}'
+kubectl patch cluster site -n chalkos --type merge -p '{"spec":{"paused":false}}'
 ```
 
 ## What a pause stops
@@ -21,13 +21,13 @@ A pause asks the cluster's run to stop at its next [safe point](runs.md#how-a-ru
 ends `Stopped` with reason `requested`:
 
 ```text
-$ kubectl patch cluster site -n fleet-site --type merge -p '{"spec":{"paused":true}}'
+$ kubectl patch cluster site -n chalkos --type merge -p '{"spec":{"paused":true}}'
 cluster.fleet.chalkos.dev/site patched
-$ kubectl get cluster site -n fleet-site -w
+$ kubectl get cluster site -n chalkos -w
 NAME   FLAVOR   READY   PAUSED   RUN       AGE
 site   k8s      True    true     Running   3d
 site   k8s      True    true     Stopped   3d
-$ kubectl get cluster site -n fleet-site -o jsonpath='{.status.run.reason}'
+$ kubectl get cluster site -n chalkos -o jsonpath='{.status.run.reason}'
 requested
 ```
 
@@ -56,7 +56,7 @@ the pause lasts. A rotation whose finish reaches its guards after the pause bega
 until the unpause, and an attempt that failed waits for the unpause before it is tried again:
 
 ```text
-$ kubectl get cop site-ca-2026 -n fleet-site -o jsonpath='{.status.conditions[?(@.type=="Progressing")].message}'
+$ kubectl get cop site-ca-2026 -n chalkos -o jsonpath='{.status.conditions[?(@.type=="Progressing")].message}'
 the cluster site is paused, so the controller starts nothing of the Operation; unpause it to go on
 ```
 
@@ -83,8 +83,8 @@ To work on a cluster with chalkctl:
 1. Pause the Cluster and wait until its run is no longer `Running`:
 
    ```sh
-   kubectl patch cluster site -n fleet-site --type merge -p '{"spec":{"paused":true}}'
-   kubectl wait cluster site -n fleet-site --for=jsonpath='{.status.run.state}'=Stopped --timeout=30m
+   kubectl patch cluster site -n chalkos --type merge -p '{"spec":{"paused":true}}'
+   kubectl wait cluster site -n chalkos --for=jsonpath='{.status.run.state}'=Stopped --timeout=30m
    ```
 
    A cluster whose last run had ended, or that has no run record, has nothing to wait for.
@@ -93,7 +93,7 @@ To work on a cluster with chalkctl:
    that describe the same cluster:
 
    ```sh
-   kubectl get secret site-secrets -n fleet-site -o json > site-secrets.json
+   kubectl get secret site-secrets -n chalkos -o json > site-secrets.json
    jq -r '.data["secrets.json"] | @base64d' site-secrets.json > secrets.json
    ```
 
@@ -137,13 +137,13 @@ To hand the cluster back:
    abandoned, as [Runs of another executor](runs.md#runs-of-another-executor) describes:
 
    ```sh
-   kubectl annotate cluster site -n fleet-site fleet.chalkos.dev/abandon-run=site-20261208-42
+   kubectl annotate cluster site -n chalkos fleet.chalkos.dev/abandon-run=site-20261208-42
    ```
 
 4. Unpause:
 
    ```sh
-   kubectl patch cluster site -n fleet-site --type merge -p '{"spec":{"paused":false}}'
+   kubectl patch cluster site -n chalkos --type merge -p '{"spec":{"paused":false}}'
    ```
 
 A node whose certificate has expired needs `chalkctl node renew` this way, since the controller
