@@ -37,7 +37,9 @@ status:
 ```
 
 Nodes do not push. The controller reads every installed node again each `--observe-interval`
-(2 minutes by default). `--node-call-timeout` (10 seconds) bounds one read, and
+(2 minutes by default). It also reads a cluster's nodes as soon as its [run](runs.md) ends, so
+a Machine shows what the run changed without waiting for the next read. `--node-call-timeout`
+(10 seconds) bounds one read, and
 `--machine-concurrency` (4) is how many Machines the controller works on at once.
 
 A node that does not answer is tried again after `--retry-interval` (30 seconds by default), then

@@ -22,14 +22,18 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/apimachinery/pkg/util/yaml"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	clientretry "k8s.io/client-go/util/retry"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	ctrlconfig "sigs.k8s.io/controller-runtime/pkg/config"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
@@ -72,7 +76,7 @@ func TestMain(m *testing.M) {
 	}
 	testEnv = env
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
+	done := make(chan error, 2)
 	if err = start(ctx, cfg, done); err != nil {
 		os.Stderr.WriteString(err.Error() + "\n")
 		_ = env.Stop()
@@ -80,8 +84,10 @@ func TestMain(m *testing.M) {
 	}
 	code := m.Run()
 	cancel()
-	if err := <-done; err != nil {
-		os.Stderr.WriteString("manager: " + err.Error() + "\n")
+	for range 2 {
+		if err := <-done; err != nil {
+			os.Stderr.WriteString("manager: " + err.Error() + "\n")
+		}
 	}
 	if err := env.Stop(); err != nil {
 		os.Stderr.WriteString("stop envtest: " + err.Error() + "\n")
@@ -89,8 +95,13 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// start sets up k8sClient and starts a manager with the reconcilers, which sends its result to
-// done once ctx ends.
+// observeHourly is the namespace whose nodes the reconcilers read again only every hour, as
+// opposed to every second elsewhere: what a Machine there shows without waiting for its next
+// observe, the controller found on its own.
+const observeHourly = "observe-hourly"
+
+// start sets up k8sClient and starts two managers with the reconcilers: one for the namespace
+// observeHourly and one for every other, which send their results to done once ctx ends.
 func start(ctx context.Context, cfg *rest.Config, done chan<- error) error {
 	scheme := runtime.NewScheme()
 	if err := errors.Join(clientgoscheme.AddToScheme(scheme), v1.AddToScheme(scheme), api.AddToScheme(scheme)); err != nil {
@@ -100,10 +111,57 @@ func start(ctx context.Context, cfg *rest.Config, done chan<- error) error {
 	if k8sClient, err = client.New(cfg, client.Options{Scheme: scheme}); err != nil {
 		return err
 	}
-	mgr, err := ctrl.NewManager(cfg, ctrl.Options{Scheme: scheme, Metrics: metricsserver.Options{BindAddress: "0"}})
+	if err := k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: observeHourly}}); err != nil {
+		return err
+	}
+	newManager := func(c cache.Options) (ctrl.Manager, error) {
+		// Both managers run controllers of the same names.
+		return ctrl.NewManager(cfg, ctrl.Options{Scheme: scheme, Metrics: metricsserver.Options{BindAddress: "0"}, Cache: c,
+			Controller: ctrlconfig.Controller{SkipNameValidation: ptr.To(true)}})
+	}
+	// ProvisionClasses have no namespace to select on.
+	mgr, err := newManager(cache.Options{DefaultFieldSelector: fields.OneTermNotEqualSelector("metadata.namespace", observeHourly),
+		ByObject: map[client.Object]cache.ByObject{&api.ProvisionClass{}: {Field: fields.Everything()}}})
 	if err != nil {
 		return err
 	}
+	if err := fleetReconcilers(mgr, time.Second); err != nil {
+		return err
+	}
+	hc, err := rest.HTTPClientFor(cfg)
+	if err != nil {
+		return err
+	}
+	kc, err := compiler.NewCompiler(cfg, hc)
+	if err != nil {
+		return err
+	}
+	engine := provision.NewEngine(kc)
+	if err := (&controllers.ProvisionClassReconciler{Client: mgr.GetClient(), Engine: engine, Retry: retry}).SetupWithManager(mgr); err != nil {
+		return err
+	}
+	if err := (&controllers.ProvisionReconciler{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("chalkos-controller"),
+		Engine: engine, Poll: 200 * time.Millisecond, Resync: time.Second}).SetupWithManager(mgr); err != nil {
+		return err
+	}
+	hourly, err := newManager(cache.Options{DefaultNamespaces: map[string]cache.Config{observeHourly: {}}})
+	if err != nil {
+		return err
+	}
+	if err := fleetReconcilers(hourly, time.Hour); err != nil {
+		return err
+	}
+	if err := applyPolicies(ctx); err != nil {
+		return err
+	}
+	go func() { done <- mgr.Start(ctx) }()
+	go func() { done <- hourly.Start(ctx) }()
+	return nil
+}
+
+// fleetReconcilers sets up in mgr the reconcilers of pools, Clusters, Machines and Operations, and
+// the runners of their jobs; the Machine reconciler reads each installed node every observe.
+func fleetReconcilers(mgr ctrl.Manager, observe time.Duration) error {
 	if err := (&controllers.MachinePoolReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
 		return err
 	}
@@ -133,32 +191,9 @@ func start(ctx context.Context, cfg *rest.Config, done chan<- error) error {
 	if err := cr.SetupWithManager(mgr); err != nil {
 		return err
 	}
-	timing := controllers.Timing{Observe: time.Second, Retry: retry, Call: 2 * time.Second, Install: 30 * time.Second, Concurrency: 4}
-	if err := (&controllers.MachineReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Recorder: rec, Timing: timing,
-		Observations: observations}).SetupWithManager(mgr); err != nil {
-		return err
-	}
-	hc, err := rest.HTTPClientFor(cfg)
-	if err != nil {
-		return err
-	}
-	kc, err := compiler.NewCompiler(cfg, hc)
-	if err != nil {
-		return err
-	}
-	engine := provision.NewEngine(kc)
-	if err := (&controllers.ProvisionClassReconciler{Client: mgr.GetClient(), Engine: engine, Retry: retry}).SetupWithManager(mgr); err != nil {
-		return err
-	}
-	if err := (&controllers.ProvisionReconciler{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: rec,
-		Engine: engine, Poll: 200 * time.Millisecond, Resync: time.Second}).SetupWithManager(mgr); err != nil {
-		return err
-	}
-	if err := applyPolicies(ctx); err != nil {
-		return err
-	}
-	go func() { done <- mgr.Start(ctx) }()
-	return nil
+	timing := controllers.Timing{Observe: observe, Retry: retry, Call: 2 * time.Second, Install: 30 * time.Second, Concurrency: 4}
+	return (&controllers.MachineReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Recorder: rec, Timing: timing,
+		Observations: observations}).SetupWithManager(mgr)
 }
 
 // applyPolicies creates every document of config/policy but its kustomization.
