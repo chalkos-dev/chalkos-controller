@@ -192,7 +192,8 @@ rules:
 ```
 
 The controller checks with access reviews that it holds every verb it needs: `get`, `create`,
-`patch`, `update` and `delete` on a template's resource, and `get` and `list` on an externalRef's.
+`patch`, `update` and `delete` on a template's resource, and `get`, `list` and `watch` on an
+externalRef's.
 With all of them, the class's `Permitted` condition is `True` with reason `Permitted` and the
 message "the controller may make and read every object the class names". Until then it is `False`
 with reason `NotPermitted`, and its message lists each missing verb as
@@ -210,6 +211,18 @@ The controller checks a class that is not permitted again every `--retry-interva
 turns `Permitted` soon after the ClusterRole is applied. `Permitted` does not hold the class's
 Provisions back: until then, the API server refuses what the controller may not make, and those
 Provisions report `GraphFailed`.
+
+The controller watches the objects of each kind a Ready class reads through an `externalRef`, so a
+change of one, its status included, renders the Provisions that read it again within seconds. The
+watch caches only the objects' metadata; the controller reads the objects themselves from the API
+server when it renders. A change maps to the Provisions of the object's namespace whose class
+names its kind: with a fixed `metadata.name`, the name must match, and with a selector free of
+`${…}`, the labels must match. A name or selector with an expression matches every object of the
+kind. Every `--provision-resync`, the controller renders each Provision again in any case.
+
+A watch stays until the controller restarts, because controller-runtime cannot stop one. A kind
+that no class reads any more, after its class was deleted or edited, keeps an idle watch until
+then.
 
 A class may be edited. The controller renders its Provisions again and applies the objects that
 changed. KubeVirt marks a running VM whose spec changed as `RestartRequired` and does not restart

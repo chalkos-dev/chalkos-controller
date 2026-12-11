@@ -227,7 +227,7 @@ Whether the controller may make and read every object the class names.
 
 | Status | Reason | Meaning |
 |---|---|---|
-| `True` | `Permitted` | The controller holds every verb it needs: `get`, `create`, `patch`, `update` and `delete` on a template's resource, `get` and `list` on an externalRef's. |
+| `True` | `Permitted` | The controller holds every verb it needs: `get`, `create`, `patch`, `update` and `delete` on a template's resource, `get`, `list` and `watch` on an externalRef's. |
 | `False` | `NotPermitted` | The message lists each missing verb as `<verb> <group>/<resource>`. The controller checks again every `--retry-interval`. |
 
 ## Provision
@@ -236,7 +236,8 @@ Whether the controller may make and read every object the class names.
 
 Where a Provision is. While it is not `True`, the controller evaluates the Provision every 10
 seconds, because it watches none of the objects a class makes; once it is `True`, every
-`--provision-resync`.
+`--provision-resync`. A change of an object its class reads through an `externalRef` evaluates it
+at once.
 
 | Status | Reason | Meaning |
 |---|---|---|

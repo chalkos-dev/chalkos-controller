@@ -62,18 +62,21 @@ const (
 // removes them once the Provision is deleted.
 type ProvisionReconciler struct {
 	Client client.Client
-	// Reader reads the objects a class names past the manager's cache, so no informer starts for
-	// their kinds.
+	// Reader reads the objects a class names past the manager's cache, which holds only the
+	// metadata of an externalRef's kind, for its watch.
 	Reader   client.Reader
 	Recorder events.EventRecorder
 	Engine   *provision.Engine
 	// Poll is how soon a Provision is evaluated again while anything is pending, not ready or
-	// being removed; Resync otherwise.
+	// being removed; Resync otherwise. A change of an object its class reads through an
+	// externalRef evaluates it at once.
 	Poll, Resync time.Duration
+
+	refs *refWatches
 }
 
 func (r *ProvisionReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).
+	c, err := ctrl.NewControllerManagedBy(mgr).
 		Named("provision").
 		For(&api.Provision{}, specChanged).
 		Watches(&api.ProvisionClass{}, handler.EnqueueRequestsFromMapFunc(r.ofClass)).
@@ -81,7 +84,12 @@ func (r *ProvisionReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&v1.Endpoint{}, handler.EnqueueRequestsFromMapFunc(byProvisionLabel)).
 		Watches(&v1.MachinePool{}, inNamespace(r.Client, func() client.ObjectList { return &api.ProvisionList{} }), specChanged).
 		Watches(&v1.Cluster{}, inNamespace(r.Client, func() client.ObjectList { return &api.ProvisionList{} }), specChanged).
-		Complete(r)
+		Build(r)
+	if err != nil {
+		return err
+	}
+	r.refs = &refWatches{ctrl: c, cache: mgr.GetCache(), client: r.Client}
+	return nil
 }
 
 // byProvisionLabel maps an object to the Provision its label names.
@@ -133,6 +141,10 @@ func (r *ProvisionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	} else if err != nil || class.Status.ObservedGeneration != class.Generation ||
 		!meta.IsStatusConditionTrue(class.Status.Conditions, v1.ConditionReady) {
 		return r.notReady(ctx, before, &p, ReasonClassNotReady, fmt.Sprintf("ProvisionClass %s is missing or not Ready", p.Spec.ClassRef.Name))
+	}
+	// The resync stays the backstop for a kind whose watch could not start.
+	if err := r.refs.ensure(&class); err != nil {
+		ctrl.LoggerFrom(ctx).Error(err, "watch the objects the class reads", "class", class.Name)
 	}
 	chalkos := provision.Chalkos{}
 	if p.Spec.PoolRef != nil {

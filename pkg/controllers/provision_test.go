@@ -341,3 +341,50 @@ func TestProvisionWaitsForItsClass(t *testing.T) {
 		return ready(p.Status.Conditions, metav1.ConditionFalse, controllers.ReasonValuesInvalid, "")
 	})
 }
+
+// A change of an object a class reads through an externalRef evaluates its Provisions at once, not
+// at the next resync, which the suite sets to an hour: the class renders a ConfigMap from a
+// labelled Pod's phase.
+func TestProvisionFollowsAWatchedRef(t *testing.T) {
+	ns := namespace(t)
+	class := &api.ProvisionClass{ObjectMeta: metav1.ObjectMeta{Name: "phase-" + ns}, Spec: api.ProvisionClassSpec{
+		Resources: []api.ProvisionResource{
+			{ID: "pods", ExternalRef: &api.ExternalRef{APIVersion: "v1", Kind: "Pod", Metadata: api.ExternalRefMetadata{
+				Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "ref"}}}}},
+			{ID: "phase", Template: jsonOf(t, map[string]any{"apiVersion": "v1", "kind": "ConfigMap",
+				"metadata": map[string]any{"name": "${schema.metadata.name}"}, "data": map[string]any{"phase": "${pods[0].status.phase}"}})},
+		}}}
+	create(t, "", class)
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "ref", Labels: map[string]string{"app": "ref"}},
+		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "c", Image: "x"}}}}
+	create(t, ns, pod)
+	pod.Status.Phase = corev1.PodPending
+	if err := k8sClient.Status().Update(t.Context(), pod); err != nil {
+		t.Fatal(err)
+	}
+	create(t, ns, &api.Provision{ObjectMeta: metav1.ObjectMeta{Name: "x"}, Spec: api.ProvisionSpec{
+		ClassRef: v1.LocalRef{Name: class.Name}, ClusterRef: &v1.LocalRef{Name: "c"}}})
+	phase := func(want corev1.PodPhase) func() error {
+		return func() error {
+			var cm corev1.ConfigMap
+			if err := get(t, ns, "x", &cm); err != nil {
+				return err
+			}
+			if cm.Data["phase"] != string(want) {
+				return fmt.Errorf("phase %q, want %q", cm.Data["phase"], want)
+			}
+			var p api.Provision
+			if err := get(t, ns, "x", &p); err != nil {
+				return err
+			}
+			return ready(p.Status.Conditions, metav1.ConditionTrue, controllers.ReasonProvisioned, "")
+		}
+	}
+	eventually(t, phase(corev1.PodPending))
+
+	pod.Status.Phase = corev1.PodRunning
+	if err := k8sClient.Status().Update(t.Context(), pod); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, phase(corev1.PodRunning))
+}

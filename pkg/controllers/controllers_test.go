@@ -140,8 +140,10 @@ func start(ctx context.Context, cfg *rest.Config, done chan<- error) error {
 	if err := (&controllers.ProvisionClassReconciler{Client: mgr.GetClient(), Engine: engine, Retry: retry}).SetupWithManager(mgr); err != nil {
 		return err
 	}
+	// A Provision whose objects are all applied is evaluated again only on a change: the tests
+	// show that one comes without waiting for a resync.
 	if err := (&controllers.ProvisionReconciler{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("chalkos-controller"),
-		Engine: engine, Poll: 200 * time.Millisecond, Resync: time.Second}).SetupWithManager(mgr); err != nil {
+		Engine: engine, Poll: 200 * time.Millisecond, Resync: time.Hour}).SetupWithManager(mgr); err != nil {
 		return err
 	}
 	hourly, err := newManager(cache.Options{DefaultNamespaces: map[string]cache.Config{observeHourly: {}}})
