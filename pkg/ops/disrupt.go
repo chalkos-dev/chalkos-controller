@@ -143,7 +143,8 @@ const (
 // infrastructure clears, so a hand-made Operation would approve nothing. A retry without the
 // request is cancelled, unless an earlier attempt left the node held, which the resumed run
 // releases. A run the Operation's status records unfinished is resumed, so a restart neither holds
-// the node twice nor forgets that it was handed over.
+// the node twice nor forgets that it was handed over, also when it stopped between showing the
+// approval on the Machine and stamping it.
 func Disrupt(ctx context.Context, env *Env, job Job) (Outcome, error) {
 	d, name := env.Disruption, job.Spec.Disrupt.Name
 	if d == nil {
@@ -167,6 +168,14 @@ func Disrupt(ctx context.Context, env *Env, job Job) (Outcome, error) {
 	approved, _, err := d.State(ctx)
 	if err != nil {
 		return Outcome{}, err
+	}
+	// An attempt that held the node may have shown the approval on the Machine and stopped before
+	// it stamped status.disruption: the infrastructure may have acted on it and cleared the
+	// request since, so the resumed run waits for the node instead of releasing it at once.
+	if approved.IsZero() && leftHeld(rec) {
+		if approved, err = d.Recover(ctx); err != nil {
+			return Outcome{}, err
+		}
 	}
 	if reason == "" && approved.IsZero() && !leftHeld(rec) {
 		if job.Status.Started == nil && job.Status.Disruption == nil {

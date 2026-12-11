@@ -145,6 +145,9 @@ type fakeMachine struct {
 	polls                      int
 	approves, returns, overdue int
 	store                      engine.Store
+	// shown is whether the Machine's condition shows the approval; stopAtApprove has Approve
+	// show it and fail before it stamps it, as a controller that stops between the two writes.
+	shown, stopAtApprove bool
 }
 
 func (m *fakeMachine) Requested(context.Context) (string, error) {
@@ -168,8 +171,21 @@ func (m *fakeMachine) Approve(context.Context, string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.approves++
+	m.shown = true
+	if m.stopAtApprove {
+		return errors.New("the controller stopped")
+	}
 	m.approved = time.Now()
 	return nil
+}
+
+func (m *fakeMachine) Recover(context.Context) (time.Time, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.shown && m.approved.IsZero() {
+		m.approved = time.Now()
+	}
+	return m.approved, nil
 }
 
 func (m *fakeMachine) Returned(context.Context) error {
@@ -315,6 +331,32 @@ func TestDisruptResumesAfterApproval(t *testing.T) {
 		}
 		if got, want := l.hooks(), []string{"drain on n2", "uncordon on n2"}; !slices.Equal(got, want) || l.m.approves != 1 || l.m.returns != 1 {
 			t.Errorf("hooks %q, want %q; approved %d, returned %d", got, want, l.m.approves, l.m.returns)
+		}
+	})
+}
+
+// An attempt that showed the approval on the Machine and stopped before it stamped it leaves the
+// node held: the infrastructure acts and clears the request, and the resumed run waits for the
+// node and releases it, approving nothing twice, instead of cancelling.
+func TestDisruptRecoversAShownApproval(t *testing.T) {
+	testwait.Bubble(t, func(t *testing.T) {
+		l := newDisruptLab(t)
+		l.m.set("fw")
+		l.m.stopAtApprove = true
+		if _, err := ops.Execute(t.Context(), l.env, disruptJob()); err == nil || !strings.Contains(err.Error(), "the controller stopped") {
+			t.Fatalf("the first attempt: %v", err)
+		}
+		if rec, _, _ := l.m.store.Load(t.Context()); !rec.Unfinished() {
+			t.Fatalf("the first attempt left %+v", rec)
+		}
+		l.m.stopAtApprove = false
+		l.m.set("")
+		out, err := ops.Execute(t.Context(), l.env, started(disruptJob()))
+		if err != nil || out.Phase != v1.OperationSucceeded || out.Reason != ops.ReasonDone {
+			t.Fatalf("%+v, %v", out, err)
+		}
+		if l.m.approves != 1 || l.m.returns != 1 {
+			t.Errorf("approved %d, returned %d", l.m.approves, l.m.returns)
 		}
 	})
 }

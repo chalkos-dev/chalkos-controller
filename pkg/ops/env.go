@@ -94,6 +94,11 @@ type Disruption interface {
 	// with the event DisruptionApproved; Returned sets Returning and status.disruption.returned,
 	// with DisruptionReturned; Overdue records DisruptionOverdue.
 	Approve(ctx context.Context, reason string) error
+	// Recover stamps status.disruption.approved when the Machine's Disruption condition shows an
+	// approval, Approved or Returning, that an attempt stopped before it could stamp, and returns
+	// the stamp; zero when the Machine shows none. Approve writes the Machine first, so a class
+	// never misses an approval the Operation records.
+	Recover(ctx context.Context) (time.Time, error)
 	Returned(ctx context.Context) error
 	Overdue(ctx context.Context, since time.Duration) error
 	// Store is the run store on status.disruption.record.

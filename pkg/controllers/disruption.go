@@ -114,6 +114,9 @@ func (r *MachineReconciler) disruption(ctx context.Context, m *v1.Machine) (ctrl
 		}
 		return ctrl.Result{}, r.deleteDisruption(ctx, m, &op, "", "", "")
 	case op.Status.Phase == v1.OperationSucceeded:
+		if err := r.disruptionFinished(ctx, m, cond, &op); err != nil {
+			return ctrl.Result{}, err
+		}
 		if reason == "" {
 			return ctrl.Result{}, nil
 		}
@@ -141,6 +144,24 @@ func (r *MachineReconciler) disruption(ctx context.Context, m *v1.Machine) (ctrl
 	}
 	_, err := setPending(ctx, r.Client, key, msg)
 	return ctrl.Result{}, err
+}
+
+// disruptionFinished ends the Machine's Disruption condition with the outcome of its succeeded
+// Operation op while the condition is still True: the Operation records its outcome before it
+// writes the Machine, and a controller that stopped between the two left the Machine behind.
+func (r *MachineReconciler) disruptionFinished(ctx context.Context, m *v1.Machine, cond *metav1.Condition, op *v1.Operation) error {
+	if cond == nil || cond.Status != metav1.ConditionTrue {
+		return nil
+	}
+	reason, msg := DisruptionDone, "the node came back and was released"
+	if c := meta.FindStatusCondition(op.Status.Conditions, v1.ConditionProgressing); c != nil && (c.Reason == ops.ReasonDone || c.Reason == ops.ReasonCancelled) {
+		reason, msg = c.Reason, cmp.Or(c.Message, msg)
+	}
+	changed, err := setDisruption(ctx, r.Client, client.ObjectKeyFromObject(m), metav1.ConditionFalse, reason, msg)
+	if changed && err == nil {
+		r.Recorder.Eventf(m, op, corev1.EventTypeNormal, "Disruption"+reason, "Disrupt", "%s", msg)
+	}
+	return err
 }
 
 // disruptionWithout ends the Disruption condition of a Machine without a request or an Operation:
@@ -314,6 +335,32 @@ func (d *machineDisruption) State(ctx context.Context) (approved, returned time.
 func (d *machineDisruption) Approve(ctx context.Context, reason string) error {
 	return d.mark(ctx, DisruptionApproved, "DisruptionApproved", "the node is held; the infrastructure may interrupt it: "+reason,
 		func(s *v1.OperationDisruption, now *metav1.Time) { s.Approved = now })
+}
+
+// Recover stamps status.disruption.approved, unless it is there, when the Machine's Disruption
+// condition is Approved or Returning: the Operation resumes a run that held the node, and no other
+// Operation of the Machine runs, so the approval the Machine shows is the one it published before
+// it stopped. The stamp is the time of the recovery.
+func (d *machineDisruption) Recover(ctx context.Context) (time.Time, error) {
+	var m v1.Machine
+	if err := d.reader.Get(ctx, d.machine, &m); err != nil {
+		return time.Time{}, client.IgnoreNotFound(err)
+	}
+	c := meta.FindStatusCondition(m.Status.Conditions, api.ConditionDisruption)
+	if c == nil || c.Status != metav1.ConditionTrue || c.Reason != DisruptionApproved && c.Reason != DisruptionReturning {
+		return time.Time{}, nil
+	}
+	var approved time.Time
+	err := operationDisruption{client: d.client, reader: d.reader, key: d.op}.UpdateDisruption(ctx, func(s *v1.OperationDisruption) error {
+		if s.Approved == nil {
+			// To the second, as the status keeps it, so a later Recover returns the same time.
+			now := metav1.Now().Rfc3339Copy()
+			s.Approved = &now
+		}
+		approved = s.Approved.Time
+		return nil
+	})
+	return approved, err
 }
 
 func (d *machineDisruption) Returned(ctx context.Context) error {
