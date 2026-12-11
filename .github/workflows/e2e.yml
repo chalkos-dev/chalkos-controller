@@ -58,7 +58,7 @@ jobs:
       group: e2e-${{ github.event.pull_request.number || github.ref }}-${{ matrix.path }}
       cancel-in-progress: true
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 180
     permissions:
       contents: read
       # Hestia checks which cached packs GitHub has evicted.

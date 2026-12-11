@@ -5,9 +5,9 @@
 # IP, which the passt binding hands to the VM, so a restarted VM gets a new address. passt carries
 # only TCP, UDP and ICMP, so an overlay between the VMs must run over UDP, such as VXLAN or Geneve.
 #
-# A drain of a VM's host replaces the machine: the VMs evict externally, so KubeVirt keeps a VM
-# whose host drains where it runs and records the drain in its VMI's status.evacuationNodeName,
-# and the class renders that as a replace request on the Machine. The controller then adds a
+# A drain of a VM's host replaces the machine. The VMs evict externally: KubeVirt leaves the VM
+# running on the draining host and records the drain in its VMI's status.evacuationNodeName, which
+# the class renders as a replace request on the Machine. The controller then adds a
 # member, which runs on another host, and removes the old one once the new one joined; the drain
 # finishes when the old VM is gone. A started drain commits the VM to its replacement, even if the
 # host is uncordoned; a restart of the VM drops the request before the replacement starts.

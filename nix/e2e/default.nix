@@ -54,6 +54,6 @@ pkgs.writeShellApplication {
 
     mkdir -p "$WORKDIR"
     "$run" up
-    go test -tags e2e -count 1 -timeout 120m -v ./test/e2e "$@"
+    go test -tags e2e -count 1 -timeout 150m -v ./test/e2e "$@"
   '';
 }

@@ -184,8 +184,11 @@ another management cluster, either keep its ranges clear of the inner ones, or s
 
 ## Create the management cluster
 
-The kind config mounts `/dev/kvm` into the node, so that KubeVirt never falls back to emulation,
-and moves the pod and service ranges:
+The kind config makes a control-plane node and three workers that host the VMs. Each worker has
+`/dev/kvm` mounted, so that KubeVirt never falls back to emulation, and a label that names the pool
+whose VMs it hosts: one worker for the control plane, two for the workers, so that a worker's VM
+has another host to move to when its host drains. The control-plane node keeps no taint and runs
+the controller and KubeVirt's and CDI's own pods. The config also moves the pod and service ranges:
 
 ```yaml title="examples/kubevirt/kind.yaml"
 --8<-- "examples/kubevirt/kind.yaml"
@@ -706,7 +709,8 @@ release as the Cluster's image: a new chalkos-k8s release changes both.
 ### What the end-to-end test needed
 
 The controller's end-to-end test runs these steps, with `run.sh up` and the example's files, on
-one kind node with about 9 GiB of memory for the VMs and the management cluster. It allows 40
+the example's four kind nodes. At their peak, with three VMs and a replacement starting, the kind
+nodes used about 12.5 GiB of memory, page cache included. It allows 40
 minutes for the cluster to come up and for each added or replaced worker to join. A slow registry pull or disk import is the usual reason a VM
 takes longer.
 

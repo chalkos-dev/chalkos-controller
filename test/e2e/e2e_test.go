@@ -17,16 +17,21 @@ import (
 	"time"
 
 	autoscalingv1 "k8s.io/api/autoscaling/v1"
+	coordinationv1 "k8s.io/api/coordination/v1"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/tools/clientcmd"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 	"github.com/chalkos-dev/chalkos/pkg/sdk/engine"
+	enginekube "github.com/chalkos-dev/chalkos/pkg/sdk/engine/kube"
 
 	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
+	"github.com/chalkos-dev/chalkos-controller/pkg/controllers"
 )
 
 // startImage and startDisk are the chalkos-k8s release before the one the KubeVirt example's
@@ -50,11 +55,13 @@ var timeSync = func() v1.ConfigDocument {
 }()
 
 // TestProvisionedCluster applies the KubeVirt example's cluster, a Cluster, its two pools and
-// three Provisions of the example's classes, and checks that the controller makes a Kubernetes cluster whose API answers through
-// the load balancer's Endpoint. Then it scales the workers up and down, replaces the worker,
-// rolls a config change through both pools, and deletes everything. With E2E_UPGRADE set, the
-// cluster starts on startImage instead, and the test upgrades it to the example's image in place
-// of the scale, replace and config steps.
+// three Provisions of the example's classes, and checks that the controller makes a Kubernetes
+// cluster whose API answers through the load balancer's Endpoint. Then it scales the workers up
+// and down, drains the worker's host so that the worker is replaced on the other host, holds the
+// worker for maintenance and releases it, rolls a config change through both pools, and deletes
+// everything. With E2E_UPGRADE set, the cluster starts on startImage instead, and the test
+// upgrades it to the example's image in place of the scale, evacuate, maintenance and config
+// steps.
 func TestProvisionedCluster(t *testing.T) {
 	upgrading := os.Getenv("E2E_UPGRADE") != ""
 	objs := kustomize(t, example+"/cluster")
@@ -117,17 +124,22 @@ func TestProvisionedCluster(t *testing.T) {
 		return
 	}
 
-	if !upgrading && !t.Run("replace the worker", func(t *testing.T) {
+	// A drain of the worker's host makes kubevirt-node render a replace request; the replacement
+	// runs on the pool's other host, and the drain finishes once the old VM is gone.
+	if !upgrading && !t.Run("evacuate the worker's host", func(t *testing.T) {
 		old := workers[0]
-		var m v1.Machine
-		if err := k8s.Get(t.Context(), client.ObjectKey{Namespace: ns, Name: old}, &m); err != nil {
-			t.Fatal(err)
-		}
-		patch := client.MergeFrom(m.DeepCopy())
-		metav1.SetMetaDataAnnotation(&m.ObjectMeta, api.AnnotationReplace, "true")
-		if err := k8s.Patch(t.Context(), &m, patch); err != nil {
-			t.Fatal(err)
-		}
+		host := vmHost(t, old)
+		drained := make(chan string, 1)
+		go func() {
+			out, err := kubectl(t.Context(), "drain", host, "--ignore-daemonsets", "--delete-emptydir-data", "--timeout", "40m")
+			if err != nil {
+				out += err.Error()
+			}
+			drained <- out
+		}()
+		waitFor(t, 5*time.Minute, old+" asked to be replaced", func(ctx context.Context) error {
+			return machineCondition(ctx, old, api.ConditionReplacement, api.ReplacementSurging)
+		})
 		waitFor(t, 40*time.Minute, "the replacement runs and "+old+" is removed", func(ctx context.Context) error {
 			names, err := running(ctx, "workers", 1)
 			if err != nil {
@@ -142,7 +154,54 @@ func TestProvisionedCluster(t *testing.T) {
 			workers = names
 			return nil
 		})
+		out := <-drained
+		t.Logf("kubectl drain %s:\n%s", host, out)
+		if !strings.Contains(out, "node/"+host+" drained") {
+			t.Fatalf("the drain of %s did not finish", host)
+		}
+		if h := vmHost(t, workers[0]); h == host {
+			t.Fatalf("the replacement %s runs on the drained host %s", workers[0], host)
+		}
+		if out, err := kubectl(t.Context(), "uncordon", host); err != nil {
+			t.Fatalf("uncordon %s: %v: %s", host, err, out)
+		}
 		waitNodes(t, prod, []string{cps[0], workers[0]})
+	}) {
+		return
+	}
+
+	// A disrupt request holds the node for maintenance in place: the controller cordons and drains
+	// it, holds the cluster's Lease while the infrastructure may take the node down, and releases
+	// the node once the request clears.
+	if !upgrading && !t.Run("hold the worker for maintenance", func(t *testing.T) {
+		m := workers[0]
+		annotate(t, m, api.AnnotationDisrupt, "e2e")
+		waitFor(t, 10*time.Minute, m+" approved", func(ctx context.Context) error {
+			return machineCondition(ctx, m, api.ConditionDisruption, controllers.DisruptionApproved)
+		})
+		var node corev1.Node
+		if err := prod.Get(t.Context(), client.ObjectKey{Name: m}, &node); err != nil || !node.Spec.Unschedulable {
+			t.Fatalf("Node %s: unschedulable %v, %v", m, node.Spec.Unschedulable, err)
+		}
+		// The Lease's holder is controller/<pod>/<operation>#<pid>-<suffix>.
+		var lease coordinationv1.Lease
+		if err := k8s.Get(t.Context(), client.ObjectKey{Namespace: ns, Name: enginekube.LeaseName("prod")}, &lease); err != nil ||
+			!strings.Contains(ptr.Deref(lease.Spec.HolderIdentity, ""), "/"+m+"-disrupt#") {
+			t.Fatalf("the Lease is held by %q (%v)", ptr.Deref(lease.Spec.HolderIdentity, ""), err)
+		}
+		annotate(t, m, api.AnnotationDisrupt, "")
+		waitFor(t, 20*time.Minute, m+" released", func(ctx context.Context) error {
+			return machineCondition(ctx, m, api.ConditionDisruption, controllers.DisruptionDone)
+		})
+		waitFor(t, 5*time.Minute, "Node "+m+" schedulable", func(ctx context.Context) error {
+			if err := prod.Get(ctx, client.ObjectKey{Name: m}, &node); err != nil {
+				return err
+			}
+			if node.Spec.Unschedulable {
+				return errors.New("still cordoned")
+			}
+			return nil
+		})
 	}) {
 		return
 	}
