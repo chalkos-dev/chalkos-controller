@@ -189,7 +189,7 @@ a Machine with no request, and a Machine that goes `Removing` keeps it until it 
 ### Joined
 
 `True` with reason `Joined` once a bring-up found the flavor's `join.joined` true for the node, or
-the node bootstrapped the cluster. Absent before. A Provision removes a replaced member only once
+the node bootstrapped the cluster; before that, the condition is absent. A Provision removes a replaced member only once
 its replacement's Machine has this condition.
 
 ## Operation

@@ -135,8 +135,8 @@ $ kubectl -n chalkos scale provision prod-workers --replicas 3
 provision.fleet.chalkos.dev/prod-workers scaled
 ```
 
-Scaling down removes members that carry a replace request first, oldest first, then members that
-do not run, newest first, then the newest.
+Scaling down removes members in this order: those that carry a replace request, oldest first;
+then members that do not run, newest first; then the newest.
 
 ### Replacing a machine
 
@@ -166,8 +166,8 @@ condition is `False` with reason `Replacing` meanwhile.
 
 A replacement that started completes. The controller records the reason in the member's
 `replaceReason` once the surge exists, and from then on the replacement goes on whether the
-request stands or not. This matters for infrastructure that drops its signal on its own, such as
-KubeVirt, which clears a VM's evacuation request when the VM restarts. A request that clears
+request stands or not. Some infrastructure drops its signal on its own: KubeVirt clears a VM's
+evacuation request when the VM restarts. A request that clears
 before its surge exists cancels the replacement, and its `Replacement` condition goes.
 
 A replace request on a Machine no Provision made, such as one a MachinePool lists, changes
