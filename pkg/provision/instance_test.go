@@ -48,3 +48,17 @@ func TestInstanceRefuses(t *testing.T) {
 		}
 	}
 }
+
+// A map value is accepted: its keys are not checked against properties the map does not have.
+func TestInstanceMapValue(t *testing.T) {
+	class := nodesClass(t)
+	class.Spec.Schema = js(t, map[string]any{"zone": "string | required=true", "nodeSelector": "map[string]string"})
+	selector := map[string]any{"example.chalkos.dev/vm-pool": "big"}
+	u, err := provision.Instance(class, provisionOf(t, map[string]any{"zone": "a", "nodeSelector": selector}), chalkos)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := u.Object["spec"].(map[string]any)["nodeSelector"]; !reflect.DeepEqual(got, selector) {
+		t.Errorf("nodeSelector = %#v", got)
+	}
+}
