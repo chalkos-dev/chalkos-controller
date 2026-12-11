@@ -54,12 +54,12 @@ func (r *ProvisionClassReconciler) SetupWithManager(mgr ctrl.Manager) error {
 }
 
 // verbs are what the controller does with a resource's objects: it applies, reads and deletes a
-// template's, and reads a ref's.
+// template's, and reads and watches a ref's.
 func verbs(template bool) []string {
 	if template {
 		return []string{"get", "create", "patch", "update", "delete"}
 	}
-	return []string{"get", "list"}
+	return []string{"get", "list", "watch"}
 }
 
 // notServed reports whether err says that the API server does not serve a kind, or its schema,

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -18,6 +19,7 @@ import (
 
 	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
 	"github.com/chalkos-dev/chalkos-controller/pkg/controllers"
+	"github.com/chalkos-dev/chalkos-controller/pkg/provision"
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 )
 
@@ -78,6 +80,27 @@ func TestProvisionClassStatus(t *testing.T) {
 	}
 	classReady(t, bad.Name, metav1.ConditionFalse, controllers.ReasonCompileFailed,
 		"resource vms names a namespace; every object is in the Provision's namespace")
+}
+
+// The controller needs get, list and watch on an externalRef's resource: a controller that may
+// only get and list ConfigMaps misses watch.
+func TestProvisionClassNeedsWatchOnRefs(t *testing.T) {
+	user := "refs-" + utilrand.String(5)
+	role := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: user}, Rules: []rbacv1.PolicyRule{{
+		APIGroups: []string{""}, Resources: []string{"configmaps"}, Verbs: []string{"get", "list"}}}}
+	binding := &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: user},
+		RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: user},
+		Subjects: []rbacv1.Subject{{APIGroup: rbacv1.GroupName, Kind: "User", Name: user}}}
+	create(t, "", role, binding)
+	r := &controllers.ProvisionClassReconciler{Client: userClient(t, user)}
+	checked := provision.Checked{Nodes: []provision.CheckedNode{{ID: "cms", GVR: corev1.SchemeGroupVersion.WithResource("configmaps")}}}
+	missing, err := r.Missing(t.Context(), checked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"watch core/configmaps"}; !slices.Equal(missing, want) {
+		t.Errorf("missing = %v, want %v", missing, want)
+	}
 }
 
 // A class of a kind the API server does not serve yet waits for it, and is Ready once its CRD is
