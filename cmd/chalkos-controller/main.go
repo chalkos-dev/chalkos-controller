@@ -63,7 +63,7 @@ func run(args []string, out io.Writer) error {
 		retry       time.Duration
 		provResync  time.Duration
 		timing      controllers.Timing
-		runTiming   struct{ lease, retry, poll, opTimeout, history time.Duration }
+		runTiming   struct{ lease, retry, poll, opTimeout, history, overdue time.Duration }
 	)
 	fs.BoolVar(&showVersion, "version", false, "Print the version and exit.")
 	fs.StringVar(&metricsAddr, "metrics-bind-address", "0", "Address the metrics endpoint binds to, such as :8080; 0 turns it off.")
@@ -78,6 +78,7 @@ func run(args []string, out io.Writer) error {
 	fs.DurationVar(&runTiming.retry, "run-retry", 5*time.Minute, "How long the controller waits before it tries again a run that failed, or failed to start.")
 	fs.DurationVar(&runTiming.poll, "run-poll", 3*time.Second, "How often a run looks at a node it waits for, such as one that reboots.")
 	fs.DurationVar(&runTiming.opTimeout, "operation-timeout", 10*time.Minute, "How long an Operation waits for one node to apply a rotation's phase, as chalkctl rotate's --timeout.")
+	fs.DurationVar(&runTiming.overdue, "disruption-overdue", time.Hour, "How long a disruption may stay approved before the controller warns; it never stops waiting, since it cannot undo an interruption.")
 	fs.DurationVar(&runTiming.history, "operation-history", 7*24*time.Hour, "How long the controller keeps the Operations it created itself, such as a Machine's removal, once they finished.")
 	fs.DurationVar(&provResync, "provision-resync", time.Minute, "How often the controller evaluates a Provision whose objects are all applied and whose members all run.")
 	zapOpts := zap.Options{}
@@ -125,7 +126,8 @@ func run(args []string, out io.Writer) error {
 		return fmt.Errorf("add the run manager: %w", err)
 	}
 	opRunner := &controllers.OpRunner{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: rec,
-		Executor: runs.ExecutorPrefix + host, LeaseDuration: runTiming.lease, Poll: runTiming.poll, Timeout: runTiming.opTimeout}
+		Executor: runs.ExecutorPrefix + host, LeaseDuration: runTiming.lease, Poll: runTiming.poll, Timeout: runTiming.opTimeout,
+		Overdue: runTiming.overdue}
 	opJobs := &runs.Manager[ops.Job]{Execute: opRunner.Execute}
 	if err := mgr.Add(opJobs); err != nil {
 		return fmt.Errorf("add the operation manager: %w", err)
@@ -145,7 +147,7 @@ func run(args []string, out io.Writer) error {
 	}
 	timing.Retry = retry
 	if err := (&controllers.MachineReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Recorder: rec, Timing: timing,
-		Observations: observations}).SetupWithManager(mgr); err != nil {
+		Observations: observations, RetryAfter: runTiming.retry}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the Machine reconciler: %w", err)
 	}
 	hc, err := rest.HTTPClientFor(cfg)

@@ -26,6 +26,7 @@ import (
 
 	"github.com/chalkos-dev/chalkos/pkg/clustersecrets"
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
+	"github.com/chalkos-dev/chalkos/pkg/sdk/engine"
 	enginekube "github.com/chalkos-dev/chalkos/pkg/sdk/engine/kube"
 	"github.com/chalkos-dev/chalkos/pkg/sdk/operation"
 	"github.com/chalkos-dev/chalkos/pkg/sdk/rotation"
@@ -60,6 +61,8 @@ type OpRunner struct {
 	// LeaseDuration is how long the Lease holds after a renewal; Poll the time between two looks
 	// at nodes a rotation waits for; Timeout how long it waits for one node.
 	LeaseDuration, Poll, Timeout time.Duration
+	// Overdue is how long a disruption may stay approved before the controller warns.
+	Overdue time.Duration
 }
 
 // Execute runs the job of the Operation key. A Lease another executor holds fails with an
@@ -125,10 +128,23 @@ func (x *OpRunner) env(ctx context.Context, op *v1.Operation, c *v1.Cluster, ce 
 	if c.Status.Run != nil {
 		target = c.Status.Run.Target
 	}
+	store := &enginekube.RunStore{Client: x.Client, Reader: x.Reader, Key: client.ObjectKeyFromObject(c), Target: target, Redact: ce.redact}
+	var disruption ops.Disruption
+	if op.Spec.Disrupt != nil {
+		disruption = &machineDisruption{client: x.Client, reader: x.Reader, recorder: x.Recorder, op: key,
+			machine: client.ObjectKey{Namespace: op.Namespace, Name: op.Spec.Disrupt.Name},
+			store: &ops.DisruptionStore{Op: operationDisruption{client: x.Client, reader: x.Reader, key: key}, Cluster: store,
+				OnTrail: func(e engine.TrailEntry) {
+					line := ce.redact(e.Line)
+					if err := setOperationStatus(ctx, x.Client, key, func(o *v1.Operation) { o.Status.Last = line }); err != nil {
+						log.Error(err, "write the Operation's last line")
+					}
+				}}}
+	}
 	return &ops.Env{
-		Cluster: ce.dc, Nodes: ce.nodes, Dial: ce.dial, Call: ce.call, Lease: lease,
-		Store:   &enginekube.RunStore{Client: x.Client, Reader: x.Reader, Key: client.ObjectKeyFromObject(c), Target: target, Redact: ce.redact},
+		Cluster: ce.dc, Nodes: ce.nodes, Dial: ce.dial, Call: ce.call, Lease: lease, Store: store,
 		Secrets: &secrets, SecretsName: ce.store.Name(), Executor: executor, Poll: x.Poll, Timeout: x.Timeout,
+		Disruption: disruption, Overdue: x.Overdue,
 		Update: func(ctx context.Context, change func(*clustersecrets.Secrets) (bool, error)) (clustersecrets.Secrets, error) {
 			return updateStore(context.WithoutCancel(ctx), x.Client, x.Reader, c, change)
 		},
@@ -173,6 +189,9 @@ func (x *OpRunner) ended(ctx context.Context, op *v1.Operation, out ops.Outcome,
 	})
 	if apierrors.IsNotFound(serr) {
 		return nil
+	}
+	if op.Spec.Disrupt != nil && phase == v1.OperationSucceeded && serr == nil {
+		serr = disruptionEnded(ctx, x.Client, x.Recorder, op, out)
 	}
 	x.Recorder.Eventf(op, nil, eventType, eventReason, "Operation", "%s: %s", ops.Describe(op.Spec), msg)
 	if len(waiting) > 0 {

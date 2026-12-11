@@ -36,7 +36,7 @@ func TestRunListsTheRunFlags(t *testing.T) {
 	if err := run([]string{"-h"}, &out); !errors.Is(err, flag.ErrHelp) {
 		t.Fatalf("run(-h) = %v", err)
 	}
-	for _, f := range []string{"-run-lease-duration", "-run-retry", "-run-poll", "-operation-timeout", "-operation-history", "-provision-resync"} {
+	for _, f := range []string{"-run-lease-duration", "-run-retry", "-run-poll", "-operation-timeout", "-operation-history", "-disruption-overdue", "-provision-resync"} {
 		if !strings.Contains(out.String(), f) {
 			t.Errorf("-h lists no %s:\n%s", f, out.String())
 		}

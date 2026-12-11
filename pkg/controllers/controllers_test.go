@@ -195,7 +195,7 @@ func fleetReconcilers(mgr ctrl.Manager, observe time.Duration) error {
 	}
 	timing := controllers.Timing{Observe: observe, Retry: retry, Call: 2 * time.Second, Install: 30 * time.Second, Concurrency: 4}
 	return (&controllers.MachineReconciler{Client: mgr.GetClient(), SecretReader: mgr.GetAPIReader(), Recorder: rec, Timing: timing,
-		Observations: observations}).SetupWithManager(mgr)
+		Observations: observations, RetryAfter: time.Second}).SetupWithManager(mgr)
 }
 
 // applyPolicies creates every document of config/policy but its kustomization.
