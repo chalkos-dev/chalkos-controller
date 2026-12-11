@@ -276,7 +276,7 @@ node in the workload cluster is schedulable again.
 | The request is removed while the Operation waits for the Lease | The controller deletes the Operation, and the Machine turns `Cancelled`. |
 | The request is removed while the hold runs | The Operation releases the node without the wait for a boot, and the Machine turns `Cancelled`. |
 | The request never clears after approval | The node stays held and the Lease stays taken. After `--disruption-overdue` (1 hour) the Machine records the warning `DisruptionOverdue`. The controller waits on, since it cannot undo an interruption. Removing the request ends it. |
-| The node does not come back after the request cleared | The Operation waits up to `--operation-timeout`, then fails with the node still held, and the Machine stays `Returning` with the error. As with a reboot that never boots, repair the node or replace it with `fleet.chalkos.dev/replace`. |
+| The node does not come back after the request cleared | The attempt waits up to `--operation-timeout` and fails with the node still held. The Operation turns `Paused` with reason `RetryWait` and the error in its `status.retry`, while the Machine keeps its `Returning` message. Every `--run-retry` the Operation resumes the run and waits for the node again, so a node that is repaired meanwhile passes its `ready` gates and is released. As with a reboot that never boots, repair the node or replace it with `fleet.chalkos.dev/replace`. |
 | The node is unreachable before the hold | The hold fails and is tried again, and the Machine stays `Pending`. Replacing the machine is the way out. |
 | A `disrupt` Operation made by hand for a Machine without a request | It fails: the request is what the infrastructure clears, so the Operation would approve nothing. |
 

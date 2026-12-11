@@ -642,8 +642,10 @@ Three things to know about evacuations:
 - A started drain commits the VM to its replacement. KubeVirt keeps `evacuationNodeName` until the
   VM instance is gone, even after the drain was cancelled and the host uncordoned.
 - A restart of the VM drops the request, because the new VM instance starts without
-  `evacuationNodeName`. If the new member already exists, the replacement completes anyway; if
-  not, nothing is replaced.
+  `evacuationNodeName`. The machine is replaced all the same: if the new member exists already, its
+  replacement completes, and otherwise the restarted VM's new Pod IP is a new address, which
+  replaces an installed node, as [Address changes](../concepts/disruptions.md#address-changes)
+  describes.
 - While the controller is down, nothing renders the request and nothing is replaced, so KubeVirt
   keeps refusing the eviction and the drain waits for the controller.
 
@@ -743,7 +745,7 @@ same name, and sets the fact `rootDisk: /dev/vda` on the Machine. Its values:
 | `storageClass` | `""` | the root disk's StorageClass; empty takes the cluster's default |
 | `secureBoot` | `false` | UEFI Secure Boot, with SMM; see [How to turn Secure Boot on](#how-to-turn-secure-boot-on) |
 | `nodeSelector` | none | the labels of the hosts the pool's VMs run on; none lets them run on any host |
-| `hostSpread` | `ScheduleAnyway` | how the pool's VMs spread over hosts: `ScheduleAnyway` prefers one VM per host, `DoNotSchedule` requires it |
+| `hostSpread` | `ScheduleAnyway` | how strictly the pool's VMs spread over hosts, with at most one VM more on one host than on another: `ScheduleAnyway` prefers it, `DoNotSchedule` requires it |
 
 A chalkos-k8s release publishes each KVM image twice: as the image a Cluster's `images` names, such
 as `k8s-1-37-kvm`, and as a containerDisk with `-disk` appended, such as `k8s-1-37-kvm-disk`. CDI
@@ -769,11 +771,13 @@ $ kubectl -n prod get cmach prod-workers-m4tzp -o jsonpath='{.spec.address}'
 
 The class also reads the pool's VM instances, and renders a drain of a VM's host as a replace
 request, as [Evacuate a host](#evacuate-a-host) shows. `hostSpread` spreads a pool's VMs over its
-hosts, so that one drain takes one control plane at a time. With `DoNotSchedule`, a replacement
-needs a host of its own: the drained host still counts for the spread while it is cordoned, so each
-replacement that runs at once needs one host beyond the drained one and those the pool's other VMs
-run on. Without such a host the new VM stays `Pending`, the old member stays, and the drain waits.
-The default `ScheduleAnyway` places the replacement next to another VM of the pool instead.
+hosts, with a skew of at most one: no host runs two VMs of the pool more than another, so that one
+drain takes as few control planes as the hosts allow. With `DoNotSchedule`, the skew is a hard
+limit: a new VM fits only on a host that runs as few of the pool's VMs as any host does. The
+drained host counts with its old VM while it is cordoned, so when every host left runs more of the
+pool's VMs than the drained host, the new VM stays `Pending`, the old member stays, and the drain
+waits. The default `ScheduleAnyway` prefers the least loaded host left, and places the replacement
+in any case.
 
 A changed class takes effect on a VM's next restart: KubeVirt marks a running VM whose spec changed
 as `RestartRequired` and does not restart it.

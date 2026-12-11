@@ -32,9 +32,10 @@ spec:
     secureBoot: "boolean | default=false"
     # The labels of the hosts the pool's VMs run on; none lets them run on any host.
     nodeSelector: "map[string]string"
-    # How the pool's VMs spread over hosts: ScheduleAnyway prefers one VM per host, DoNotSchedule
-    # requires it. With DoNotSchedule a replacement needs a host besides the drained one and those
-    # the pool's other VMs run on, since the drained host still counts for the spread.
+    # How strictly the pool's VMs spread over hosts, at most one VM more on one host than on
+    # another: ScheduleAnyway prefers it, DoNotSchedule requires it. With DoNotSchedule a new VM
+    # fits only on a host that runs as few of the pool's VMs as any host, and a drained host
+    # counts with its old VM while it is cordoned.
     hostSpread: "string | default=ScheduleAnyway enum=ScheduleAnyway,DoNotSchedule"
   resources:
     - id: vms
