@@ -335,14 +335,14 @@ certificates do not reach.
 
 ## Disrupting a node
 
-A disrupt request asks the controller to hold a node while its infrastructure interrupts it in
-place, as for a firmware update or a host's maintenance, and to release the node once it is back.
-The request is an annotation on the Machine whose value is the reason: a user sets
-`fleet.chalkos.dev/disrupt`, a class's graph renders `fleet.chalkos.dev/disrupt-requested`. An
-empty value is no request. Requests work on every Machine, a pool's as well as a Provision's.
+A disrupt request on a Machine asks the controller to hold the node while its infrastructure
+interrupts it in place, as for a firmware update or a host's maintenance, and to release the node
+once the request clears. A user sets `fleet.chalkos.dev/disrupt`, a class renders
+`fleet.chalkos.dev/disrupt-requested`. [Replacing and disrupting machines](disruptions.md#how-a-disruption-runs)
+describes the handshake, with a transcript, and what happens when it does not go as asked.
 
-For an installed node, the controller creates the Operation `<machine>-disrupt`, labelled and owned
-as a remove Operation is:
+For an installed node, the controller runs the disruption as the Operation `<machine>-disrupt`,
+labelled and owned as a remove Operation is:
 
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1
@@ -359,37 +359,30 @@ spec:
   disrupt: {name: node4}
 ```
 
-The Operation queues for the cluster's Lease like any other. It holds the node with the flavor's
-`beforeReboot` gates and actions, such as a quorum check and a drain, and then sets the Machine's
-`Disruption` condition `Approved`: the infrastructure may interrupt the node now. The Operation
-holds the Lease and keeps the node held until the request clears. Once it clears, the Machine turns
-`Returning`, the Operation waits for the node to come back healthy in any boot and pass its `ready`
-gates, runs the `afterReboot` actions, and the Machine turns `Done`. A request that clears before
-approval releases the node at once, and the Machine turns `Cancelled`.
+The Operation queues for the cluster's Lease like any other, holds the node with the flavor's
+`beforeReboot` gates and actions, and sets the Machine's `Disruption` condition `Approved`. It
+keeps the Lease until the request clears, then waits for the node to come back healthy in any boot,
+passes its `ready` gates and runs the `afterReboot` actions:
 
-The run's record lives in the Operation's `status.disruption.record`, with `approved` and
-`returned` times beside it, so the cluster's own run record in `status.run` keeps its last run.
-The token the disruption takes goes into the cluster's record too, and the cluster's next run takes
-a token above it. A controller that restarts resumes the recorded run: a node held before the
-restart is not held again, and one handed over waits for the same request to clear.
+```text
+$ kubectl get events -n prod --sort-by .lastTimestamp \
+    --field-selector involvedObject.name=prod-workers-94255-disrupt
+LAST SEEN   TYPE     REASON               OBJECT                                 MESSAGE
+6m23s       Normal   OperationStarted     operation/prod-workers-94255-disrupt   disrupt prod-workers-94255 on prod: took the cluster's Lease
+4m2s        Normal   OperationSucceeded   operation/prod-workers-94255-disrupt   disrupt prod-workers-94255 on prod: the node came back and was released
+```
 
-How the controller handles a disruption that does not go as asked:
+The run's record lives in the Operation's `status.disruption.record`, with the `approved` and
+`returned` times beside it, so the Cluster's own record in `status.run` keeps its last run. The
+token the disruption takes goes into the Cluster's record too, and the cluster's next run takes a
+token above it. A controller that restarts resumes the recorded run: a node held before the
+restart is not held again, and a node handed over waits for the same request to clear.
 
-- A hold that fails, such as a quorum gate that denies it, leaves the Operation to try again after
-  `--run-retry`. The Machine stays `Pending` with the error, and records `DisruptionHeldBack`.
-- A disruption approved longer than `--disruption-overdue` records `DisruptionOverdue` once. The
-  controller keeps waiting, since it cannot undo an interruption; removing the request ends it.
-- A request that clears while the Operation waits in the queue deletes the Operation, and the
-  Machine turns `Cancelled`. Once the Operation runs, it sees the cleared request itself.
-- A request on a Machine whose node was never installed is approved at once, with no Operation:
-  nothing runs there to hold.
-- A Machine whose Provision member is being replaced, or whose cluster the controller released,
-  stays `Pending` without an Operation.
-- A `disrupt` Operation made by hand, for a Machine without a request, fails: the request is what
-  the infrastructure clears, so the Operation would approve nothing.
-
-A new request after a finished disruption deletes the old Operation, and the controller creates a
-new one.
+A hold that fails, such as a quorum gate that denies it, is tried again after `--run-retry`, as
+any failed attempt is. A `disrupt` Operation made by hand, for a Machine without a request, fails:
+the request is what the infrastructure clears, so the Operation would approve nothing. A new
+request after a finished disruption deletes the old Operation, and the controller creates a new
+one.
 
 ## Renewing node certificates
 
@@ -507,5 +500,5 @@ Operation deletes its output Secrets.
 
 The controller deletes the Operations it created itself, labelled
 `fleet.chalkos.dev/created-by: chalkos-controller`, `--operation-history` (7 days) after they
-finished. Today these are the `<machine>-remove` Operations. They are owned by their Cluster, so
+finished. These are the `<machine>-remove` and `<machine>-disrupt` Operations. They are owned by their Cluster, so
 deleting the Cluster deletes them too.

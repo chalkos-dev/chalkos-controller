@@ -142,45 +142,20 @@ then members that do not run, newest first; then the newest.
 ### Replacing a machine
 
 A replace request on a Machine of a Provision replaces it: a new member, the surge, joins first,
-and the old member is removed once the surge joined. Two annotations carry a request, and the
-value of each is the reason:
-
-- `fleet.chalkos.dev/replace` is the user's. The value `true` reads as "requested with
-  fleet.chalkos.dev/replace".
-- `fleet.chalkos.dev/replace-requested` is the class's, which its graph renders from the
-  infrastructure's state. An empty value is no request.
-
-Each writer owns its own key, so a class that stops rendering its annotation leaves a user's
-request alone.
+and the old member is removed once the surge's Machine is `Joined`. A user sets the request with
+the annotation `fleet.chalkos.dev/replace`, a class renders it as
+`fleet.chalkos.dev/replace-requested`, and the controller sets it itself when the class renders a
+new address for an installed node. The value is the reason:
 
 ```console
 $ kubectl -n chalkos annotate cmach prod-workers-7xk2p fleet.chalkos.dev/replace="disk errors"
 machine.fleet.chalkos.dev/prod-workers-7xk2p annotated
 ```
 
-A Provision replaces one member at a time. While one surge joins, the other requested members
-wait with `Replacement=True/Requested`. "Joined" means the Machine's `Joined` condition is `True`,
-which a bring-up sets once the flavor's `join.joined` holds for the node; for a control plane
-that is later than the Machine's `Running` phase. The old member's `Replacement` condition says
-`Surging` while the surge joins and `Removing` once it joined, and the Provision's `Ready`
-condition is `False` with reason `Replacing` meanwhile.
-
-A replacement that started completes. The controller records the reason in the member's
-`replaceReason` once the surge exists, and from then on the replacement goes on whether the
-request stands or not. Some infrastructure drops its signal on its own: KubeVirt clears a VM's
-evacuation request when the VM restarts. A request that clears
-before its surge exists cancels the replacement, and its `Replacement` condition goes.
-
-A changed address replaces the member too. A class renders a Machine's `spec.address` from its
-infrastructure's state, such as a VM's Pod IP, which a restarted VM changes. Once the node was
-installed, the Machine keeps the address its node was installed and joined under, and the
-controller records the reason `address changed from <old> to <new>` on the member and an
-`AddressChanged` event on the Machine. The replacement then runs as for any request. Before the
-first install, the new address is applied in place, since the node holds nothing yet. No setting
-turns this off.
-
-A replace request on a Machine no Provision made, such as one a MachinePool lists, changes
-nothing: the Machine gets `Replacement=False/NotProvisioned` and one `ReplaceIgnored` event.
+A Provision replaces one member at a time, and a replacement whose surge exists completes.
+[Replacing and disrupting machines](disruptions.md) describes the member states, address changes,
+how a replacement fits with pauses and runs, and the disrupt request, which holds a node while its
+infrastructure interrupts it in place.
 
 A Provision's Machine deleted by hand is replaced too. Its member goes `Removing`, its other
 objects are removed, and the replica count brings a new member. The Machine is not made again
@@ -265,6 +240,18 @@ kind. Every `--provision-resync`, the controller renders each Provision again in
 A watch stays until the controller restarts, because controller-runtime cannot stop one. A kind
 that no class reads any more, after its class was deleted or edited, keeps an idle watch until
 then.
+
+### Infrastructure that takes machines away
+
+Infrastructure that drains, migrates or services the machines under a class tells the controller
+through the class. The class renders a replace or disrupt request on the Machine from the
+infrastructure's state, read through an `externalRef`, and acts on a disruption only once the
+Machine's `Disruption` condition says `Approved`. It also keeps the infrastructure from taking the
+machine on its own, as `kubevirt-node` does with KubeVirt's `evictionStrategy: External`. The
+[class contract](../reference/class-contract.md) lists the annotations, the condition, the
+`forEach` that acts on an approval, and the six rules such a class keeps.
+
+### Editing a class
 
 A class may be edited. The controller renders its Provisions again and applies the objects that
 changed. KubeVirt marks a running VM whose spec changed as `RestartRequired` and does not restart

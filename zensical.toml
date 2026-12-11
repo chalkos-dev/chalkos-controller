@@ -26,6 +26,7 @@ nav = [
     { "Runs" = "concepts/runs.md" },
     { "Operations" = "concepts/operations.md" },
     { "Provisioning" = "concepts/provisioning.md" },
+    { "Replacing and disrupting" = "concepts/disruptions.md" },
     { "In depth" = [
       { "Pause" = "concepts/pause.md" },
       { "Release" = "concepts/release.md" },
@@ -46,6 +47,7 @@ nav = [
     { "Flags" = "reference/flags.md" },
     { "Conditions" = "reference/conditions.md" },
     { "Events" = "reference/events.md" },
+    { "Class contract" = "reference/class-contract.md" },
     { "Helm values" = "reference/helm-values.md" },
   ] },
   { "Contribute" = [
