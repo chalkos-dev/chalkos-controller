@@ -8,6 +8,10 @@ site_url = "https://controller.chalkos.dev/"
 repo_url = "https://github.com/chalkos-dev/chalkos-controller"
 repo_name = "chalkos-dev/chalkos-controller"
 docs_dir = "docs"
+# Files that pages include as snippets, which are no pages of their own.
+exclude_docs = """
+includes/
+"""
 site_dir = "site"
 nav = [
   { "Home" = "index.md" },

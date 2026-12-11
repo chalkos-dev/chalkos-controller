@@ -61,20 +61,22 @@
       datasourceTemplate: 'github-releases',
     },
     {
-      // The KubeVirt release the KubeVirt example's run.sh installs, and the e2e with it.
+      // The KubeVirt release the KubeVirt example's run.sh installs for the guide and the e2e, and
+      // the one the guide's transcript of run.sh up names.
       customType: 'regex',
-      description: "KubeVirt in the KubeVirt example's versions.env",
-      managerFilePatterns: ['/^examples/kubevirt/versions\\.env$/'],
-      matchStrings: ['KUBEVIRT_VERSION=(?<currentValue>v\\S+)'],
+      description: "KubeVirt in the KubeVirt example's versions.env and the guide's transcript",
+      managerFilePatterns: ['/^examples/kubevirt/versions\\.env$/', '/^docs/includes/kubevirt-run-up\\.txt$/'],
+      matchStrings: ['KUBEVIRT_VERSION=(?<currentValue>v\\S+)', 'kubevirt (?<currentValue>v[0-9.]+), cdi'],
       depNameTemplate: 'kubevirt/kubevirt',
       datasourceTemplate: 'github-releases',
     },
     {
-      // The CDI release the KubeVirt example's run.sh installs, and the e2e with it.
+      // The CDI release the KubeVirt example's run.sh installs for the guide and the e2e, and the
+      // one the guide's transcript of run.sh up names.
       customType: 'regex',
-      description: "CDI in the KubeVirt example's versions.env",
-      managerFilePatterns: ['/^examples/kubevirt/versions\\.env$/'],
-      matchStrings: ['CDI_VERSION=(?<currentValue>v\\S+)'],
+      description: "CDI in the KubeVirt example's versions.env and the guide's transcript",
+      managerFilePatterns: ['/^examples/kubevirt/versions\\.env$/', '/^docs/includes/kubevirt-run-up\\.txt$/'],
+      matchStrings: ['CDI_VERSION=(?<currentValue>v\\S+)', 'cdi (?<currentValue>v[0-9.]+): applied'],
       depNameTemplate: 'kubevirt/containerized-data-importer',
       datasourceTemplate: 'github-releases',
     },

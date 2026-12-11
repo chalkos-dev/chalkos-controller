@@ -111,13 +111,9 @@ controller's release and the example classes, and applies the cluster `prod`. It
 of each command to `run.log` in its work directory, and prints that log's end when a command fails:
 
 ```console
-$ examples/kubevirt/run.sh up
-kind: created cluster chalkos-example
-cloud-provider-kind: started (pid 1779533, log /tmp/chalkos-example/cloud-provider-kind.log)
-kubevirt v1.10.0, cdi v1.67.0: applied; waiting for Available
-chalkos-controller 0.6.3: installed from its release
-classes: kubevirt-node, service-lb Ready
-cluster prod: applied; watch it with: kubectl get chalkos -n prod
+--8<-- "docs/includes/kubevirt-run-up.txt:before"
+--8<-- "docs/includes/kubevirt-run-up.txt:controller"
+--8<-- "docs/includes/kubevirt-run-up.txt:after"
 ```
 
 It takes a few minutes, most of them waiting for KubeVirt and CDI to become available.
