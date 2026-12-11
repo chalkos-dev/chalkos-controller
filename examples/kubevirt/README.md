@@ -11,7 +11,7 @@ walks through them step by step.
 | --- | --- |
 | `run.sh` | `up` and `down` |
 | `versions.env` | the KubeVirt, CDI and controller releases `run.sh` installs |
-| `kind.yaml` | the kind cluster, with `/dev/kvm` mounted into its node |
+| `kind.yaml` | the kind cluster: a control-plane node and three VM hosts with `/dev/kvm`, labelled for the pools |
 | `kubevirt.yaml` | the KubeVirt and CDI CRs |
 | `classes/` | the ProvisionClasses `kubevirt-node` and `service-lb`, with the ClusterRoles they need |
 | `cluster/` | the namespace `prod`, the MachineConfigs, the Cluster, its pools and the Provisions |
