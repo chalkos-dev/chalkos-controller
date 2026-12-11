@@ -135,17 +135,43 @@ $ kubectl -n chalkos scale provision prod-workers --replicas 3
 provision.fleet.chalkos.dev/prod-workers scaled
 ```
 
-Scaling down removes the newest members.
+Scaling down removes members that carry a replace request first, oldest first, then members that
+do not run, newest first, then the newest.
 
 ### Replacing a machine
 
-The annotation `fleet.chalkos.dev/replace=true` on a Machine of a Provision replaces it: a new
-member joins first, and the old one is removed once the new one runs.
+A replace request on a Machine of a Provision replaces it: a new member, the surge, joins first,
+and the old member is removed once the surge joined. Two annotations carry a request, and the
+value of each is the reason:
+
+- `fleet.chalkos.dev/replace` is the user's. The value `true` reads as "requested with
+  fleet.chalkos.dev/replace".
+- `fleet.chalkos.dev/replace-requested` is the class's, which its graph renders from the
+  infrastructure's state. An empty value is no request.
+
+Each writer owns its own key, so a class that stops rendering its annotation leaves a user's
+request alone.
 
 ```console
-$ kubectl -n chalkos annotate cmach prod-workers-7xk2p fleet.chalkos.dev/replace=true
+$ kubectl -n chalkos annotate cmach prod-workers-7xk2p fleet.chalkos.dev/replace="disk errors"
 machine.fleet.chalkos.dev/prod-workers-7xk2p annotated
 ```
+
+A Provision replaces one member at a time. While one surge joins, the other requested members
+wait with `Replacement=True/Requested`. "Joined" means the Machine's `Joined` condition is `True`,
+which a bring-up sets once the flavor's `join.joined` holds for the node; for a control plane
+that is later than the Machine's `Running` phase. The old member's `Replacement` condition says
+`Surging` while the surge joins and `Removing` once it joined, and the Provision's `Ready`
+condition is `False` with reason `Replacing` meanwhile.
+
+A replacement that started completes. The controller records the reason in the member's
+`replaceReason` once the surge exists, and from then on the replacement goes on whether the
+request stands or not. This matters for infrastructure that drops its signal on its own, such as
+KubeVirt, which clears a VM's evacuation request when the VM restarts. A request that clears
+before its surge exists cancels the replacement, and its `Replacement` condition goes.
+
+A replace request on a Machine no Provision made, such as one a MachinePool lists, changes
+nothing: the Machine gets `Replacement=False/NotProvisioned` and one `ReplaceIgnored` event.
 
 A Provision's Machine deleted by hand is replaced too. Its member goes `Removing`, its other
 objects are removed, and the replica count brings a new member. The Machine is not made again

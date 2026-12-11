@@ -35,6 +35,7 @@ import (
 	"github.com/chalkos-dev/chalkos/pkg/sdk/engine"
 	secretsourcekube "github.com/chalkos-dev/chalkos/pkg/sdk/secretsource/kube"
 
+	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
 	"github.com/chalkos-dev/chalkos-controller/pkg/node"
 	"github.com/chalkos-dev/chalkos-controller/pkg/ops"
 )
@@ -189,7 +190,8 @@ func (r *MachineReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("machine").
 		WithOptions(controller.Options{MaxConcurrentReconciles: max(r.Timing.Concurrency, 1)}).
-		For(&v1.Machine{}, builder.WithPredicates(predicate.Or[client.Object](predicate.GenerationChangedPredicate{}, predicate.LabelChangedPredicate{}))).
+		For(&v1.Machine{}, builder.WithPredicates(predicate.Or[client.Object](predicate.GenerationChangedPredicate{}, predicate.LabelChangedPredicate{},
+			predicate.AnnotationChangedPredicate{}))).
 		Watches(&v1.MachinePool{}, handler.EnqueueRequestsFromMapFunc(r.members), specChanged).
 		// The release annotation lets go of the Cluster's Machines, so its change counts too.
 		Watches(&v1.Cluster{}, handler.EnqueueRequestsFromMapFunc(r.members),
@@ -259,7 +261,35 @@ func (r *MachineReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		// A changed label runs the reconciler again.
 		return ctrl.Result{}, err
 	}
+	if err := r.replaceIgnored(ctx, &m); err != nil {
+		return ctrl.Result{}, err
+	}
 	return r.observe(ctx, &m)
+}
+
+// replaceIgnored answers a replace request on a Machine no Provision made, which the controller
+// cannot replace: the condition Replacement=False/NotProvisioned and one ReplaceIgnored event. The
+// condition goes with the request. A Provision's Machine is left to the Provision reconciler.
+func (r *MachineReconciler) replaceIgnored(ctx context.Context, m *v1.Machine) error {
+	if m.Labels[api.LabelProvision] != "" {
+		return nil
+	}
+	reason := replaceReason(m)
+	have := meta.FindStatusCondition(m.Status.Conditions, api.ConditionReplacement)
+	switch {
+	case reason == "" && have == nil, reason != "" && have != nil && have.Reason == api.ReplacementNotProvisioned:
+		return nil
+	case reason != "":
+		r.Recorder.Eventf(m, nil, corev1.EventTypeWarning, "ReplaceIgnored", "Replace",
+			"no Provision made the machine, so the controller does not replace it (%s)", reason)
+	}
+	return r.setStatus(ctx, client.ObjectKeyFromObject(m), func(m *v1.Machine) {
+		if reason == "" {
+			meta.RemoveStatusCondition(&m.Status.Conditions, api.ConditionReplacement)
+			return
+		}
+		condition(m, api.ConditionReplacement, metav1.ConditionFalse, api.ReplacementNotProvisioned, "no Provision made the machine; replace it by hand")
+	})
 }
 
 // remove removes the node of a deleted Machine before the Machine goes: it waits while its pool
