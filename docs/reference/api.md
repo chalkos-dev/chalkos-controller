@@ -744,11 +744,11 @@ _Appears in:_
 
 Operation is a one-off request on a cluster: rotate its CA, its node issuer or a material,
 revoke, retire or unrevoke a name, prune its revocation list, remove a node, renew node
-certificates, or run an operation of the cluster's flavor. The controller runs each Operation
-once, under the cluster's Lease, except a flavor operation whose outputs derive from the
-cluster's materials, which it runs again when they go stale; running one again otherwise means
-creating another. Who may create which kind is checked against the virtual subresource
-operations/core.<kind> or operations/<flavor>.<operation>.
+certificates, run an operation of the cluster's flavor, or hold a node for a disruption. The
+controller runs each Operation once, under the cluster's Lease, except a flavor operation whose
+outputs derive from the cluster's materials, which it runs again when they go stale; running one
+again otherwise means creating another. Who may create which kind is checked against the virtual
+subresource operations/core.<kind> or operations/<flavor>.<operation>.
 
 
 
@@ -761,6 +761,25 @@ operations/core.<kind> or operations/<flavor>.<operation>.
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[OperationSpec](#operationspec)_ |  |  | Required: \{\} <br /> |
 | `status` _[OperationStatus](#operationstatus)_ |  |  |  |
+
+
+#### OperationDisruption
+
+
+
+OperationDisruption is where a disruption stands.
+
+
+
+_Appears in:_
+- [OperationStatus](#operationstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `record` _[JSON](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#json-v1-apiextensions-k8s-io)_ | Record is the engine's record of the disruption run, as status.run.record of a Cluster. |  | Type: object <br />Optional: \{\} <br /> |
+| `version` _integer_ | Version moves on with every save of Record. A writer saves only over the version it read,<br />as with status.run.version of a Cluster. |  | Optional: \{\} <br /> |
+| `approved` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Approved is when the node was handed over; Returned when its request cleared after that. |  | Optional: \{\} <br /> |
+| `returned` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ |  |  | Optional: \{\} <br /> |
 
 
 #### OperationOutput
@@ -903,6 +922,7 @@ _Appears in:_
 | `remove` _[NameOperation](#nameoperation)_ | Remove runs the remove phase of the cluster's descriptor about the node and retires its<br />name. The controller creates it when an installed Machine is deleted. |  | Optional: \{\} <br /> |
 | `renew` _[RenewOperation](#renewoperation)_ |  |  | Optional: \{\} <br /> |
 | `run` _[RunOperation](#runoperation)_ |  |  | Optional: \{\} <br /> |
+| `disrupt` _[NameOperation](#nameoperation)_ | Disrupt holds the node for an interruption in place, as its Machine's disrupt request<br />asks: the steps of a reboot, with the reboot left to the infrastructure. The controller<br />creates it as <machine>-disrupt. |  | Optional: \{\} <br /> |
 
 
 #### OperationStatus
@@ -929,6 +949,7 @@ _Appears in:_
 | `retry` _[OperationRetry](#operationretry)_ | Retry is the attempt that failed last, while the controller waits to try again. |  | Optional: \{\} <br /> |
 | `rotation` _[OperationRotation](#operationrotation)_ |  |  | Optional: \{\} <br /> |
 | `revocation` _[OperationRevocation](#operationrevocation)_ |  |  | Optional: \{\} <br /> |
+| `disruption` _[OperationDisruption](#operationdisruption)_ |  |  | Optional: \{\} <br /> |
 | `renewed` _string array_ | Renewed are the nodes whose certificates it renewed. |  | Optional: \{\} <br /> |
 | `outputs` _object (keys:string, values:[OperationOutputStatus](#operationoutputstatus))_ | Outputs are where a flavor operation's outputs went, by name. |  | Optional: \{\} <br /> |
 | `materials` _[MaterialVersion](#materialversion) array_ | Materials are the versions of the materials a flavor operation's outputs derive from, as its<br />last successful run read them. The condition Stale compares them with the cluster's. |  | Optional: \{\} <br /> |
