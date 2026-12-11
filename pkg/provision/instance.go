@@ -1,6 +1,7 @@
 package provision
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -45,6 +46,16 @@ func Instance(class *api.ProvisionClass, p *api.Provision, c Chalkos) (*unstruct
 	}
 	props, err := simpleschema.ToOpenAPISpec(spec, types)
 	if err != nil {
+		return nil, fmt.Errorf("class %s: schema: %w", class.Name, err)
+	}
+	// ToOpenAPISpec leaves a map's additionalProperties with Allows false, which forbids every
+	// key; decoding it from JSON, as the API server does a CRD, sets Allows.
+	raw, err := json.Marshal(props)
+	if err != nil {
+		return nil, fmt.Errorf("class %s: schema: %w", class.Name, err)
+	}
+	props = &apiextensionsv1.JSONSchemaProps{}
+	if err := json.Unmarshal(raw, props); err != nil {
 		return nil, fmt.Errorf("class %s: schema: %w", class.Name, err)
 	}
 	var internal apiextensions.JSONSchemaProps
