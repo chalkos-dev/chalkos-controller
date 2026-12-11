@@ -1,0 +1,7 @@
+# The chalkos cluster prod in the namespace prod: kubectl apply -k examples/kubevirt/cluster, once
+# the classes of ../classes are Ready. kubeconfig.yaml is no part of it: apply it once the cluster
+# is up.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - cluster.yaml

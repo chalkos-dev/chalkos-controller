@@ -19,6 +19,7 @@ import (
 	autoscalingv1 "k8s.io/api/autoscaling/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -28,14 +29,12 @@ import (
 	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
 )
 
-// The chalkos-k8s release the cluster runs, by its digest, and its boot disk. Renovate moves
-// image; renovate-fixup.yml then sets bootDisk, startImage and startDisk to match it, and moves
-// docs/guides/kubevirt.md to the same release, with .github/scripts/e2e-images.sh.
+// startImage and startDisk are the chalkos-k8s release before the one the KubeVirt example's
+// cluster.yaml pins, and its boot disk. With E2E_UPGRADE set the cluster starts on them and the
+// test upgrades it to the example's. Renovate moves the example's release; renovate-fixup.yml then
+// sets its boot disk, startImage and startDisk to match it, and moves docs/guides/kubevirt.md to
+// the same release, with .github/scripts/e2e-images.sh.
 const (
-	image    = "ghcr.io/chalkos-dev/chalkos-k8s/k8s-1-37-kvm:v0.10.0@sha256:ec7f2d5fdf04ce1209a7ac48d6567ed628ecadaec5945060ba04d2e4465480d4"
-	bootDisk = "ghcr.io/chalkos-dev/chalkos-k8s/k8s-1-37-kvm-disk@sha256:b64e274012af43e1a6b646531537c9237243a9a5328f4a95383d6e178c77a34e"
-	// startImage and startDisk are the release before image's. With E2E_UPGRADE set the cluster
-	// starts on them and the test upgrades it to image.
 	startImage = "ghcr.io/chalkos-dev/chalkos-k8s/k8s-1-37-kvm:v0.9.0@sha256:03bea8826bb59ade1b9ec76d8cfb9e5ad4b985a496ab107773cdc81ed57bc8b4"
 	startDisk  = "ghcr.io/chalkos-dev/chalkos-k8s/k8s-1-37-kvm-disk@sha256:a0daecc7430660a66f391b9885fb18f785b8572786017cd6b15916a49613ed75"
 )
@@ -50,19 +49,17 @@ var timeSync = func() v1.ConfigDocument {
 	return d
 }()
 
-// TestProvisionedCluster applies a Cluster, its two pools and three Provisions of the example
-// classes, and checks that the controller makes a Kubernetes cluster whose API answers through
+// TestProvisionedCluster applies the KubeVirt example's cluster, a Cluster, its two pools and
+// three Provisions of the example's classes, and checks that the controller makes a Kubernetes cluster whose API answers through
 // the load balancer's Endpoint. Then it scales the workers up and down, replaces the worker,
 // rolls a config change through both pools, and deletes everything. With E2E_UPGRADE set, the
-// cluster starts on startImage instead, and the test upgrades it to image in place of the scale,
-// replace and config steps.
+// cluster starts on startImage instead, and the test upgrades it to the example's image in place
+// of the scale, replace and config steps.
 func TestProvisionedCluster(t *testing.T) {
 	upgrading := os.Getenv("E2E_UPGRADE") != ""
-	img, disk := image, bootDisk
-	if upgrading {
-		img, disk = startImage, startDisk
-	}
-	apply(t, "testdata/cluster.yaml", map[string]string{"$IMAGE": img, "$BOOT_DISK": disk})
+	objs := kustomize(t, example+"/cluster")
+	image := pin(t, objs, upgrading)
+	apply(t, objs)
 
 	var cps, workers []string
 	waitFor(t, 40*time.Minute, "the cluster ready", func(ctx context.Context) (err error) {
@@ -189,7 +186,7 @@ func TestProvisionedCluster(t *testing.T) {
 	}
 
 	if upgrading && !t.Run("upgrade the image", func(t *testing.T) {
-		upgrade(t, []string{cps[0], workers[0]})
+		upgrade(t, image, []string{cps[0], workers[0]})
 		waitFor(t, 10*time.Minute, "the cluster ready", clusterReady)
 		start := time.Now()
 		waitNodes(t, prod, []string{cps[0], workers[0]})
@@ -227,10 +224,38 @@ func TestProvisionedCluster(t *testing.T) {
 	})
 }
 
+// pin returns the image the example's Cluster runs. With start set, it moves the Cluster to
+// startImage and the Provisions' bootDisk to startDisk.
+func pin(t *testing.T, objs []*unstructured.Unstructured, start bool) string {
+	t.Helper()
+	var image string
+	for _, o := range objs {
+		var err error
+		switch {
+		case o.GetKind() == "Cluster":
+			image, _, err = unstructured.NestedString(o.Object, "spec", "images", "k8s", "source", "oci")
+			if err == nil && start {
+				err = unstructured.SetNestedField(o.Object, startImage, "spec", "images", "k8s", "source", "oci")
+			}
+		case o.GetKind() == "Provision" && start:
+			if _, ok, _ := unstructured.NestedString(o.Object, "spec", "values", "bootDisk"); ok {
+				err = unstructured.SetNestedField(o.Object, "docker://"+startDisk, "spec", "values", "bootDisk")
+			}
+		}
+		if err != nil {
+			t.Fatalf("%s %s: %v", o.GetKind(), o.GetName(), err)
+		}
+	}
+	if image == "" {
+		t.Fatalf("the example's Cluster names no image k8s")
+	}
+	return image
+}
+
 // upgrade moves the Cluster prod's image k8s to image and waits until the controller's
 // upgrade run has succeeded and each of the machines, the same as before, runs the new image's
 // root hash. It logs when the run starts, when each node reaches the new image and the total.
-func upgrade(t *testing.T, machines []string) {
+func upgrade(t *testing.T, image string, machines []string) {
 	t.Helper()
 	var c v1.Cluster
 	if err := k8s.Get(t.Context(), client.ObjectKey{Namespace: ns, Name: "prod"}, &c); err != nil {

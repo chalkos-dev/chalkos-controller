@@ -42,6 +42,14 @@
         {
           "type": "generic",
           "path": "docs/contribute/develop.md"
+        },
+        {
+          "type": "generic",
+          "path": "examples/kubevirt/versions.env"
+        },
+        {
+          "type": "generic",
+          "path": "docs/includes/kubevirt-run-up.txt"
         }
       ],
       "changelog-sections": [

@@ -14,8 +14,8 @@ hand-written ones.
 
 The controller comes with no classes. A platform admin writes them, or copies and adapts the two
 example classes in
-[`examples/classes`](https://github.com/chalkos-dev/chalkos-controller/tree/main/examples/classes)
-of the repository:
+[`examples/kubevirt/classes`](https://github.com/chalkos-dev/chalkos-controller/tree/main/examples/kubevirt/classes)
+of the repository, part of its runnable KubeVirt example:
 
 - `kubevirt-node` makes a KubeVirt virtual machine per member, booted from a chalkos KVM image, and
   the Machine of each.
@@ -23,7 +23,8 @@ of the repository:
   cluster's config with the address the load balancer got.
 
 The [KubeVirt guide](../guides/kubevirt.md) applies both, lists their values, and runs a cluster
-with them. The [API reference](../reference/api.md) lists the fields of ProvisionClass, Provision
+with them. `examples/kubevirt/run.sh up`, or `nix run .#kubevirt-example -- up`, brings the whole
+example up on kind. The [API reference](../reference/api.md) lists the fields of ProvisionClass, Provision
 and Endpoint.
 
 ## What a class is

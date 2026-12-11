@@ -1,0 +1,18 @@
+# The transcript of examples/kubevirt/run.sh up in docs/guides/kubevirt.md, which includes its
+# three sections. The version markers sit between the sections, so the page leaves them out:
+# release-please moves the controller's version, Renovate the KubeVirt and CDI releases.
+# --8<-- [start:before]
+$ examples/kubevirt/run.sh up
+kind: created cluster chalkos-example
+cloud-provider-kind: started (pid 1779533, log /tmp/chalkos-example/cloud-provider-kind.log)
+kubevirt v1.10.0, cdi v1.67.0: applied; waiting for Available
+# --8<-- [end:before]
+# x-release-please-start-version
+# --8<-- [start:controller]
+chalkos-controller 0.6.3: installed from its release
+# --8<-- [end:controller]
+# x-release-please-end
+# --8<-- [start:after]
+classes: kubevirt-node, service-lb Ready
+cluster prod: applied; watch it with: kubectl get chalkos -n prod
+# --8<-- [end:after]

@@ -1,7 +1,8 @@
 //go:build e2e
 
-// Package e2e runs against the kind cluster that nix run .#e2e makes: KubeVirt, CDI,
-// cloud-provider-kind and the controller. Tests wait on the API, never on sleeps.
+// Package e2e runs against the kind cluster that nix run .#e2e makes with the KubeVirt example's
+// run.sh: KubeVirt, CDI, cloud-provider-kind, the controller and the example's classes. Tests
+// wait on the API, never on sleeps.
 package e2e
 
 import (
@@ -11,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"slices"
 	"testing"
 	"time"
@@ -33,8 +35,11 @@ import (
 	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
 )
 
-// ns is the namespace the tests work in.
-const ns = "e2e"
+// ns is the namespace the tests work in, the KubeVirt example's.
+const ns = "prod"
+
+// example is the KubeVirt example, whose cluster the tests apply.
+const example = "../../examples/kubevirt"
 
 var k8s client.Client
 
@@ -56,28 +61,48 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// apply applies every document of the file with server-side apply, after replacing each key of
-// replace with its value.
-func apply(t *testing.T, path string, replace map[string]string) {
+// kustomize renders the kustomization of dir with kubectl kustomize and returns its objects.
+func kustomize(t *testing.T, dir string) []*unstructured.Unstructured {
+	t.Helper()
+	out, err := exec.CommandContext(t.Context(), "kubectl", "kustomize", dir).Output()
+	if err != nil {
+		t.Fatalf("kubectl kustomize %s: %v", dir, err)
+	}
+	return decode(t, out)
+}
+
+// read returns the objects of the YAML file.
+func read(t *testing.T, path string) []*unstructured.Unstructured {
 	t.Helper()
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for k, v := range replace {
-		raw = bytes.ReplaceAll(raw, []byte(k), []byte(v))
-	}
+	return decode(t, raw)
+}
+
+// decode returns the objects of the YAML documents of raw.
+func decode(t *testing.T, raw []byte) []*unstructured.Unstructured {
+	t.Helper()
+	var objs []*unstructured.Unstructured
 	dec := yaml.NewYAMLOrJSONDecoder(bytes.NewReader(raw), 4096)
 	for {
 		u := &unstructured.Unstructured{}
 		if err := dec.Decode(&u.Object); errors.Is(err, io.EOF) {
-			return
+			return objs
 		} else if err != nil {
 			t.Fatal(err)
 		}
-		if len(u.Object) == 0 {
-			continue
+		if len(u.Object) > 0 {
+			objs = append(objs, u)
 		}
+	}
+}
+
+// apply applies the objects with server-side apply.
+func apply(t *testing.T, objs []*unstructured.Unstructured) {
+	t.Helper()
+	for _, u := range objs {
 		if err := k8s.Apply(t.Context(), client.ApplyConfigurationFromUnstructured(u), client.FieldOwner("e2e"), client.ForceOwnership); err != nil {
 			t.Fatalf("apply %s %s: %v", u.GetKind(), u.GetName(), err)
 		}
@@ -162,23 +187,14 @@ func removed(ctx context.Context, name string) error {
 	return nil
 }
 
-// kubeconfig runs the k8s flavor's kubeconfig operation through an Operation and returns the
-// admin kubeconfig it wrote into a Secret.
+// kubeconfig applies the example's Operation prod-kubeconfig, which runs the k8s flavor's
+// kubeconfig operation, and returns the admin kubeconfig it wrote into a Secret.
 func kubeconfig(t *testing.T) []byte {
 	t.Helper()
-	op := &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": "fleet.chalkos.dev/v1alpha1", "kind": "Operation",
-		"metadata": map[string]any{"name": "e2e-kubeconfig", "namespace": ns},
-		"spec": map[string]any{"clusterRef": map[string]any{"name": "prod"}, "run": map[string]any{
-			"operation": "k8s/kubeconfig", "args": map[string]any{"user": "e2e", "validity": "2h"},
-			"outputs": map[string]any{"kubeconfig": map[string]any{"secret": map[string]any{"name": "e2e-kubeconfig"}}}}},
-	}}
-	if err := k8s.Apply(t.Context(), client.ApplyConfigurationFromUnstructured(op), client.FieldOwner("e2e")); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, 5*time.Minute, "Operation e2e-kubeconfig", func(ctx context.Context) error {
+	apply(t, read(t, example+"/cluster/kubeconfig.yaml"))
+	waitFor(t, 5*time.Minute, "Operation prod-kubeconfig", func(ctx context.Context) error {
 		var o v1.Operation
-		if err := k8s.Get(ctx, client.ObjectKey{Namespace: ns, Name: "e2e-kubeconfig"}, &o); err != nil {
+		if err := k8s.Get(ctx, client.ObjectKey{Namespace: ns, Name: "prod-kubeconfig"}, &o); err != nil {
 			return err
 		}
 		if o.Status.Phase != v1.OperationSucceeded {
@@ -187,7 +203,7 @@ func kubeconfig(t *testing.T) []byte {
 		return nil
 	})
 	var s corev1.Secret
-	if err := k8s.Get(t.Context(), client.ObjectKey{Namespace: ns, Name: "e2e-kubeconfig"}, &s); err != nil {
+	if err := k8s.Get(t.Context(), client.ObjectKey{Namespace: ns, Name: "prod-kubeconfig"}, &s); err != nil {
 		t.Fatal(err)
 	}
 	return s.Data["kubeconfig"]

@@ -8,6 +8,10 @@ site_url = "https://controller.chalkos.dev/"
 repo_url = "https://github.com/chalkos-dev/chalkos-controller"
 repo_name = "chalkos-dev/chalkos-controller"
 docs_dir = "docs"
+# Files that pages include as snippets, which are no pages of their own.
+exclude_docs = """
+includes/
+"""
 site_dir = "site"
 nav = [
   { "Home" = "index.md" },
@@ -56,7 +60,8 @@ nav = [
 [project.theme]
 custom_dir = "chalkos-theme"
 
-# Zensical's default Markdown extensions, which setting any replaces.
+# Zensical's default Markdown extensions, which setting any replaces, and snippets, which include
+# the files of examples/ in the pages that show them; a missing file fails the build.
 [project.markdown_extensions]
 abbr = {}
 admonition = {}
@@ -79,6 +84,8 @@ pymdownx.keys = {}
 pymdownx.magiclink = {}
 pymdownx.mark = {}
 pymdownx.smartsymbols = {}
+pymdownx.snippets.base_path = ["."]
+pymdownx.snippets.check_paths = true
 pymdownx.superfences.custom_fences = [
   { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
 ]

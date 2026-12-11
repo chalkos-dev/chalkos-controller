@@ -127,7 +127,8 @@ spec:
           facts:
             rootDisk: /dev/vda
 ---
-# What the controller needs for kubevirt-node: its VirtualMachines, and reading the launcher pods.
+# What the controller needs for kubevirt-node: its VirtualMachines, and reading and watching the
+# launcher pods its externalRef reads, so a pod's change re-renders the Provision.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -140,4 +141,4 @@ rules:
     verbs: [get, list, watch, create, update, patch, delete]
   - apiGroups: [""]
     resources: [pods]
-    verbs: [get, list]
+    verbs: [get, list, watch]

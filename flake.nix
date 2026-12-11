@@ -44,8 +44,10 @@
       generate = import ./nix/packages/generate.nix { inherit pkgs crd-ref-docs; };
       # The documentation site, published at controller.chalkos.dev.
       docs = import ./nix/docs { inherit pkgs chalkos; };
-      # nix run .#e2e: the kind + KubeVirt end-to-end test.
-      e2e = import ./nix/e2e { inherit pkgs image; };
+      # nix run .#kubevirt-example -- up | down: the KubeVirt example on a kind cluster.
+      kubevirt-example = pkgs.callPackage ./nix/packages/kubevirt-example.nix { };
+      # nix run .#e2e: the kind + KubeVirt end-to-end test, on the KubeVirt example.
+      e2e = import ./nix/e2e { inherit pkgs image kubevirt-example; };
     in
     {
       packages.${system} = {
@@ -59,6 +61,7 @@
           generate
           image
           install
+          kubevirt-example
           ;
         default = chalkos-controller;
       };
@@ -74,6 +77,12 @@
         # nix run .#govulncheck: chalkos's govulncheck, with the Go release chalkos's go.mod names,
         # which go.mod here follows; it checks the Go code of the working directory.
         govulncheck = chalkos.apps.${system}.govulncheck;
+        # nix run .#kubevirt-example -- up | down: examples/kubevirt/run.sh.
+        kubevirt-example = {
+          type = "app";
+          program = pkgs.lib.getExe kubevirt-example;
+          meta.description = "Run the KubeVirt example on a kind cluster";
+        };
         # nix run .#e2e [-- <go test flags>]: the kind + KubeVirt end-to-end test.
         e2e = {
           type = "app";
@@ -83,8 +92,8 @@
       };
 
       # nix flake check: the Go tests, the lint, the strict docs build, the image, install.yaml,
-      # the Helm chart, the example classes, the SBOM, and the e2e script with the hashes of the
-      # manifests it applies.
+      # the Helm chart, the KubeVirt example's kustomizations and script, the SBOM, and the e2e
+      # script.
       checks.${system} = {
         inherit
           chart
@@ -92,6 +101,7 @@
           e2e
           image
           install
+          kubevirt-example
           ;
         sbom =
           pkgs.runCommand "chalkos-controller-sbom"

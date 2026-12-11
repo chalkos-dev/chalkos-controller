@@ -1,14 +1,14 @@
-# Finishes a branch of Renovate's after each of Renovate's commits: Renovate changes go.mod, go.sum,
-# the e2e's operator URLs and the chalkos-k8s release the e2e runs, but not what follows from them.
+# Finishes a branch of Renovate's after each of Renovate's commits: Renovate changes go.mod, go.sum
+# and the chalkos-k8s release the KubeVirt example and the e2e run, but not what follows from them.
 # Against main, a change of go.mod or go.sum sets chalkos-controller's vendorHash again with
-# vendor-hash.sh, a change of nix/e2e/default.nix sets the operators' hashes again with
-# e2e-hashes.sh, and a change of test/e2e/e2e_test.go sets that release's boot disk and the release
-# before it, which the e2e's upgrade path starts on, and moves the KubeVirt guide to that release,
-# with e2e-images.sh, each as a commit of its own, signed off by the release GitHub App's bot. push-signed.sh makes the commits again through
-# GitHub's API with the App's token, so that GitHub signs them as the bot's and ci runs on the pull
-# request; the commits of the workflow's own token start no workflow. A push of the bot's own, or of
-# anyone but Renovate, runs nothing. The Go toolchain is chalkos's, which moves with the chalkos pin
-# alone, so flake.lock needs no fix here.
+# vendor-hash.sh, and a change of examples/kubevirt/cluster/cluster.yaml sets that release's boot
+# disk and the release before it, which the e2e's upgrade path starts on, and moves the KubeVirt
+# guide to that release, with e2e-images.sh, each as a commit of its own, signed off by the release
+# GitHub App's bot. push-signed.sh makes the commits again through GitHub's API with the App's
+# token, so that GitHub signs them as the bot's and ci runs on the pull request; the commits of the
+# workflow's own token start no workflow. A push of the bot's own, or of anyone but Renovate, runs
+# nothing. The Go toolchain is chalkos's, which moves with the chalkos pin alone, so flake.lock
+# needs no fix here.
 name: renovate-fixup
 
 on:
@@ -64,25 +64,15 @@ jobs:
           if ! git diff --quiet; then
             git commit -s -am 'build(deps): update the vendor hash'
           fi
-      - name: Set the e2e's hashes
+      - name: Set the example's boot disk, the e2e's start release and the guide's release
         run: |
-          if git diff --quiet origin/main...HEAD -- nix/e2e/default.nix; then
-            echo "nix/e2e/default.nix is main's"
-            exit 0
-          fi
-          .github/scripts/e2e-hashes.sh
-          if ! git diff --quiet; then
-            git commit -s -am 'build(deps): update the hashes of the e2e operators'
-          fi
-      - name: Set the e2e's boot disk and start release, and the guide's release
-        run: |
-          if git diff --quiet origin/main...HEAD -- test/e2e/e2e_test.go; then
-            echo "test/e2e/e2e_test.go is main's"
+          if git diff --quiet origin/main...HEAD -- examples/kubevirt/cluster/cluster.yaml; then
+            echo "examples/kubevirt/cluster/cluster.yaml is main's"
             exit 0
           fi
           .github/scripts/e2e-images.sh
           if ! git diff --quiet; then
-            git commit -s -am "build(deps): set the e2e's boot disk and start release, and the guide's"
+            git commit -s -am "build(deps): set the example's boot disk, the e2e's start release and the guide's"
           fi
       - name: Push the fixes
         env:

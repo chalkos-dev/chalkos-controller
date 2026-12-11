@@ -55,23 +55,29 @@ E2E_KEEP=1 nix run .#e2e                     # keep the kind cluster chalkos-e2e
 E2E_UPGRADE=1 nix run .#e2e                  # start on the release before and upgrade
 ```
 
-`nix run .#e2e` creates the kind cluster, installs KubeVirt, CDI and cloud-provider-kind, loads the
-controller's image built from the tree, installs the controller with `config/default` and the
-classes with `examples/classes`, and runs `go test -tags e2e ./test/e2e`. It deletes the cluster
-at the end unless `E2E_KEEP` is set. A failed run writes the kind logs, the objects, the
-controller's log and the VMs' serial consoles to `e2e-artifacts/`, or to the directory
-`E2E_ARTIFACTS` names. With the cluster kept, `kind get kubeconfig --name chalkos-e2e` gives its
-kubeconfig and `virtctl console -n e2e <vm>` a VM's console. When other VM tests share the
-machine, run one at a time, for example under `flock`.
+The test runs on the KubeVirt example of
+[`examples/kubevirt`](https://github.com/chalkos-dev/chalkos-controller/tree/main/examples/kubevirt),
+which the [KubeVirt guide](../guides/kubevirt.md) includes, so the guide, the example and the test
+share one copy of each manifest. `nix run .#e2e` runs the example's `run.sh up` with
+`CONTROLLER_IMAGE_ARCHIVE` set to the controller's image built from the tree and `SKIP_CLUSTER`
+set: it creates the kind cluster, installs KubeVirt, CDI and cloud-provider-kind, loads the image,
+installs the controller with `config/default` and the classes of `examples/kubevirt/classes`. Then
+it runs `go test -tags e2e ./test/e2e`, which applies `examples/kubevirt/cluster`. It runs
+`run.sh down` at the end unless `E2E_KEEP` is set. `run.sh`'s log, the kubeconfig and, after a
+failed run, the kind logs, the objects, the controller's log and the VMs' serial consoles go to
+`e2e-artifacts/`, or to the directory `E2E_ARTIFACTS` names. With the cluster kept,
+`e2e-artifacts/kubeconfig` reaches it and `virtctl console -n prod <vm>` gives a VM's console.
+`nix run .#kubevirt-example -- up` runs the example alone, with the controller's release. When
+other VM tests share the machine, run one at a time, for example under `flock`.
 
 `TestProvisionedCluster` has two paths. By default the cluster runs the chalkos-k8s release that
-`image` in `test/e2e/e2e_test.go` pins, and the test scales the workers, replaces one, rolls a
+the example's `cluster/cluster.yaml` pins, and the test scales the workers, replaces one, rolls a
 config change and deletes the cluster. With `E2E_UPGRADE=1` the cluster starts on the release
-before, `startImage`, and the test upgrades it to `image` instead; that takes 10 to 20 minutes
-more. Renovate moves `image`, and `renovate-fixup.yml` sets the boot disk and the start release to
-match it with `.github/scripts/e2e-images.sh`. The same script moves the
-[KubeVirt guide](../guides/kubevirt.md) to that release: its image and boot disks, the
-chalkos-k8s release it names, and the chalkctl it installs, from the chalkos release that
+before, `startImage` in `test/e2e/e2e_test.go`, and the test upgrades it to the example's release
+instead; that takes 10 to 20 minutes more. Renovate moves the example's release, and
+`renovate-fixup.yml` sets the example's boot disk and the test's start release to match it with
+`.github/scripts/e2e-images.sh`. The same script moves the [KubeVirt guide](../guides/kubevirt.md)
+to that release: the chalkos-k8s release it names, and the chalkctl it installs, from the chalkos release that
 chalkos-k8s pins at the release's tag.
 
 CI runs the default path on a ready pull request with the label `e2e`, and the upgrade path with

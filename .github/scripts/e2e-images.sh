@@ -1,20 +1,22 @@
 #!/usr/bin/env bash
-# Sets the e2e's pins that follow from image, the chalkos-k8s release Renovate moves in
-# test/e2e/e2e_test.go: bootDisk to that release's boot disk, and startImage and startDisk to the
-# release before it, the image's highest release tag below image's, which the upgrade path starts
-# the cluster on. Each by the digest a pull of its tag resolves.
+# Sets the pins that follow from the chalkos-k8s release Renovate moves in the KubeVirt example's
+# cluster.yaml, the image of its Cluster: each Provision's bootDisk to that release's boot disk,
+# and the e2e's startImage and startDisk to the release before it, the image's highest release tag
+# below the example's, which the upgrade path starts the cluster on. Each by the digest a pull of
+# its tag resolves.
 #
-# The KubeVirt guide runs the same release: the script sets the guide's image, its boot disks and
-# the release it names to image's, and the chalkctl it installs to the chalkos release that
+# The KubeVirt guide includes cluster.yaml and names the same release: the script sets the release
+# the guide names to the example's, and the chalkctl it installs to the chalkos release that
 # chalkos-k8s pins at that tag.
 set -euo pipefail
+cluster=examples/kubevirt/cluster/cluster.yaml
 test=test/e2e/e2e_test.go
 guide=docs/guides/kubevirt.md
 repository=chalkos-dev/chalkos-k8s
-ref=$(sed -nE "s#^\\s*image\\s+= \"ghcr\\.io/$repository/([a-z0-9-]+):(v[0-9]+\\.[0-9]+\\.[0-9]+)@sha256:[0-9a-f]{64}\"\$#\\1 \\2#p" "$test")
+ref=$(sed -nE "s#^.*oci: \"ghcr\\.io/$repository/([a-z0-9-]+):(v[0-9]+\\.[0-9]+\\.[0-9]+)@sha256:[0-9a-f]{64}\".*\$#\\1 \\2#p" "$cluster")
 read -r image target <<<"$ref"
 if [ -z "${target:-}" ]; then
-  echo "e2e-images.sh: no image in $test" >&2
+  echo "e2e-images.sh: no image in $cluster" >&2
   exit 1
 fi
 
@@ -46,8 +48,8 @@ if [ -z "$disk_digest" ] || [ -z "$start_digest" ] || [ -z "$start_disk_digest" 
   exit 1
 fi
 
+sed -i -E "s#(bootDisk: \"docker://)ghcr\\.io/$repository/$image-disk@sha256:[0-9a-f]{64}\"#\\1ghcr.io/$repository/$image-disk@$disk_digest\"#" "$cluster"
 sed -i -E \
-  -e "s#^(\\s*bootDisk\\s+= )\"[^\"]*\"#\\1\"ghcr.io/$repository/$image-disk@$disk_digest\"#" \
   -e "s#^(\\s*startImage\\s+= )\"[^\"]*\"#\\1\"ghcr.io/$repository/$image:$start@$start_digest\"#" \
   -e "s#^(\\s*startDisk\\s+= )\"[^\"]*\"#\\1\"ghcr.io/$repository/$image-disk@$start_disk_digest\"#" \
   "$test"
@@ -59,10 +61,7 @@ if [ -z "$chalkctl" ]; then
   echo "e2e-images.sh: chalkos-k8s $target pins no chalkos release" >&2
   exit 1
 fi
-image_digest=$(sed -nE "s#^\s*image\s+= \"ghcr\.io/$repository/$image:$target@(sha256:[0-9a-f]{64})\"\$#\1#p" "$test")
 sed -i -E \
-  -e "s#(oci: \")ghcr\.io/$repository/$image:v[^@\"]+@sha256:[0-9a-f]{64}\"#\1ghcr.io/$repository/$image:$target@$image_digest\"#" \
-  -e "s#(bootDisk: \"docker://)ghcr\.io/$repository/$image-disk@sha256:[0-9a-f]{64}\"#\1ghcr.io/$repository/$image-disk@$disk_digest\"#" \
   -e "s#chalkos-k8s v[0-9]+\.[0-9]+\.[0-9]+#chalkos-k8s $target#g" \
   -e "s#chalkos v[0-9]+\.[0-9]+\.[0-9]+#chalkos $chalkctl#g" \
   -e "s#github:chalkos-dev/chalkos/v[0-9]+\.[0-9]+\.[0-9]+\#chalkctl#github:chalkos-dev/chalkos/$chalkctl\#chalkctl#g" \

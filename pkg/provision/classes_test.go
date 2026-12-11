@@ -20,10 +20,10 @@ import (
 
 var update = flag.Bool("update", false, "write the golden files of TestExampleClasses")
 
-// exampleClass reads the ProvisionClass of examples/classes/<name>.yaml, its first document.
+// exampleClass reads the ProvisionClass of examples/kubevirt/classes/<name>.yaml, its first document.
 func exampleClass(t *testing.T, name string) *api.ProvisionClass {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "examples", "classes", name+".yaml"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "examples", "kubevirt", "classes", name+".yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
