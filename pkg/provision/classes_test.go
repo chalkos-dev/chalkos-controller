@@ -112,12 +112,28 @@ func golden(t *testing.T, name string, got []byte) {
 const bootDisk = "docker://ghcr.io/chalkos-dev/chalkos-k8s/k8s-1-37-kvm-disk@sha256:b64e274012af43e1a6b646531537c9237243a9a5328f4a95383d6e178c77a34e"
 
 // launcher is the running virt-launcher pod of member w-abcde of cluster prod's pool workers.
-func launcher() *unstructured.Unstructured {
+func launcher() *unstructured.Unstructured { return launcherOf("w-abcde", "10.244.0.17") }
+
+// launcherOf is the running virt-launcher pod of the member of cluster prod's pool workers.
+func launcherOf(member, ip string) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "Pod",
-		"metadata": map[string]any{"name": "virt-launcher-w-abcde-x", "namespace": "e2e", "labels": map[string]any{
+		"metadata": map[string]any{"name": "virt-launcher-" + member + "-x", "namespace": "e2e", "labels": map[string]any{
 			"kubevirt.io": "virt-launcher", "fleet.chalkos.dev/cluster": "prod", "fleet.chalkos.dev/pool": "workers",
-			"fleet.chalkos.dev/machine": "w-abcde"}},
-		"status": map[string]any{"phase": "Running", "podIP": "10.244.0.17"}}}
+			"fleet.chalkos.dev/machine": member}},
+		"status": map[string]any{"phase": "Running", "podIP": ip}}}
+}
+
+// vmi is the VMI of the member of cluster prod's pool workers, running on host; evacuating names
+// the node a drain evacuates it from, if any.
+func vmi(member, host, evacuating string) *unstructured.Unstructured {
+	status := map[string]any{"nodeName": host}
+	if evacuating != "" {
+		status["evacuationNodeName"] = evacuating
+	}
+	return &unstructured.Unstructured{Object: map[string]any{"apiVersion": "kubevirt.io/v1", "kind": "VirtualMachineInstance",
+		"metadata": map[string]any{"name": member, "namespace": "e2e", "labels": map[string]any{
+			"fleet.chalkos.dev/cluster": "prod", "fleet.chalkos.dev/pool": "workers", "fleet.chalkos.dev/machine": member}},
+		"status": status}}
 }
 
 // The example classes compile against the API server and render as their golden files.
@@ -125,14 +141,25 @@ func TestExampleClasses(t *testing.T) {
 	workers := provision.Chalkos{Cluster: "prod", Pool: "workers", Members: []provision.Member{{Name: "w-abcde"}}}
 	t.Run("kubevirt-node", func(t *testing.T) {
 		got := render(t, exampleClass(t, "kubevirt-node"), map[string]any{"memory": "2Gi", "bootDisk": bootDisk},
-			workers, map[string][]*unstructured.Unstructured{"launchers": {launcher()}}, nil)
+			workers, map[string][]*unstructured.Unstructured{"launchers": {launcher()}, "vmis": {vmi("w-abcde", "kind-worker2", "")}}, nil)
 		golden(t, "kubevirt-node", got)
 	})
 	t.Run("kubevirt-node-secure-boot", func(t *testing.T) {
 		got := render(t, exampleClass(t, "kubevirt-node"),
 			map[string]any{"bootDisk": bootDisk, "secureBoot": true, "storageClass": "ceph-block", "diskSize": "40Gi", "cpu": 4},
-			workers, map[string][]*unstructured.Unstructured{"launchers": {launcher()}}, nil)
+			workers, map[string][]*unstructured.Unstructured{"launchers": {launcher()}, "vmis": {vmi("w-abcde", "kind-worker2", "")}}, nil)
 		golden(t, "kubevirt-node-secure-boot", got)
+	})
+	// A drain of w-a's host: w-a's Machine asks to be replaced, w-b's does not.
+	t.Run("kubevirt-node-evacuating", func(t *testing.T) {
+		got := render(t, exampleClass(t, "kubevirt-node"),
+			map[string]any{"bootDisk": bootDisk, "nodeSelector": map[string]any{"example.chalkos.dev/vm-pool": "workers"}},
+			provision.Chalkos{Cluster: "prod", Pool: "workers", Members: []provision.Member{{Name: "w-a"}, {Name: "w-b"}}},
+			map[string][]*unstructured.Unstructured{
+				"launchers": {launcherOf("w-a", "10.244.0.17"), launcherOf("w-b", "10.244.1.5")},
+				"vmis":      {vmi("w-a", "kind-worker2", "kind-worker2"), vmi("w-b", "kind-worker3", "")},
+			}, nil)
+		golden(t, "kubevirt-node-evacuating", got)
 	})
 	t.Run("service-lb", func(t *testing.T) {
 		got := render(t, exampleClass(t, "service-lb"),

@@ -4,6 +4,13 @@
 # and the controller installs the node in place. The machine's address is its virt-launcher pod's
 # IP, which the passt binding hands to the VM, so a restarted VM gets a new address. passt carries
 # only TCP, UDP and ICMP, so an overlay between the VMs must run over UDP, such as VXLAN or Geneve.
+#
+# A drain of a VM's host replaces the machine: the VMs evict externally, so KubeVirt keeps a VM
+# whose host drains where it runs and records the drain in its VMI's status.evacuationNodeName,
+# and the class renders that as a replace request on the Machine. The controller then adds a
+# member, which runs on another host, and removes the old one once the new one joined; the drain
+# finishes when the old VM is gone. A started drain commits the VM to its replacement, even if the
+# host is uncordoned; a restart of the VM drops the request before the replacement starts.
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: ProvisionClass
 metadata:
@@ -23,6 +30,12 @@ spec:
     # KubeVirt's Secure Boot firmware trusts Microsoft's keys, and published chalkos images are
     # unsigned; turn it on for images signed with keys that firmware trusts.
     secureBoot: "boolean | default=false"
+    # The labels of the hosts the pool's VMs run on; none lets them run on any host.
+    nodeSelector: "map[string]string"
+    # How the pool's VMs spread over hosts: ScheduleAnyway prefers one VM per host, DoNotSchedule
+    # requires it. With DoNotSchedule a replacement needs a host besides the drained one and those
+    # the pool's other VMs run on, since the drained host still counts for the spread.
+    hostSpread: "string | default=ScheduleAnyway enum=ScheduleAnyway,DoNotSchedule"
   resources:
     - id: vms
       forEach:
@@ -57,6 +70,22 @@ spec:
                 fleet.chalkos.dev/pool: "${schema.spec.chalkos.pool}"
                 fleet.chalkos.dev/machine: "${m.name}"
             spec:
+              # A drain of the host neither evicts nor migrates the VM: KubeVirt refuses the
+              # launcher pod's eviction and sets the VMI's status.evacuationNodeName, which the
+              # machines resource below turns into a replace request.
+              evictionStrategy: External
+              nodeSelector: "${schema.spec.?nodeSelector.orValue(omit())}"
+              # One VM of the pool per host where possible, so a drain of one host takes one
+              # control plane at a time.
+              topologySpreadConstraints:
+                - maxSkew: 1
+                  topologyKey: kubernetes.io/hostname
+                  whenUnsatisfiable: "${schema.spec.hostSpread}"
+                  labelSelector:
+                    matchLabels:
+                      kubevirt.io: virt-launcher
+                      fleet.chalkos.dev/cluster: "${schema.spec.chalkos.cluster}"
+                      fleet.chalkos.dev/pool: "${schema.spec.chalkos.pool}"
               domain:
                 cpu:
                   cores: "${schema.spec.cpu}"
@@ -100,6 +129,17 @@ spec:
                 - name: root
                   dataVolume:
                     name: "${m.name}-root"
+    # The pool's VMIs, which carry their VM template's labels: a VMI whose host drains names it in
+    # status.evacuationNodeName until the VMI is gone.
+    - id: vmis
+      externalRef:
+        apiVersion: kubevirt.io/v1
+        kind: VirtualMachineInstance
+        metadata:
+          selector:
+            matchLabels:
+              fleet.chalkos.dev/cluster: "${schema.spec.chalkos.cluster}"
+              fleet.chalkos.dev/pool: "${schema.spec.chalkos.pool}"
     - id: launchers
       externalRef:
         apiVersion: v1
@@ -118,6 +158,11 @@ spec:
         kind: Machine
         metadata:
           name: "${m.name}"
+          annotations:
+            fleet.chalkos.dev/replace-requested: >-
+              ${vmis.exists(v, v.metadata.name == m.name && v.status.?evacuationNodeName.orValue('') != '')
+                ? 'evacuating from ' + vmis.filter(v, v.metadata.name == m.name)[0].status.evacuationNodeName
+                : omit()}
         spec:
           clusterRef:
             name: "${schema.spec.chalkos.cluster}"
@@ -128,7 +173,7 @@ spec:
             rootDisk: /dev/vda
 ---
 # What the controller needs for kubevirt-node: its VirtualMachines, and reading and watching the
-# launcher pods its externalRef reads, so a pod's change re-renders the Provision.
+# VMIs and launcher pods its externalRefs read, so a change of one re-renders the Provision.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -139,6 +184,9 @@ rules:
   - apiGroups: [kubevirt.io]
     resources: [virtualmachines]
     verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [kubevirt.io]
+    resources: [virtualmachineinstances]
+    verbs: [get, list, watch]
   - apiGroups: [""]
     resources: [pods]
     verbs: [get, list, watch]
