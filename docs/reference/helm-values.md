@@ -10,7 +10,7 @@ The chart `oci://ghcr.io/chalkos-dev/charts/chalkos-controller` takes these valu
 
 <!-- x-release-please-start-version -->
 ```sh
-helm show values oci://ghcr.io/chalkos-dev/charts/chalkos-controller --version 0.6.1
+helm show values oci://ghcr.io/chalkos-dev/charts/chalkos-controller --version 0.6.2
 ```
 <!-- x-release-please-end -->
 
@@ -43,5 +43,5 @@ metrics:
 
 ```sh
 helm upgrade chalkos-controller oci://ghcr.io/chalkos-dev/charts/chalkos-controller \
-  --version 0.6.1 --namespace chalkos-system -f values.yaml # x-release-please-version
+  --version 0.6.2 --namespace chalkos-system -f values.yaml # x-release-please-version
 ```
