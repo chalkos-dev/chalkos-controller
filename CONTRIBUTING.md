@@ -56,10 +56,8 @@ request.
 
 Every pull request that is not a draft also runs `nix run .#govulncheck`, which checks the Go code
 against the Go vulnerability database and fails when the code calls a function with a known
-vulnerability. Run it the same way before you push a dependency change. On the release pull
-request, the job `release-pr` checks that the pull request holds one commit, release-please's, on
-the tip of `main`. Do not press Update branch on it: release-please rebuilds it after each push to
-`main`.
+vulnerability. Run it the same way before you push a dependency change. The release pull request
+also runs `release-pr`, as [Releases](docs/contribute/releases.md) describes.
 
 A push to `main` runs `nix flake check` and govulncheck, and the nightly run does the same each
 night, since the vulnerability database changes without a push. A failure opens the issue labelled

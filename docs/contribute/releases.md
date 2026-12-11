@@ -7,19 +7,17 @@ description: "How release-please cuts chalkos-controller releases and what the r
 
 release-please cuts the releases from the Conventional Commits on main. On each push to main, the
 `release` workflow opens or updates a draft release pull request with the next version and its
-changelog. A maintainer marks it ready for review and merges it, and release-please then tags the
-release, `vX.Y.Z`, and creates its GitHub release. Once the release pull request is ready, the CI
-job `release-pr` fails unless it holds one commit, release-please's, on the tip of main. Do not
-press Update branch on it: release-please rebuilds it after each push to main. `version.nix` holds
-the version, which release-please sets, as it sets the image's tag in `config/manager/manager.yaml`
-and the chart's version in `charts/chalkos-controller/Chart.yaml`. It also moves the versions in the
-pages of this site that `release-please-config.json` lists, on the lines that carry an
-`x-release-please-version` marker or sit between `x-release-please-start-version` and
-`x-release-please-end`. The same workflow run then pushes the image to ghcr.io, signs it with
-cosign, attests its provenance and its SBOM, pushes the Helm chart to
-`oci://ghcr.io/chalkos-dev/charts` and signs and attests it, and uploads `install.yaml` and the SBOM
-to the release. Started by hand, the workflow does a dry run by default: it builds the image, the
-chart and the assets and publishes nothing.
+changelog. A maintainer merges it as [Merge the release pull
+request](#merge-the-release-pull-request) describes, and release-please then tags the release,
+`vX.Y.Z`, and creates its GitHub release. `version.nix` holds the version, which release-please
+sets, as it sets the image's tag in `config/manager/manager.yaml` and the chart's version in
+`charts/chalkos-controller/Chart.yaml`. It also moves the versions in the pages of this site that
+`release-please-config.json` lists, on the lines that carry an `x-release-please-version` marker or
+sit between `x-release-please-start-version` and `x-release-please-end`. The same workflow run then
+pushes the image to ghcr.io, signs it with cosign, attests its provenance and its SBOM, pushes the
+Helm chart to `oci://ghcr.io/chalkos-dev/charts` and signs and attests it, and uploads
+`install.yaml` and the SBOM to the release. Started by hand, the workflow does a dry run by default:
+it builds the image, the chart and the assets and publishes nothing.
 
 GitHub creates the packages `ghcr.io/chalkos-dev/chalkos-controller` and
 `ghcr.io/chalkos-dev/charts/chalkos-controller` as private on their first push, and the workflow's
@@ -29,6 +27,22 @@ clusters pull the image and users install the chart without credentials.
 
 [Install](../get-started/install.md#verify-the-release) describes how to verify what a release
 published.
+
+## Merge the release pull request
+
+To release:
+
+1. Wait until main has settled: nothing more is about to merge, and the `release` workflow's run
+   for main's latest commit has completed and rebuilt the release pull request.
+2. Tick the box "main has settled" at the end of the pull request's description, and mark the pull
+   request ready for review.
+3. Merge it once `result` passes.
+
+The CI job `release-pr` fails unless the box is ticked, the pull request holds one commit,
+release-please's, on main's latest commit, and the `release` workflow's run for that commit has
+completed. Each push to main rebuilds the pull request and clears the box, so tick it again once
+that run has completed. Do not press Update branch: its merge commit holds none of the release's
+changes, and `release-pr` refuses it.
 
 ## chalkos releases
 
