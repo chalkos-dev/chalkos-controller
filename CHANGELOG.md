@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.1](https://github.com/chalkos-dev/chalkos-controller/compare/v0.7.0...v0.7.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **ops:** allow a disrupt Operation's disruptive gates where the rollout does ([#110](https://github.com/chalkos-dev/chalkos-controller/issues/110)) ([b765866](https://github.com/chalkos-dev/chalkos-controller/commit/b7658668d196d08184311b2b4e979f70860d1454))
+
 ## [0.7.0](https://github.com/chalkos-dev/chalkos-controller/compare/v0.6.3...v0.7.0) (2026-12-11)
 
 

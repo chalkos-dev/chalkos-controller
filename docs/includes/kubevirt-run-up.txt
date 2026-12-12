@@ -9,7 +9,7 @@ kubevirt v1.10.0, cdi v1.67.0: applied; waiting for Available
 # --8<-- [end:before]
 # x-release-please-start-version
 # --8<-- [start:controller]
-chalkos-controller 0.7.0: installed from its release
+chalkos-controller 0.7.1: installed from its release
 # --8<-- [end:controller]
 # x-release-please-end
 # --8<-- [start:after]
