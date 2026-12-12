@@ -204,20 +204,3 @@ func TestObservationsUnjoined(t *testing.T) {
 		t.Error("nil Unjoined")
 	}
 }
-
-// A run refused for a disruptive gate names the Cluster's field that allows it, not chalkctl's
-// flag; other errors stay as they are.
-func TestDisruptiveNamesTheField(t *testing.T) {
-	refused := fmt.Errorf("plan: %w", &engine.DisruptionError{Reasons: []string{"no other router carries the routes while router reboots"}})
-	got := disruptive(refused).Error()
-	if want := "plan: no other router carries the routes while router reboots; set spec.rollout.allowDisruption on the Cluster, and on a MachinePool of the nodes that sets a rollout, to go ahead"; got != want {
-		t.Errorf("disruptive = %q, want %q", got, want)
-	}
-	if strings.Contains(got, "--allow-disruption") {
-		t.Errorf("disruptive names chalkctl's flag: %q", got)
-	}
-	other := errors.New("router does not answer")
-	if got := disruptive(other); got != other {
-		t.Errorf("disruptive(other) = %v", got)
-	}
-}

@@ -204,6 +204,59 @@ func TestDisruptionStep(t *testing.T) {
 		})
 		eventually(t, disruptOpIs(t, ns, uid, true))
 	})
+	// The Operation records its success before it writes the Machine: a controller that stopped
+	// between the two leaves the Machine True, which the step ends from the Operation.
+	t.Run("succeeded before the Machine was written", func(t *testing.T) {
+		ns := disruptLab(t, true, nil)
+		requested(t, ns, func(o *v1.Operation) {
+			o.Status.Phase, o.Status.Started = v1.OperationRunning, &metav1.Time{Time: time.Now()}
+		})
+		eventually(t, disruptionIs(t, ns, "m", metav1.ConditionTrue, controllers.DisruptionPending, "holds the node"))
+		setMachine(t, ns, "m", func(m *v1.Machine) {
+			meta.SetStatusCondition(&m.Status.Conditions, metav1.Condition{Type: api.ConditionDisruption, Status: metav1.ConditionTrue,
+				Reason: controllers.DisruptionReturning, Message: "the request cleared"})
+		})
+		annotate(t, ns, map[string]string{disrupt: ""}, nil)
+		const done = "the node came back and was released"
+		if err := setStatus(t, ns, "m-disrupt", func(o *v1.Operation) {
+			now := metav1.Now()
+			o.Status.Phase, o.Status.Finished = v1.OperationSucceeded, &now
+			meta.SetStatusCondition(&o.Status.Conditions, metav1.Condition{Type: v1.ConditionProgressing, Status: metav1.ConditionFalse,
+				Reason: ops.ReasonDone, Message: done})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, disruptionIs(t, ns, "m", metav1.ConditionFalse, controllers.DisruptionDone, done))
+		eventually(t, func() error { return eventNote(t, ns, "m", "DisruptionDone", done) })
+	})
+	// Approve writes the Machine before it stamps the Operation: a controller that stopped between
+	// the two leaves an approval only the Machine shows, which Recover stamps once.
+	t.Run("approval shown before the stamp", func(t *testing.T) {
+		ns := disruptLab(t, true, nil)
+		requested(t, ns, func(o *v1.Operation) {
+			o.Status.Phase, o.Status.Started = v1.OperationRunning, &metav1.Time{Time: time.Now()}
+		})
+		eventually(t, disruptionIs(t, ns, "m", metav1.ConditionTrue, controllers.DisruptionPending, "holds the node"))
+		op, m := types.NamespacedName{Namespace: ns, Name: "m-disrupt"}, types.NamespacedName{Namespace: ns, Name: "m"}
+		if at, err := controllers.RecoverApproval(t.Context(), k8sClient, op, m); err != nil || !at.IsZero() {
+			t.Fatalf("a Pending Machine recovered %v, %v", at, err)
+		}
+		setMachine(t, ns, "m", func(m *v1.Machine) {
+			meta.SetStatusCondition(&m.Status.Conditions, metav1.Condition{Type: api.ConditionDisruption, Status: metav1.ConditionTrue,
+				Reason: controllers.DisruptionApproved, Message: "the node is held; the infrastructure may interrupt it: fw"})
+		})
+		annotate(t, ns, map[string]string{disrupt: ""}, nil)
+		first, err := controllers.RecoverApproval(t.Context(), k8sClient, op, m)
+		if err != nil || first.IsZero() {
+			t.Fatalf("recovered %v, %v", first, err)
+		}
+		again, err := controllers.RecoverApproval(t.Context(), k8sClient, op, m)
+		var o v1.Operation
+		if gerr := get(t, ns, "m-disrupt", &o); gerr != nil || err != nil || !again.Equal(first) ||
+			o.Status.Disruption == nil || o.Status.Disruption.Approved == nil || !o.Status.Disruption.Approved.Time.Equal(first) {
+			t.Fatalf("again %v (%v), first %v; status.disruption %+v (%v)", again, err, first, o.Status.Disruption, gerr)
+		}
+	})
 	t.Run("member being replaced", func(t *testing.T) {
 		ns := disruptLab(t, true, nil)
 		replicas := int32(1)

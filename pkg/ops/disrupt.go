@@ -143,7 +143,8 @@ const (
 // infrastructure clears, so a hand-made Operation would approve nothing. A retry without the
 // request is cancelled, unless an earlier attempt left the node held, which the resumed run
 // releases. A run the Operation's status records unfinished is resumed, so a restart neither holds
-// the node twice nor forgets that it was handed over.
+// the node twice nor forgets that it was handed over, also when it stopped between showing the
+// approval on the Machine and stamping it.
 func Disrupt(ctx context.Context, env *Env, job Job) (Outcome, error) {
 	d, name := env.Disruption, job.Spec.Disrupt.Name
 	if d == nil {
@@ -168,6 +169,14 @@ func Disrupt(ctx context.Context, env *Env, job Job) (Outcome, error) {
 	if err != nil {
 		return Outcome{}, err
 	}
+	// An attempt that held the node may have shown the approval on the Machine and stopped before
+	// it stamped status.disruption: the infrastructure may have acted on it and cleared the
+	// request since, so the resumed run waits for the node instead of releasing it at once.
+	if approved.IsZero() && leftHeld(rec) {
+		if approved, err = d.Recover(ctx); err != nil {
+			return Outcome{}, err
+		}
+	}
 	if reason == "" && approved.IsZero() && !leftHeld(rec) {
 		if job.Status.Started == nil && job.Status.Disruption == nil {
 			return Outcome{}, &Refused{Err: fmt.Errorf("the Machine %s carries no %s or %s annotation; the controller creates a disrupt Operation for one that does",
@@ -181,7 +190,7 @@ func Disrupt(ctx context.Context, env *Env, job Job) (Outcome, error) {
 	}
 	planned, err := e.Plan(ctx, req)
 	if err != nil {
-		return Outcome{}, err
+		return Outcome{}, DisruptionHint(err)
 	}
 	var taken engine.Taken
 	if req.Resume != nil {
@@ -204,7 +213,9 @@ func Disrupt(ctx context.Context, env *Env, job Job) (Outcome, error) {
 }
 
 // planDisruption is the engine and the request of a disruption of the node, as runs.Plan sets
-// them up for a reboot: a resume of rec when it is unfinished.
+// them up for a reboot: a resume of rec when it is unfinished. It allows disruption where the
+// node's rollout does, the Cluster's narrowed by its MachinePool's, as a run of the node would; a
+// resume keeps what rec recorded.
 func planDisruption(env *Env, name string, rec *engine.Record) (*engine.Engine, engine.Request, error) {
 	st := env.setup()
 	e := &engine.Engine{
@@ -221,8 +232,11 @@ func planDisruption(env *Env, name string, rec *engine.Record) (*engine.Engine, 
 		Kind: engine.KindDisrupt, Nodes: []string{name}, All: env.Cluster.NodeNames(), Timeout: env.Timeout,
 		Command: "chalkos-controller", HandOver: func(ctx context.Context, node string) error { return handOver(ctx, env, node) },
 	}
+	if fc := env.Cluster.Fleet(); fc != nil {
+		req.AllowDisruption = fc.RolloutOf([]string{name}).AllowDisruption
+	}
 	if rec.Unfinished() {
-		req.Resume = rec
+		req.Resume, req.AllowDisruption = rec, rec.Inputs.AllowDisruption
 		if t := rec.Inputs.Timeout; t != "" {
 			d, err := time.ParseDuration(t)
 			if err != nil {
@@ -232,6 +246,15 @@ func planDisruption(env *Env, name string, rec *engine.Record) (*engine.Engine, 
 		}
 	}
 	return e, req, nil
+}
+
+// DisruptionHint adds to the engine's refusal for a disruptive gate how a controller user allows
+// the disruption: a pool with a rollout of its own allows it only where it says so too.
+func DisruptionHint(err error) error {
+	if _, ok := errors.AsType[*engine.DisruptionError](err); ok {
+		return fmt.Errorf("%w; set spec.rollout.allowDisruption on the Cluster, and on a MachinePool of the nodes that sets a rollout, to go ahead", err)
+	}
+	return err
 }
 
 // leftHeld reports whether rec is a run that may have left its node held: one that was running
