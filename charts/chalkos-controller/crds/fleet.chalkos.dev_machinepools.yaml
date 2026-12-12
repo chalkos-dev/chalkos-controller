@@ -205,8 +205,9 @@ spec:
                   which narrow the cluster's.
                 properties:
                   allowDisruption:
-                    description: AllowDisruption is whether a run may disrupt the
-                      workloads.
+                    description: |-
+                      AllowDisruption is whether a run, and a disrupt Operation's hold of a node, may pass a gate
+                      that disrupts the workloads, such as a reboot that costs a cluster's quorum.
                     type: boolean
                   maxUnavailable:
                     description: MaxUnavailable is how many nodes an upgrade takes

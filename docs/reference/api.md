@@ -1298,7 +1298,7 @@ _Appears in:_
 | `maxUnavailable` _integer_ | MaxUnavailable is how many nodes an upgrade takes down at once. |  | Minimum: 1 <br />Optional: \{\} <br /> |
 | `stopOnFailure` _boolean_ | StopOnFailure is whether a run stops at its first failure. |  | Optional: \{\} <br /> |
 | `trial` _string_ | Trial is the trial of a config apply, a duration such as 10m. |  | MinLength: 1 <br />Optional: \{\} <br /> |
-| `allowDisruption` _boolean_ | AllowDisruption is whether a run may disrupt the workloads. |  | Optional: \{\} <br /> |
+| `allowDisruption` _boolean_ | AllowDisruption is whether a run, and a disrupt Operation's hold of a node, may pass a gate<br />that disrupts the workloads, such as a reboot that costs a cluster's quorum. |  | Optional: \{\} <br /> |
 
 
 #### RotateOperation
