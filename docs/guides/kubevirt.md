@@ -100,7 +100,7 @@ The steps run from a checkout of the controller's repository at the release this
 
 <!-- x-release-please-start-version -->
 ```sh
-git clone --branch v0.7.1 https://github.com/chalkos-dev/chalkos-controller
+git clone --branch v0.7.2 https://github.com/chalkos-dev/chalkos-controller
 cd chalkos-controller
 ```
 <!-- x-release-please-end -->
@@ -251,8 +251,8 @@ the restricted Pod Security Standard:
 <!-- x-release-please-start-version -->
 ```console
 $ helm install chalkos-controller oci://ghcr.io/chalkos-dev/charts/chalkos-controller \
-    --version 0.7.1 --namespace chalkos-system --create-namespace
-Pulled: ghcr.io/chalkos-dev/charts/chalkos-controller:0.7.1
+    --version 0.7.2 --namespace chalkos-system --create-namespace
+Pulled: ghcr.io/chalkos-dev/charts/chalkos-controller:0.7.2
 Digest: sha256:<digest>
 NAME: chalkos-controller
 NAMESPACE: chalkos-system
@@ -267,7 +267,7 @@ deployment "chalkos-controller" successfully rolled out
 The release's `install.yaml` installs the same objects and labels the namespace itself:
 
 ```sh
-kubectl apply -f https://github.com/chalkos-dev/chalkos-controller/releases/download/v0.7.1/install.yaml
+kubectl apply -f https://github.com/chalkos-dev/chalkos-controller/releases/download/v0.7.2/install.yaml
 kubectl -n chalkos-system rollout status deployment/chalkos-controller
 ```
 <!-- x-release-please-end -->
@@ -291,7 +291,7 @@ Apply them from the controller's release tag:
 
 <!-- x-release-please-start-version -->
 ```console
-$ kubectl apply -k 'https://github.com/chalkos-dev/chalkos-controller//examples/kubevirt/classes?ref=v0.7.1'
+$ kubectl apply -k 'https://github.com/chalkos-dev/chalkos-controller//examples/kubevirt/classes?ref=v0.7.2'
 clusterrole.rbac.authorization.k8s.io/chalkos-controller-class-kubevirt-node created
 clusterrole.rbac.authorization.k8s.io/chalkos-controller-class-service-lb created
 provisionclass.fleet.chalkos.dev/kubevirt-node created

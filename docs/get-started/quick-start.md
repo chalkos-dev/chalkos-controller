@@ -25,7 +25,7 @@ You need:
 <!-- x-release-please-start-version -->
 ```console
 $ helm install chalkos-controller oci://ghcr.io/chalkos-dev/charts/chalkos-controller \
-    --version 0.7.1 --namespace chalkos-system --create-namespace
+    --version 0.7.2 --namespace chalkos-system --create-namespace
 $ kubectl label namespace chalkos-system pod-security.kubernetes.io/enforce=restricted
 $ kubectl -n chalkos-system rollout status deployment/chalkos-controller
 deployment "chalkos-controller" successfully rolled out
