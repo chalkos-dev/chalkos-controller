@@ -105,6 +105,7 @@ rules:
   resources:
   - operations/core.disrupt
   - operations/core.remove
+  - operations/core.retire
   verbs:
   - create
 - apiGroups:

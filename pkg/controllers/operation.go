@@ -75,6 +75,10 @@ func (x *OpRunner) Execute(ctx context.Context, key client.ObjectKey, job ops.Jo
 	if err := x.Reader.Get(ctx, key, &op); err != nil {
 		return client.IgnoreNotFound(err)
 	}
+	if string(op.UID) != job.UID {
+		// The Operation the job was started for is gone, and another of the name took its place.
+		return nil
+	}
 	var c v1.Cluster
 	if err := x.Reader.Get(ctx, client.ObjectKey{Namespace: key.Namespace, Name: op.Spec.ClusterRef.Name}, &c); err != nil {
 		return x.ended(ctx, &op, ops.Outcome{}, err, none)
@@ -103,7 +107,7 @@ func (x *OpRunner) Execute(ctx context.Context, key client.ObjectKey, job ops.Jo
 	if job.Refresh {
 		return x.refresh(ctx, &op, env, job, ce.redact)
 	}
-	if err := setOperationStatus(ctx, x.Client, key, func(o *v1.Operation) {
+	if err := setOperationStatus(ctx, x.Client, &op, func(o *v1.Operation) {
 		o.Status.Phase, o.Status.Executor = v1.OperationRunning, executor
 		if o.Status.Started == nil {
 			now := metav1.Now()
@@ -131,12 +135,12 @@ func (x *OpRunner) env(ctx context.Context, op *v1.Operation, c *v1.Cluster, ce 
 	store := &enginekube.RunStore{Client: x.Client, Reader: x.Reader, Key: client.ObjectKeyFromObject(c), Target: target, Redact: ce.redact}
 	var disruption ops.Disruption
 	if op.Spec.Disrupt != nil {
-		disruption = &machineDisruption{client: x.Client, reader: x.Reader, recorder: x.Recorder, op: key,
+		disruption = &machineDisruption{client: x.Client, reader: x.Reader, recorder: x.Recorder, op: key, opUID: op.UID,
 			machine: client.ObjectKey{Namespace: op.Namespace, Name: op.Spec.Disrupt.Name},
-			store: &ops.DisruptionStore{Op: operationDisruption{client: x.Client, reader: x.Reader, key: key}, Cluster: store,
+			store: &ops.DisruptionStore{Op: operationDisruption{client: x.Client, reader: x.Reader, key: key, uid: op.UID}, Cluster: store,
 				OnTrail: func(e engine.TrailEntry) {
 					line := ce.redact(e.Line)
-					if err := setOperationStatus(ctx, x.Client, key, func(o *v1.Operation) { o.Status.Last = line }); err != nil {
+					if err := setOperationStatus(ctx, x.Client, op, func(o *v1.Operation) { o.Status.Last = line }); err != nil {
 						log.Error(err, "write the Operation's last line")
 					}
 				}}}
@@ -154,7 +158,7 @@ func (x *OpRunner) env(ctx context.Context, op *v1.Operation, c *v1.Cluster, ce 
 			return x.writeSecret(ctx, op, name, k, data)
 		},
 		Progress: func(out ops.Outcome) error {
-			return setOperationStatus(ctx, x.Client, key, func(o *v1.Operation) { outcomeInto(o, out, ce.redact) })
+			return setOperationStatus(ctx, x.Client, op, func(o *v1.Operation) { outcomeInto(o, out, ce.redact) })
 		},
 		Say:  func(format string, args ...any) { log.Info(ce.redact(fmt.Sprintf(format, args...))) },
 		Warn: func(format string, args ...any) { log.Info(ce.redact(fmt.Sprintf(format, args...)), "warning", true) },
@@ -175,7 +179,7 @@ func (x *OpRunner) ended(ctx context.Context, op *v1.Operation, out ops.Outcome,
 		phase, reason, msg, eventType, eventReason = v1.OperationPaused, ops.ReasonRetryWait, redact(err.Error()), corev1.EventTypeWarning, "OperationRetrying"
 	}
 	var waiting, overdue, passed []string
-	serr := setOperationStatus(ctx, x.Client, client.ObjectKeyFromObject(op), func(o *v1.Operation) {
+	serr := setOperationStatus(ctx, x.Client, op, func(o *v1.Operation) {
 		outcomeInto(o, out, redact)
 		waiting, overdue, passed = guardChanges(op.Status.Rotation, o.Status.Rotation)
 		o.Status.Phase, o.Status.Retry = phase, nil
@@ -211,8 +215,7 @@ func (x *OpRunner) ended(ctx context.Context, op *v1.Operation, out ops.Outcome,
 // and Stale turns Current; a failure leaves Stale RefreshFailed with a retry record, and an
 // operation the cluster's images can no longer run NotRefreshable. The phase stays Succeeded.
 func (x *OpRunner) refresh(ctx context.Context, op *v1.Operation, env *ops.Env, job ops.Job, redact func(string) string) error {
-	key := client.ObjectKeyFromObject(op)
-	if err := setOperationStatus(ctx, x.Client, key, func(o *v1.Operation) {
+	if err := setOperationStatus(ctx, x.Client, op, func(o *v1.Operation) {
 		setStale(o, metav1.ConditionTrue, ops.ReasonRefreshing, "the controller runs "+o.Spec.Run.Operation+" again under the cluster's Lease")
 	}); err != nil {
 		return client.IgnoreNotFound(err)
@@ -221,7 +224,7 @@ func (x *OpRunner) refresh(ctx context.Context, op *v1.Operation, env *ops.Env, 
 	ctx = context.WithoutCancel(ctx)
 	now := metav1.Now()
 	_, notRefreshable := errors.AsType[*ops.NotRefreshable](err)
-	serr := setOperationStatus(ctx, x.Client, key, func(o *v1.Operation) {
+	serr := setOperationStatus(ctx, x.Client, op, func(o *v1.Operation) {
 		switch {
 		case notRefreshable:
 			setStale(o, metav1.ConditionTrue, ops.ReasonNotRefreshable, redact(err.Error()))
@@ -306,12 +309,19 @@ func setStale(o *v1.Operation, status metav1.ConditionStatus, reason, msg string
 	return changed
 }
 
-// setOperationStatus changes the Operation's status, again after a conflict.
-func setOperationStatus(ctx context.Context, c client.Client, key client.ObjectKey, change func(*v1.Operation)) error {
+// setOperationStatus changes the status of the Operation op, again after a conflict. It writes
+// to op alone: an Operation of the name that replaced op since counts as op gone, NotFound, so a
+// job of a deleted Operation never writes into its successor. The write's resourceVersion keeps a
+// replacement between read and write out too.
+func setOperationStatus(ctx context.Context, c client.Client, op *v1.Operation, change func(*v1.Operation)) error {
+	key := client.ObjectKeyFromObject(op)
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		var o v1.Operation
 		if err := c.Get(ctx, key, &o); err != nil {
 			return err
+		}
+		if o.UID != op.UID {
+			return apierrors.NewNotFound(v1.GroupVersion.WithResource("operations").GroupResource(), key.Name)
 		}
 		before := o.DeepCopy()
 		change(&o)
@@ -585,7 +595,7 @@ func (r *OperationReconciler) stale(ctx context.Context, op *v1.Operation, c *v1
 	}
 	status, reason, msg, _ := ops.StaleOf(s.Op, ops.VersionsNow(st.Secrets, op.Status.Materials), rot)
 	var changed bool
-	if err := setOperationStatus(ctx, r.Client, client.ObjectKeyFromObject(op), func(o *v1.Operation) { changed = setStale(o, status, reason, msg) }); err != nil {
+	if err := setOperationStatus(ctx, r.Client, op, func(o *v1.Operation) { changed = setStale(o, status, reason, msg) }); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if changed && reason == ops.ReasonMaterialsChanged {
@@ -601,7 +611,7 @@ func (r *OperationReconciler) stale(ctx context.Context, op *v1.Operation, c *v1
 // decided writes the decision's Stale condition, then, for an Operation that has not ended, its
 // phase and Progressing condition; an End also ends the Operation.
 func (r *OperationReconciler) decided(ctx context.Context, op *v1.Operation, d ops.Decision) error {
-	return client.IgnoreNotFound(setOperationStatus(ctx, r.Client, client.ObjectKeyFromObject(op), func(o *v1.Operation) {
+	return client.IgnoreNotFound(setOperationStatus(ctx, r.Client, op, func(o *v1.Operation) {
 		if d.Stale != "" {
 			setStale(o, metav1.ConditionTrue, d.Stale, d.StaleMessage)
 		}

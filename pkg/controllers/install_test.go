@@ -6,7 +6,9 @@ import (
 	"testing"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	"github.com/chalkos-dev/chalkos/pkg/clustersecrets"
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
@@ -15,6 +17,7 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/controllers"
 	"github.com/chalkos-dev/chalkos-controller/pkg/node"
 	"github.com/chalkos-dev/chalkos-controller/pkg/node/nodetest"
+	"github.com/chalkos-dev/chalkos-controller/pkg/ops"
 )
 
 // otherRootHash is the root hash of a pool's image that no test node runs.
@@ -176,4 +179,147 @@ func TestAChangedFingerprintIsRecorded(t *testing.T) {
 		}
 		return event(t, ns, "n1", "FingerprintChanged")
 	})
+}
+
+// TestDeletingAMachineAfterItsInstallRetiresItsName deletes a Machine whose node got its install
+// and was never read as installed, as while it reboots: the install gave it a certificate of its
+// name, so the Machine holds the remove finalizer from the moment the install was sent and
+// waits for the name to be retired. The node never ran in the cluster, so no remove phase runs.
+func TestDeletingAMachineAfterItsInstallRetiresItsName(t *testing.T) {
+	ns := namespace(t)
+	secrets := nodetest.Secrets(t, "c")
+	tag, _ := nodetest.Image(t, nodetest.RootHash)
+	n1 := nodetest.Delivered(t, secrets, "n1", version(t, restingDocs(tag)), tag, restingDocs(tag))
+	installCluster(t, ns, tag, secrets, v1.MachineSettings{Address: n1.Addr}, false)
+	maint, _ := nodetest.Maintenance(t, secrets)
+	// A Machine of the pool written by hand: the pool does not list it.
+	create(t, ns, machineOf("w3", "p", v1.MachineSettings{Address: maint.Addr}))
+	eventually(t, func() error { return event(t, ns, "w3", "InstallSent") })
+	eventually(t, finalized(t, ns, "w3"))
+	// The node reboots and does not answer.
+	update(t, ns, "w3", &v1.Machine{}, func(m *v1.Machine) { m.Spec.Address = "127.0.0.1:1" })
+	eventually(t, func() error {
+		return machine(t, ns, "w3", func(m *v1.Machine) error {
+			if m.Status.Phase != v1.MachineUnreachable {
+				return fmt.Errorf("phase %s", m.Status.Phase)
+			}
+			return condition(m.Status.Conditions, v1.ConditionInstalled, metav1.ConditionFalse, controllers.ReasonRebooting)
+		})
+	})
+	if err := k8sClient.Delete(t.Context(), &v1.Machine{ObjectMeta: metav1.ObjectMeta{Name: "w3", Namespace: ns}}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, phaseOf(t, ns, "w3-remove", v1.OperationSucceeded, ops.ReasonSucceeded))
+	var o v1.Operation
+	if err := get(t, ns, "w3-remove", &o); err != nil {
+		t.Fatal(err)
+	}
+	if o.Spec.Remove != nil || o.Spec.Revoke == nil || o.Spec.Revoke.Name != "w3" || !o.Spec.Revoke.Retire {
+		t.Errorf("the Operation's spec: %+v", o.Spec)
+	}
+	eventually(t, func() error {
+		if err := get(t, ns, "w3", &v1.Machine{}); !apierrors.IsNotFound(err) {
+			return fmt.Errorf("the Machine stays: %v", err)
+		}
+		return nil
+	})
+	if !storeOf(t, ns).IsRetired("w3") {
+		t.Fatal("w3 is not retired")
+	}
+}
+
+// TestDeletingAMachineWhoseInstallStoppedLetsItGo deletes a Machine whose install was pinned and
+// stopped before it was sent, here at an image the controller cannot read: the node got nothing,
+// so the Machine holds no finalizer and goes at once, and its name stays issuable.
+func TestDeletingAMachineWhoseInstallStoppedLetsItGo(t *testing.T) {
+	ns := namespace(t)
+	secrets := nodetest.Secrets(t, "c")
+	maint, installs := nodetest.Maintenance(t, secrets)
+	create(t, ns,
+		storeSecret(t, "site-secrets", secrets), withStore(clusterObj("c"), "site-secrets"),
+		machineConfig("a", secretDoc("a")), machineConfig("c", secretDoc("c")),
+		pool("p", map[string]v1.MachineSettings{"n2": {}}),
+		machineOf("w3", "p", v1.MachineSettings{Address: maint.Addr}),
+	)
+	eventually(t, func() error {
+		return machine(t, ns, "w3", func(m *v1.Machine) error {
+			if m.Status.OS == nil || m.Status.OS.Fingerprint != maint.Fingerprint {
+				return fmt.Errorf("os %+v", m.Status.OS)
+			}
+			return condition(m.Status.Conditions, v1.ConditionInstalled, metav1.ConditionFalse, node.ReasonImageUnreadable)
+		})
+	})
+	var m v1.Machine
+	if err := get(t, ns, "w3", &m); err != nil || len(m.Finalizers) != 0 || len(installs.Headers()) != 0 {
+		t.Fatalf("finalizers %v, %d installs: %v", m.Finalizers, len(installs.Headers()), err)
+	}
+	if err := k8sClient.Delete(t.Context(), &m); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() error {
+		if err := get(t, ns, "w3", &v1.Machine{}); !apierrors.IsNotFound(err) {
+			return fmt.Errorf("the Machine stays: %v", err)
+		}
+		return nil
+	})
+	if err := get(t, ns, "w3-remove", &v1.Operation{}); !apierrors.IsNotFound(err) {
+		t.Errorf("a remove Operation exists: %v", err)
+	}
+	if storeOf(t, ns).IsRetired("w3") {
+		t.Error("w3 is retired")
+	}
+}
+
+// TestHoldForRemovalBindsTheMachine puts the remove finalizer on the Machine the install was
+// prepared for alone: a Machine of the name that replaced it, or the Machine being deleted, stops
+// the install, and neither gets the finalizer.
+func TestHoldForRemovalBindsTheMachine(t *testing.T) {
+	ns := namespace(t)
+	// Machines without an address: the reconciler writes their status once and leaves them.
+	read := func(name string) *v1.Machine {
+		t.Helper()
+		var m v1.Machine
+		eventually(t, func() error {
+			if err := get(t, ns, name, &m); err != nil {
+				return err
+			}
+			return condition(m.Status.Conditions, v1.ConditionAddressKnown, metav1.ConditionFalse, controllers.ReasonNoAddress)
+		})
+		return &m
+	}
+	create(t, ns, machineOf("w3", "p", v1.MachineSettings{}), machineOf("w4", "p", v1.MachineSettings{}))
+	if err := controllers.HoldForRemoval(t.Context(), k8sClient, read("w3")); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, finalized(t, ns, "w3"))
+
+	earlier := read("w4")
+	if err := k8sClient.Delete(t.Context(), earlier); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() error {
+		if err := get(t, ns, "w4", &v1.Machine{}); !apierrors.IsNotFound(err) {
+			return fmt.Errorf("w4 stays: %v", err)
+		}
+		return nil
+	})
+	create(t, ns, machineOf("w4", "p", v1.MachineSettings{}))
+	later := read("w4")
+	if err := controllers.HoldForRemoval(t.Context(), k8sClient, earlier); err == nil || !strings.Contains(err.Error(), "was replaced") {
+		t.Fatalf("hold the replaced w4: %v", err)
+	}
+
+	const held = "test.chalkos.dev/held"
+	update(t, ns, "w4", &v1.Machine{}, func(m *v1.Machine) { controllerutil.AddFinalizer(m, held) })
+	if err := k8sClient.Delete(t.Context(), later); err != nil {
+		t.Fatal(err)
+	}
+	if err := controllers.HoldForRemoval(t.Context(), k8sClient, later); err == nil || !strings.Contains(err.Error(), "was deleted") {
+		t.Fatalf("hold the deleted w4: %v", err)
+	}
+	var m v1.Machine
+	if err := get(t, ns, "w4", &m); err != nil || controllerutil.ContainsFinalizer(&m, controllers.FinalizerRemove) {
+		t.Fatalf("w4's finalizers %v: %v", m.Finalizers, err)
+	}
+	update(t, ns, "w4", &v1.Machine{}, func(m *v1.Machine) { controllerutil.RemoveFinalizer(m, held) })
 }

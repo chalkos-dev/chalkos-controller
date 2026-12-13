@@ -44,6 +44,7 @@ import (
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machines,verbs=patch;update
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=operations,verbs=get;list;watch;create;delete
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=operations/core.remove,verbs=create
+// +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=operations/core.retire,verbs=create
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=operations/core.disrupt,verbs=create
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machines/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get
@@ -92,10 +93,17 @@ const (
 	ReasonRemoving = "Removing"
 	// ReasonRemoveFailed: the Operation <machine>-remove failed.
 	ReasonRemoveFailed = "RemoveFailed"
+	// ReasonRemoveNameTaken: an Operation <machine>-remove exists that does not remove the
+	// Machine.
+	ReasonRemoveNameTaken = "RemoveNameTaken"
 )
 
 // LabelMachine is the label of a remove or disrupt Operation: the Machine it acts on.
 const LabelMachine = "fleet.chalkos.dev/machine"
+
+// LabelMachineUID is the label of a remove Operation: the UID of the Machine it acts on, which
+// tells it from the Operation of an earlier Machine of the same name.
+const LabelMachineUID = "fleet.chalkos.dev/machine-uid"
 
 // Timing is how often and how long the Machine reconciler works on nodes.
 type Timing struct {
@@ -117,7 +125,8 @@ type Timing struct {
 // every Timing.Observe.
 type MachineReconciler struct {
 	Client client.Client
-	// SecretReader reads the cluster's secrets store past the cache: the manager's API reader.
+	// SecretReader reads past the cache: the manager's API reader. It reads the cluster's
+	// secrets store, and the Machine an install puts the remove finalizer on.
 	SecretReader client.Reader
 	// Recorder records what installs do: a fingerprint pinned, verified or changed, an install
 	// sent or failed, a node installed.
@@ -305,10 +314,13 @@ func (r *MachineReconciler) replaceIgnored(ctx context.Context, m *v1.Machine) e
 }
 
 // remove removes the node of a deleted Machine before the Machine goes: it waits while its pool
-// lists the Machine inline, then creates the Operation <machine>-remove, which runs the remove
-// phase of the Machine's cluster and retires its name, and drops the finalizer once it succeeded.
-// A Machine whose Cluster is gone goes at once: no store is left to retire its name in. A failed
-// Operation the operator deletes is created again, which is how the operator tries again.
+// lists the Machine inline, unless the pool is being deleted too, then creates the Operation
+// <machine>-remove, which runs the remove phase of the Machine's cluster and retires its name, and
+// drops the finalizer once it succeeded. For a node the controller never read as installed, as one
+// deleted while it reboots into its install, the Operation retires the name without the remove
+// phase: the node never ran in the cluster, and its actions would find no part of it there. A
+// Machine whose Cluster is gone goes at once: no store is left to retire its name in. A failed Operation the operator deletes is created again, which is
+// how the operator tries again.
 func (r *MachineReconciler) remove(ctx context.Context, m *v1.Machine) (ctrl.Result, error) {
 	if !controllerutil.ContainsFinalizer(m, FinalizerRemove) {
 		return ctrl.Result{}, nil
@@ -323,7 +335,8 @@ func (r *MachineReconciler) remove(ctx context.Context, m *v1.Machine) (ctrl.Res
 	var pool v1.MachinePool
 	switch err := r.Client.Get(ctx, client.ObjectKey{Namespace: m.Namespace, Name: m.Spec.PoolRef.Name}, &pool); {
 	case err == nil:
-		if _, listed := pool.Spec.Machines[m.Name]; listed {
+		// A pool deleted in the foreground keeps its machines until its Machines are gone.
+		if _, listed := pool.Spec.Machines[m.Name]; listed && pool.DeletionTimestamp.IsZero() {
 			return ctrl.Result{}, removing(ReasonStillListed,
 				fmt.Sprintf("MachinePool %s still lists the machine; remove it from the pool's machines, and the controller removes the node", pool.Name))
 		}
@@ -343,11 +356,25 @@ func (r *MachineReconciler) remove(ctx context.Context, m *v1.Machine) (ctrl.Res
 	name := m.Name + "-remove"
 	var op v1.Operation
 	switch err := r.Client.Get(ctx, client.ObjectKey{Namespace: m.Namespace, Name: name}, &op); {
+	case err == nil && earlierRemoval(&op, m):
+		// An earlier Machine of the name left it, as one of another Cluster: it removed no node
+		// of this Machine, so it goes, and the next reconcile creates this one's.
+		r.Recorder.Eventf(m, &op, corev1.EventTypeNormal, "StaleRemoveDeleted", "Remove", "deleted Operation %s of an earlier Machine %s", name, m.Name)
+		return ctrl.Result{RequeueAfter: r.Timing.Retry}, client.IgnoreNotFound(r.Client.Delete(ctx, &op, client.Preconditions{UID: &op.UID}))
+	case err == nil && !ownRemoval(&op, m):
+		// Another Operation holds the name: an earlier Machine's that runs or waits, or one that
+		// is no removal the controller made of the name. The controller deletes none of them.
+		return ctrl.Result{RequeueAfter: r.Timing.Retry}, removing(ReasonRemoveNameTaken,
+			fmt.Sprintf("Operation %s exists and does not remove this Machine; the controller creates the Machine's own once it is an ended removal of an earlier Machine, or gone", name))
 	case apierrors.IsNotFound(err):
 		op = v1.Operation{
 			ObjectMeta: metav1.ObjectMeta{Namespace: m.Namespace, Name: name,
-				Labels: map[string]string{LabelMachine: m.Name, ops.LabelCreatedBy: ops.CreatedBy}},
+				Labels: map[string]string{LabelMachine: m.Name, LabelMachineUID: string(m.UID), ops.LabelCreatedBy: ops.CreatedBy}},
 			Spec: v1.OperationSpec{ClusterRef: m.Spec.ClusterRef, Remove: &v1.NameOperation{Name: m.Name}},
+		}
+		if !ranInstalled(m) {
+			op.Spec.Remove = nil
+			op.Spec.Revoke = &v1.RevokeOperation{Name: m.Name, Retire: true, Reason: "its Machine was deleted before the node ran installed"}
 		}
 		if err := controllerutil.SetOwnerReference(&c, &op, r.Client.Scheme()); err != nil {
 			return ctrl.Result{}, err
@@ -369,6 +396,28 @@ func (r *MachineReconciler) remove(ctx context.Context, m *v1.Machine) (ctrl.Res
 	return ctrl.Result{}, removing(ReasonRemoving, fmt.Sprintf("Operation %s removes the node", name))
 }
 
+// removalOf reports whether op is a removal the controller made for a Machine of m's name: a
+// remove, or a retire, of that name.
+func removalOf(op *v1.Operation, m *v1.Machine) bool {
+	return op.Labels[ops.LabelCreatedBy] == ops.CreatedBy &&
+		(op.Spec.Remove != nil && op.Spec.Remove.Name == m.Name ||
+			op.Spec.Revoke != nil && op.Spec.Revoke.Retire && op.Spec.Revoke.Name == m.Name)
+}
+
+// ownRemoval reports whether op is m's own removal: one that carries m's UID and names m's
+// Cluster.
+func ownRemoval(op *v1.Operation, m *v1.Machine) bool {
+	return removalOf(op, m) && op.Labels[LabelMachineUID] == string(m.UID) && op.Spec.ClusterRef.Name == m.Spec.ClusterRef.Name
+}
+
+// earlierRemoval reports whether op is the ended removal of an earlier Machine of m's name: one
+// that carries another Machine's UID and succeeded or failed.
+func earlierRemoval(op *v1.Operation, m *v1.Machine) bool {
+	uid, labelled := op.Labels[LabelMachineUID]
+	ended := op.Status.Phase == v1.OperationSucceeded || op.Status.Phase == v1.OperationFailed
+	return labelled && uid != string(m.UID) && removalOf(op, m) && ended
+}
+
 // clusterOf is the Cluster the Machine's clusterRef names, nil when it does not exist.
 func (r *MachineReconciler) clusterOf(ctx context.Context, m *v1.Machine) (*v1.Cluster, error) {
 	var c v1.Cluster
@@ -379,22 +428,31 @@ func (r *MachineReconciler) clusterOf(ctx context.Context, m *v1.Machine) (*v1.C
 }
 
 // letGo drops the remove finalizer of a deleted Machine of a released Cluster, so it goes without
-// the remove phase and its name is not retired. A remove Operation that waits, as one created
-// while the cluster was paused, is deleted with it; one that runs ends first.
+// the remove phase and its name is not retired. The Machine's remove Operation that waits, as one
+// created while the cluster was paused, is deleted with it; one that runs ends first. Another
+// Operation of the name that has not ended stays, and the Machine waits for it to end or go.
 func (r *MachineReconciler) letGo(ctx context.Context, m *v1.Machine) (ctrl.Result, error) {
 	if !controllerutil.ContainsFinalizer(m, FinalizerRemove) {
 		return ctrl.Result{}, nil
 	}
+	name := m.Name + "-remove"
 	var op v1.Operation
-	switch err := r.Client.Get(ctx, client.ObjectKey{Namespace: m.Namespace, Name: m.Name + "-remove"}, &op); {
+	switch err := r.Client.Get(ctx, client.ObjectKey{Namespace: m.Namespace, Name: name}, &op); {
 	case apierrors.IsNotFound(err):
 	case err != nil:
 		return ctrl.Result{}, err
+	case op.Status.Phase == v1.OperationSucceeded || op.Status.Phase == v1.OperationFailed:
+	case !ownRemoval(&op, m):
+		return ctrl.Result{RequeueAfter: r.Timing.Retry}, r.setStatus(ctx, client.ObjectKeyFromObject(m), func(m *v1.Machine) {
+			m.Status.Phase = v1.MachineRemoving
+			condition(m, v1.ConditionReady, metav1.ConditionFalse, ReasonRemoveNameTaken,
+				fmt.Sprintf("Operation %s exists and does not remove this Machine; the Machine goes once it ended or is gone", name))
+		})
 	case op.Status.Phase == v1.OperationRunning:
 		// The Operation's change runs the reconciler again.
 		return ctrl.Result{}, nil
-	case op.Status.Phase != v1.OperationSucceeded && op.Status.Phase != v1.OperationFailed:
-		if err := r.Client.Delete(ctx, &op); client.IgnoreNotFound(err) != nil {
+	default:
+		if err := r.Client.Delete(ctx, &op, client.Preconditions{UID: &op.UID}); client.IgnoreNotFound(err) != nil {
 			return ctrl.Result{}, err
 		}
 	}
@@ -475,9 +533,9 @@ func (r *MachineReconciler) observe(ctx context.Context, m *v1.Machine) (ctrl.Re
 		// Before the write, so the Cluster reconcile the write starts finds the read.
 		r.Observations.set(key, read, o.Running, o.RootHash, o.Materials)
 		// The node holds a certificate of its name: the finalizer goes on before the status says
-		// Installed, so a Machine deleted at any time after waits for its name to be retired. A
-		// finalizer changes neither the generation nor the labels, so the update does not run the
-		// reconciler again.
+		// Installed, so a Machine deleted at any time after waits for its name to be retired.
+		// The install put it on already when the controller installed the node. A finalizer changes
+		// neither the generation nor the labels, so the update does not run the reconciler again.
 		if controllerutil.AddFinalizer(m, FinalizerRemove) {
 			if err := r.Client.Update(ctx, m); err != nil {
 				return ctrl.Result{}, err
@@ -574,6 +632,10 @@ func (r *MachineReconciler) maintenance(ctx context.Context, m *v1.Machine, c *v
 		Fingerprint: m.Spec.Fingerprint, DialTimeout: r.Timing.Call,
 		Pinned:  func(ctx context.Context, fp string) error { return r.pinned(ctx, m, fp) },
 		Recheck: func(ctx context.Context) error { return store.Unchanged(ctx, r.SecretReader, c) },
+		// The install gives the node a certificate of its name, so a Machine deleted from now on
+		// waits for its name to be retired, also when the install fails on its way: the node may
+		// have got it. A Machine whose install stopped before has no finalizer and goes at once.
+		Sending: func(ctx context.Context) error { return holdForRemoval(ctx, r.Client, r.SecretReader, m) },
 		Warn: func(w string) {
 			r.Recorder.Eventf(m, nil, corev1.EventTypeWarning, "InstallWarning", "Install", "%s", w)
 		},
@@ -609,6 +671,30 @@ func (r *MachineReconciler) failed(ctx context.Context, m *v1.Machine, err error
 		// An error of the API server, as from writing the pinned fingerprint.
 		return ctrl.Result{}, err
 	}
+}
+
+// holdForRemoval puts the remove finalizer on the Machine m as the API server holds it now, read
+// past the cache, before m's install is sent. It writes to m alone: a Machine of the name that
+// replaced m, or m being deleted, stops the install with an error. The write's resourceVersion
+// keeps a replacement between read and write out too; after a conflict it reads m again.
+func holdForRemoval(ctx context.Context, c client.Client, reader client.Reader, m *v1.Machine) error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var now v1.Machine
+		if err := reader.Get(ctx, client.ObjectKeyFromObject(m), &now); err != nil {
+			return fmt.Errorf("read the Machine %s before its install: %w", m.Name, err)
+		}
+		switch {
+		case now.UID != m.UID:
+			return fmt.Errorf("the Machine %s was replaced while its install was prepared; the install is not sent", m.Name)
+		case !now.DeletionTimestamp.IsZero():
+			return fmt.Errorf("the Machine %s was deleted while its install was prepared; the install is not sent", m.Name)
+		}
+		before := now.DeepCopy()
+		if !controllerutil.AddFinalizer(&now, FinalizerRemove) {
+			return nil
+		}
+		return c.Patch(ctx, &now, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
+	})
 }
 
 // pinned writes the fingerprint the install of m is pinned to, before the node gets anything,

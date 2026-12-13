@@ -122,9 +122,10 @@ Whether the controller reaches the node, as [Machines](../concepts/machines.md) 
 | `False` | `SecretsBehind` | The node holds a newer trust generation than the store, so the store is an older copy. Restore the newer one. |
 | `False` | `NoCluster` | The Cluster the Machine's `clusterRef` names does not exist. |
 | `False` | `NoSecrets` | The cluster's secrets store cannot be read. The message gives the error. |
-| `False` | `StillListed` | The Machine was deleted, but its pool still lists it inline. Remove the entry from the pool. |
+| `False` | `StillListed` | The Machine was deleted, but its pool still lists it inline. Remove the entry from the pool. A pool that is being deleted lists none of its Machines. |
 | `False` | `Removing` | `<machine>-remove` removes the node. |
 | `False` | `RemoveFailed` | `<machine>-remove` failed. Delete it, and the controller creates it again. |
+| `False` | `RemoveNameTaken` | An Operation `<machine>-remove` exists that does not remove this Machine and is not the ended removal of an earlier Machine of the name. Delete it, or wait for it to end. |
 
 ### Installed
 

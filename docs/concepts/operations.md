@@ -297,8 +297,9 @@ Error from server (NotFound): machines.fleet.chalkos.dev "node4" not found
 ```
 
 The controller puts the finalizer `fleet.chalkos.dev/remove` on every Machine whose node is
-installed. When such a Machine is deleted, the finalizer holds it, its phase turns `Removing`, and
-the controller creates the Operation `<machine>-remove`:
+installed, and on a Machine it installs before it sends the install, which gives the node a
+certificate of its name. When such a Machine is deleted, the finalizer holds it, its phase turns
+`Removing`, and the controller creates the Operation `<machine>-remove`:
 
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1
@@ -308,6 +309,7 @@ metadata:
   namespace: chalkos
   labels:
     fleet.chalkos.dev/machine: node4
+    fleet.chalkos.dev/machine-uid: 6f1c2a9e-3b7d-4e52-9a41-0c8d5e7f2b13
     fleet.chalkos.dev/created-by: chalkos-controller
   ownerReferences: [{apiVersion: fleet.chalkos.dev/v1alpha1, kind: Cluster, name: site, …}]
 spec:
@@ -319,10 +321,27 @@ The Machine stays a node of its cluster until the finalizer goes, so the remove 
 node and its role, as it does with chalkctl, which removes a node before its document goes. The
 remove phase runs under an ID of the Operation, so chalkd repeats no action of it that already
 answered. Once the Operation succeeds, the controller drops the finalizer and the Machine goes. A
-Machine whose node was never installed holds no certificate and goes at once.
+Machine whose node never got an install holds no certificate and goes at once. The Operation
+carries the Machine's UID in the label `fleet.chalkos.dev/machine-uid`. An ended `<machine>-remove`
+of an earlier Machine of the same name, as one of another Cluster, removed nothing of this
+Machine: the controller deletes it and creates its own. It deletes no other Operation of that
+name, such as one that has not ended or one that is not a remove or retire it made for a
+Machine; the Machine waits with the reason `RemoveNameTaken` until the name is free.
 
-The Machine's `Ready` condition says why it waits, with the reason `StillListed`, `Removing` or
-`RemoveFailed`; [Conditions](../reference/conditions.md#machine-ready) describes them.
+A Machine deleted after its install was sent, but before the controller read its node as
+installed, as while the node reboots into the install, gets a `revoke` Operation with
+`retire: true` as its `<machine>-remove` instead. It retires the name without the remove phase,
+since the node never ran in the cluster. Its disk may hold a certificate of the name, which the
+retired name makes worthless.
+
+The Machine's `Ready` condition says why it waits, with the reason `StillListed`, `Removing`,
+`RemoveFailed` or `RemoveNameTaken`; [Conditions](../reference/conditions.md#machine-ready)
+describes them.
+
+A deleted MachinePool takes its Machines with it, and each removes its node as above. This holds
+for a foreground deletion too, such as `kubectl delete --cascade=foreground` or an Argo CD prune:
+the pool still lists its machines while it waits for its Machines, and the controller removes
+them anyway. It creates no Machine for a pool that is being deleted.
 
 A remove phase that fails retires nothing, and the controller tries it again after `--run-retry`.
 The Operation fails, with reason `RemoveFailed` on the Machine, when it is refused. To give up on a

@@ -162,10 +162,10 @@ lists every status field the controller writes. `status.os.certificateRenewAt` i
 node's certificate is due for renewal, two thirds into its lifetime;
 [Maintenance jobs](maintenance-jobs.md#node-certificates) describes how the controller renews it.
 
-Once its node is installed, a Machine carries the finalizer `fleet.chalkos.dev/remove`. Deleting
-it runs the remove phase of the cluster's flavor about the node and retires its name before the
-Machine goes, with the phase `Removing` meanwhile;
-[Removing a node](operations.md#removing-a-node) describes it.
+Once the controller sends its node an install, or reads its node as installed, a Machine carries
+the finalizer `fleet.chalkos.dev/remove`. Deleting it runs the remove phase of the cluster's
+flavor about the node and retires its name before the Machine goes, with the phase `Removing`
+meanwhile; [Removing a node](operations.md#removing-a-node) describes it.
 
 ```text
 $ kubectl get cmach -n chalkos

@@ -128,7 +128,8 @@ func lab(t *testing.T, ref, addr, docs string) *deliver.Cluster {
 }
 
 // request is an install of n1 at addr, pinned on first use unless fingerprint is set, whose
-// Pinned records the fingerprint and fails the test when the node got an install by then.
+// Pinned records the fingerprint, and which fails the test when the node got an install before
+// Pinned or Sending.
 func request(t *testing.T, secrets clustersecrets.Secrets, c *deliver.Cluster, addr, fingerprint string, installs *nodetest.Installs, pinned *string) node.InstallRequest {
 	return node.InstallRequest{
 		Address: addr, Node: "n1", Cluster: c, Secrets: secrets, Certificate: admin(t, secrets),
@@ -141,6 +142,12 @@ func request(t *testing.T, secrets clustersecrets.Secrets, c *deliver.Cluster, a
 			return nil
 		},
 		Recheck: func(context.Context) error { return nil },
+		Sending: func(context.Context) error {
+			if len(installs.Headers()) != 0 {
+				t.Error("sending after the node got the install")
+			}
+			return nil
+		},
 	}
 }
 
@@ -405,6 +412,10 @@ func TestInstallStopsWhenTheStoreMovedOn(t *testing.T) {
 	var pinned string
 	r := request(t, secrets, lab(t, tag, n.Addr, docs), n.Addr, "", installs, &pinned)
 	r.Recheck = func(context.Context) error { return errors.New("the secrets store moved on") }
+	r.Sending = func(context.Context) error {
+		t.Error("sending an install the recheck refused")
+		return nil
+	}
 	err := node.Install(t.Context(), r)
 	var e *node.Error
 	if !errors.As(err, &e) || e.Reason != node.ReasonStoreChanged || e.Permanent || len(installs.Headers()) != 0 {
@@ -466,6 +477,21 @@ func TestInstallStopsWhenPinnedFails(t *testing.T) {
 	r := request(t, secrets, lab(t, tag, n.Addr, docs), n.Addr, "", installs, &pinned)
 	failed := errors.New("the API server refused the status")
 	r.Pinned = func(context.Context, string) error { return failed }
+	if err := node.Install(t.Context(), r); err != failed || len(installs.Headers()) != 0 {
+		t.Fatalf("install = %v, %d installs", err, len(installs.Headers()))
+	}
+}
+
+// TestInstallStopsWhenSendingFails sends nothing when Sending fails, and returns that error as
+// it is.
+func TestInstallStopsWhenSendingFails(t *testing.T) {
+	secrets := nodetest.Secrets(t, "c")
+	tag, _ := nodetest.Image(t, strings.Repeat("cd", 32))
+	n, installs := nodetest.Maintenance(t, secrets)
+	var pinned string
+	r := request(t, secrets, lab(t, tag, n.Addr, docs), n.Addr, "", installs, &pinned)
+	failed := errors.New("the API server refused the finalizer")
+	r.Sending = func(context.Context) error { return failed }
 	if err := node.Install(t.Context(), r); err != failed || len(installs.Headers()) != 0 {
 		t.Fatalf("install = %v, %d installs", err, len(installs.Headers()))
 	}

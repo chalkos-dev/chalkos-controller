@@ -32,7 +32,9 @@ While the cluster is released, the controller:
 - drops the `fleet.chalkos.dev/remove` finalizer from its Machines, so a Machine deleted now goes
   without the remove phase, and its name is not retired;
 - deletes a `<machine>-remove` Operation that waits, such as one created for a Machine deleted
-  while the cluster was paused; a remove Operation that runs ends first;
+  while the cluster was paused; a remove Operation that runs ends first. Another Operation of
+  that name that has not ended stays, and the deleted Machine waits for it with the reason
+  `RemoveNameTaken`;
 - pins no image, syncs no secrets store and starts no run, maintenance job or Operation.
 
 A release does not stop a run. A run on a paused cluster stops at its next safe point, which is

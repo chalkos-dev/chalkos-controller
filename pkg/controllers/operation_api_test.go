@@ -2,10 +2,13 @@ package controllers_test
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 
+	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/yaml"
 
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 )
@@ -100,5 +103,41 @@ func TestPolicyChecksDisrupt(t *testing.T) {
 	})
 	if err := erin.Create(t.Context(), disrupt); err != nil {
 		t.Fatalf("disrupt as erin: %v", err)
+	}
+}
+
+// The ClusterRole the controller ships with grants the kinds of the Operations it creates for
+// Machines, which the policy checks: remove, retire and disrupt. It grants no other kind.
+func TestShippedRoleGrantsTheControllersOperations(t *testing.T) {
+	ns := namespace(t)
+	raw, err := os.ReadFile("../../config/rbac/role.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var role rbacv1.ClusterRole
+	if err := yaml.Unmarshal(raw, &role); err != nil {
+		t.Fatal(err)
+	}
+	user := "controller-" + ns
+	role.ObjectMeta = metav1.ObjectMeta{Name: user}
+	binding := &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: user},
+		RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: user},
+		Subjects: []rbacv1.Subject{{APIGroup: rbacv1.GroupName, Kind: "User", Name: user}}}
+	create(t, "", &role, binding)
+	t.Cleanup(func() {
+		_ = k8sClient.Delete(t.Context(), binding)
+		_ = k8sClient.Delete(t.Context(), &role)
+	})
+	controller := userClient(t, user)
+	for name, spec := range map[string]v1.OperationSpec{
+		"w3-remove":  {ClusterRef: prod, Remove: &v1.NameOperation{Name: "w3"}},
+		"w4-remove":  {ClusterRef: prod, Revoke: &v1.RevokeOperation{Name: "w4", Retire: true}},
+		"w5-disrupt": {ClusterRef: prod, Disrupt: &v1.NameOperation{Name: "w5"}},
+	} {
+		eventually(t, func() error { return controller.Create(t.Context(), op(ns, name, spec)) })
+	}
+	rotate := op(ns, "rot", v1.OperationSpec{ClusterRef: prod, Rotate: &v1.RotateOperation{Target: "node-issuer"}})
+	if err := controller.Create(t.Context(), rotate); err == nil || !strings.Contains(err.Error(), "may not create operations/core.rotate") {
+		t.Fatalf("rotate as the controller: %v", err)
 	}
 }

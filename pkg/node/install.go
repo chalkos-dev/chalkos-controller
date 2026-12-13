@@ -128,6 +128,10 @@ type InstallRequest struct {
 	Pinned func(ctx context.Context, fingerprint string) error
 	// Recheck refuses the install just before it is sent, as when the secrets store moved on.
 	Recheck func(ctx context.Context) error
+	// Sending hears that the install is sent next, once every check passed: from then on the
+	// node may hold a certificate of its name. Its error stops the install and is returned as
+	// it is.
+	Sending func(ctx context.Context) error
 	// Warn, when set, hears the warnings of the install's preflight.
 	Warn func(warning string)
 }
@@ -137,8 +141,8 @@ type InstallRequest struct {
 // node presents, checks the node's config against the pool's image and sends the install over
 // that connection alone. A node that runs the installer installs the pool's image by digest onto
 // the system disk its config names. One that runs an image installs in place: with that image
-// when it is the pool's, without a pull, else with the pool's image by digest. A failure before
-// Pinned's or the node's is an *Error.
+// when it is the pool's, without a pull, else with the pool's image by digest. A failure other
+// than Pinned's or Sending's is an *Error.
 //
 // The node's answer that it waits in maintenance mode comes over a connection nobody verified:
 // whoever answers at the address can give it. Install therefore sends nothing before Pinned has
@@ -257,6 +261,9 @@ func Install(ctx context.Context, r InstallRequest) error {
 	}
 	if err := r.Recheck(ctx); err != nil {
 		return fail(ReasonStoreChanged, false, err)
+	}
+	if err := r.Sending(ctx); err != nil {
+		return err
 	}
 	req.Documents = docs
 	err = sdk.Install(ctx, conn, req)

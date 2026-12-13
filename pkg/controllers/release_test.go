@@ -2,6 +2,7 @@ package controllers_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -145,4 +146,45 @@ func TestTheReleasedCondition(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+// A Machine deleted on a paused cluster finds its remove Operation's name taken by a revoke
+// someone created. Releasing the cluster deletes that Operation not: the Machine waits with
+// RemoveNameTaken and goes once the Operation is gone.
+func TestReleaseLeavesAnotherOperationOfTheRemoveName(t *testing.T) {
+	ns := namespace(t)
+	secrets := nodetest.Secrets(t, "c")
+	tag, _ := nodetest.Image(t, nodetest.RootHash)
+	n1 := nodetest.Installed(t, secrets, "n1")
+	w3 := nodetest.Installed(t, secrets, "w3")
+	installCluster(t, ns, tag, secrets, v1.MachineSettings{Address: n1.Addr}, true)
+	create(t, ns, machineOf("w3", "p", v1.MachineSettings{Address: w3.Addr}))
+	eventually(t, finalized(t, ns, "w3"))
+	create(t, ns, &v1.Operation{ObjectMeta: metav1.ObjectMeta{Name: "w3-remove"},
+		Spec: v1.OperationSpec{ClusterRef: v1.LocalRef{Name: "c"}, Revoke: &v1.RevokeOperation{Name: "w3"}}})
+	eventually(t, phaseOf(t, ns, "w3-remove", v1.OperationPending, ops.ReasonClusterPaused))
+	var occupant v1.Operation
+	if err := get(t, ns, "w3-remove", &occupant); err != nil {
+		t.Fatal(err)
+	}
+	if err := k8sClient.Delete(t.Context(), &v1.Machine{ObjectMeta: metav1.ObjectMeta{Name: "w3", Namespace: ns}}); err != nil {
+		t.Fatal(err)
+	}
+	releaseCluster(t, ns)
+	eventually(t, func() error {
+		return machine(t, ns, "w3", func(m *v1.Machine) error {
+			if c := meta.FindStatusCondition(m.Status.Conditions, v1.ConditionReady); c == nil || c.Reason != controllers.ReasonRemoveNameTaken || !strings.Contains(c.Message, "goes once") {
+				return fmt.Errorf("Ready = %+v, want the released cluster's RemoveNameTaken", c)
+			}
+			return nil
+		})
+	})
+	var o v1.Operation
+	if err := get(t, ns, "w3-remove", &o); err != nil || o.UID != occupant.UID {
+		t.Fatalf("the occupant is gone: %v", err)
+	}
+	if err := k8sClient.Delete(t.Context(), &o); err != nil {
+		t.Fatal(err)
+	}
+	goneAndKept(t, ns, "w3")
 }
