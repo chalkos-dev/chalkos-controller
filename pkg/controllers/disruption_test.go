@@ -318,7 +318,8 @@ func TestDisruptAMachineEndToEnd(t *testing.T) {
 	if err := get(t, ns, "c", &cl); err != nil || cl.Status.Run == nil || cl.Status.Run.Fence != o.Status.Fence {
 		t.Fatalf("the cluster's record: %+v, %v; the Operation took %s", cl.Status.Run, err, o.Status.Fence)
 	}
-	eventually(t, leaseFree(t, ns, "c"))
+	freedBeforeEnd(t, ns, "n1-disrupt")
+	releasedDisruption(t, ns, "n1-disrupt", controllers.DisruptionDone)
 	for _, reason := range []string{"DisruptionRequested", "DisruptionApproved", "DisruptionReturned", "DisruptionDone"} {
 		eventually(t, func() error { return event(t, ns, "n1", reason) })
 	}

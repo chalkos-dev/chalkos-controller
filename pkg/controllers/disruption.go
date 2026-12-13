@@ -3,6 +3,7 @@ package controllers
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -59,17 +60,43 @@ func setDisruption(ctx context.Context, c client.Client, key client.ObjectKey, s
 // setPending sets the Machine's Disruption condition Pending with msg, unless the disrupt
 // Operation approved the node meanwhile: from then on the Operation writes the condition.
 func setPending(ctx context.Context, c client.Client, key client.ObjectKey, msg string) (bool, error) {
-	return setDisruptionUnless(ctx, c, key, metav1.ConditionTrue, DisruptionPending, msg, func(old *metav1.Condition) bool {
+	return setDisruptionUnless(ctx, c, key, metav1.ConditionTrue, DisruptionPending, msg, func(_ *v1.Machine, old *metav1.Condition) bool {
 		return old != nil && old.Status == metav1.ConditionTrue && (old.Reason == DisruptionApproved || old.Reason == DisruptionReturning)
 	})
 }
 
-// setDisruptionUnless is setDisruption, which leaves alone a condition keep reports true for.
-func setDisruptionUnless(ctx context.Context, c client.Client, key client.ObjectKey, status metav1.ConditionStatus, reason, msg string, keep func(*metav1.Condition) bool) (bool, error) {
+// endDisruption sets the Machine's Disruption condition False with reason and msg at the end of
+// the disrupt Operation op, unless the condition is True while another disrupt Operation of the
+// Machine's cluster holds it: one that started and has not ended. The end of an older Operation
+// never overwrites the hold of a newer one; one that ended or never started holds nothing. The
+// Operations are read past the cache after the Machine, whose write conflicts if another
+// Operation wrote it since.
+func endDisruption(ctx context.Context, c client.Client, reader client.Reader, key client.ObjectKey, op, reason, msg string) (bool, error) {
+	var listErr error
+	changed, err := setDisruptionUnless(ctx, c, key, metav1.ConditionFalse, reason, msg, func(m *v1.Machine, old *metav1.Condition) bool {
+		if old == nil || old.Status != metav1.ConditionTrue {
+			return false
+		}
+		var list v1.OperationList
+		if listErr = reader.List(ctx, &list, client.InNamespace(key.Namespace)); listErr != nil {
+			return true
+		}
+		return slices.ContainsFunc(list.Items, func(o v1.Operation) bool {
+			ended := o.Status.Phase == v1.OperationSucceeded || o.Status.Phase == v1.OperationFailed || o.DeletionTimestamp != nil
+			return o.Name != op && o.Spec.Disrupt != nil && o.Spec.Disrupt.Name == key.Name &&
+				o.Spec.ClusterRef.Name == m.Spec.ClusterRef.Name && o.Status.Started != nil && !ended
+		})
+	})
+	return changed, errors.Join(err, listErr)
+}
+
+// setDisruptionUnless is setDisruption, which leaves alone a Machine and condition keep reports
+// true for.
+func setDisruptionUnless(ctx context.Context, c client.Client, key client.ObjectKey, status metav1.ConditionStatus, reason, msg string, keep func(*v1.Machine, *metav1.Condition) bool) (bool, error) {
 	changed := false
 	err := setMachineStatus(ctx, c, key, func(m *v1.Machine) {
 		old := meta.FindStatusCondition(m.Status.Conditions, api.ConditionDisruption)
-		if changed = old == nil || old.Status != status || old.Reason != reason || old.Message != msg; !changed || keep != nil && keep(old) {
+		if changed = old == nil || old.Status != status || old.Reason != reason || old.Message != msg; !changed || keep != nil && keep(m, old) {
 			changed = false
 			return
 		}
@@ -148,8 +175,8 @@ func (r *MachineReconciler) disruption(ctx context.Context, m *v1.Machine) (ctrl
 }
 
 // disruptionFinished ends the Machine's Disruption condition with the outcome of its succeeded
-// Operation op while the condition is still True: the Operation records its outcome before it
-// writes the Machine, and a controller that stopped between the two left the Machine behind.
+// Operation op while the condition is still True: an Operation whose write of the Machine failed,
+// or a controller that stopped before it, left the Machine behind.
 func (r *MachineReconciler) disruptionFinished(ctx context.Context, m *v1.Machine, cond *metav1.Condition, op *v1.Operation) error {
 	if cond == nil || cond.Status != metav1.ConditionTrue {
 		return nil
@@ -158,7 +185,7 @@ func (r *MachineReconciler) disruptionFinished(ctx context.Context, m *v1.Machin
 	if c := meta.FindStatusCondition(op.Status.Conditions, v1.ConditionProgressing); c != nil && (c.Reason == ops.ReasonDone || c.Reason == ops.ReasonCancelled) {
 		reason, msg = c.Reason, cmp.Or(c.Message, msg)
 	}
-	changed, err := setDisruption(ctx, r.Client, client.ObjectKeyFromObject(m), metav1.ConditionFalse, reason, msg)
+	changed, err := endDisruption(ctx, r.Client, r.SecretReader, client.ObjectKeyFromObject(m), op.Name, reason, msg)
 	if changed && err == nil {
 		r.Recorder.Eventf(m, op, corev1.EventTypeNormal, "Disruption"+reason, "Disrupt", "%s", msg)
 	}
@@ -453,9 +480,9 @@ func (o operationDisruption) UpdateDisruption(ctx context.Context, change func(*
 
 // disruptionEnded writes the end of a disrupt Operation that succeeded into its Machine: the
 // Disruption condition False with the outcome's reason, Done or Cancelled, and its event.
-func disruptionEnded(ctx context.Context, c client.Client, recorder events.EventRecorder, op *v1.Operation, out ops.Outcome) error {
+func disruptionEnded(ctx context.Context, c client.Client, reader client.Reader, recorder events.EventRecorder, op *v1.Operation, out ops.Outcome) error {
 	key := client.ObjectKey{Namespace: op.Namespace, Name: op.Spec.Disrupt.Name}
-	if _, err := setDisruption(ctx, c, key, metav1.ConditionFalse, out.Reason, out.Message); err != nil {
+	if changed, err := endDisruption(ctx, c, reader, key, op.Name, out.Reason, out.Message); err != nil || !changed {
 		return err
 	}
 	var m v1.Machine

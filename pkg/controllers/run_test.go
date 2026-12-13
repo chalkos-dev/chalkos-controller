@@ -28,8 +28,8 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
 )
 
-// leaseFree checks that no one holds the Lease of the cluster. A job writes its result before it
-// releases the Lease, so a test that waited for the result polls the Lease too.
+// leaseFree checks that no one holds the Lease of the cluster. The engine writes a run's end into
+// status.run before the run releases the Lease, so a test that waited for that end polls the Lease.
 func leaseFree(t *testing.T, ns, cluster string) func() error {
 	return func() error {
 		var lease coordinationv1.Lease

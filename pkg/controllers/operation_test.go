@@ -1,16 +1,22 @@
 package controllers_test
 
 import (
+	"context"
 	"fmt"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/chalkos-dev/chalkos/pkg/clustersecrets"
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
@@ -18,6 +24,7 @@ import (
 	enginekube "github.com/chalkos-dev/chalkos/pkg/sdk/engine/kube"
 	secretsourcekube "github.com/chalkos-dev/chalkos/pkg/sdk/secretsource/kube"
 
+	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
 	"github.com/chalkos-dev/chalkos-controller/pkg/controllers"
 	"github.com/chalkos-dev/chalkos-controller/pkg/node/nodetest"
 	"github.com/chalkos-dev/chalkos-controller/pkg/ops"
@@ -83,6 +90,119 @@ func storeOf(t *testing.T, ns string) clustersecrets.Secrets {
 	return st.Secrets
 }
 
+// leaseAtEnd holds, for each Operation ns/name, who held its cluster's Lease when the OpRunner
+// first wrote it Succeeded or Failed: "" for no one.
+var leaseAtEnd sync.Map
+
+// released is what an Operation and its Machine showed when its job released the cluster's
+// Lease: the Operation's material versions and, for a disrupt Operation, the reason of the
+// Machine's Disruption condition.
+type released struct {
+	materials  []v1.MaterialVersion
+	disruption string
+}
+
+// atRelease holds, for each Operation ns/name, what it showed each time its job released the
+// cluster's Lease.
+var atRelease = struct {
+	sync.Mutex
+	m map[string][]released
+}{m: map[string][]released{}}
+
+// endsWatched is the OpRunner's client: its status writes fill leaseAtEnd, and its releases of
+// a Lease atRelease.
+type endsWatched struct{ client.Client }
+
+func (c endsWatched) Status() client.SubResourceWriter {
+	return statusWatched{SubResourceWriter: c.Client.Status()}
+}
+
+// Update reads, before an Operation's job releases the cluster's Lease, what the Operation and
+// its Machine show.
+func (c endsWatched) Update(ctx context.Context, obj client.Object, opts ...client.UpdateOption) error {
+	if l, ok := obj.(*coordinationv1.Lease); ok && l.Spec.HolderIdentity == nil {
+		var held coordinationv1.Lease
+		if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(l), &held); err != nil {
+			return err
+		}
+		prefix := runs.ExecutorPrefix + "test/"
+		if name, ok := strings.CutPrefix(ptr.Deref(held.Spec.HolderIdentity, ""), prefix); ok {
+			name, _, _ = strings.Cut(name, "#")
+			var o v1.Operation
+			if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: l.Namespace, Name: name}, &o); err != nil {
+				return err
+			}
+			r := released{materials: o.Status.Materials}
+			if o.Spec.Disrupt != nil {
+				var m v1.Machine
+				if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: l.Namespace, Name: o.Spec.Disrupt.Name}, &m); err != nil {
+					return err
+				}
+				if c := meta.FindStatusCondition(m.Status.Conditions, api.ConditionDisruption); c != nil {
+					r.disruption = c.Reason
+				}
+			}
+			atRelease.Lock()
+			atRelease.m[l.Namespace+"/"+name] = append(atRelease.m[l.Namespace+"/"+name], r)
+			atRelease.Unlock()
+		}
+	}
+	return c.Client.Update(ctx, obj, opts...)
+}
+
+type statusWatched struct{ client.SubResourceWriter }
+
+// Patch reads the Lease before the end it writes becomes visible.
+func (s statusWatched) Patch(ctx context.Context, obj client.Object, patch client.Patch, opts ...client.SubResourcePatchOption) error {
+	if o, ok := obj.(*v1.Operation); ok && (o.Status.Phase == v1.OperationSucceeded || o.Status.Phase == v1.OperationFailed) {
+		var lease coordinationv1.Lease
+		err := k8sClient.Get(ctx, client.ObjectKey{Namespace: o.Namespace, Name: enginekube.LeaseName(o.Spec.ClusterRef.Name)}, &lease)
+		if err := client.IgnoreNotFound(err); err != nil {
+			return err
+		}
+		leaseAtEnd.LoadOrStore(o.Namespace+"/"+o.Name, ptr.Deref(lease.Spec.HolderIdentity, ""))
+	}
+	return s.SubResourceWriter.Patch(ctx, obj, patch, opts...)
+}
+
+// releasedWith checks that the Operation name's job first released the cluster's Lease with its
+// status showing materials: a rotation that takes the Lease next finds what the job issued.
+func releasedWith(t *testing.T, ns, name string, materials []v1.MaterialVersion) {
+	t.Helper()
+	got := releases(ns, name)
+	if len(got) == 0 || !equality.Semantic.DeepEqual(got[0].materials, materials) {
+		t.Fatalf("the materials of %s at each release: %+v, want %+v first", name, got, materials)
+	}
+}
+
+// releasedDisruption checks that the Machine of the disrupt Operation name showed the reason of
+// its Disruption condition each time a job of it released the cluster's Lease: a disrupt Operation that
+// takes the Lease next approves after this one ended.
+func releasedDisruption(t *testing.T, ns, name, reason string) {
+	t.Helper()
+	got := releases(ns, name)
+	if len(got) == 0 || slices.ContainsFunc(got, func(r released) bool { return r.disruption != reason }) {
+		t.Fatalf("%s's releases of the Lease: %+v, want each with the Machine %s", name, got, reason)
+	}
+}
+
+// releases is what the Operation ns/name showed at each release of the cluster's Lease.
+func releases(ns, name string) []released {
+	atRelease.Lock()
+	defer atRelease.Unlock()
+	return slices.Clone(atRelease.m[ns+"/"+name])
+}
+
+// freedBeforeEnd checks that no one held the cluster's Lease when the Operation name ended: one
+// that ended is done with the Lease, as chalkctl --here and cluster export expect.
+func freedBeforeEnd(t *testing.T, ns, name string) {
+	t.Helper()
+	holder, ok := leaseAtEnd.Load(ns + "/" + name)
+	if !ok || holder != "" {
+		t.Fatalf("the Lease when %s ended: held by %q (recorded %t)", name, holder, ok)
+	}
+}
+
 // holdLease has chalkctl/alice hold the cluster's Lease for an hour; the returned func frees it.
 func holdLease(t *testing.T, ns, cluster string) func() {
 	t.Helper()
@@ -146,6 +266,7 @@ func TestRevokeThroughAnOperation(t *testing.T) {
 	restingCluster(t, ns)
 	create(t, ns, op(ns, "revoke-n9", v1.OperationSpec{ClusterRef: onC, Revoke: &v1.RevokeOperation{Name: "n9", Reason: "test"}}))
 	eventually(t, phaseOf(t, ns, "revoke-n9", v1.OperationSucceeded, ops.ReasonSucceeded))
+	freedBeforeEnd(t, ns, "revoke-n9")
 	var o v1.Operation
 	if err := get(t, ns, "revoke-n9", &o); err != nil {
 		t.Fatal(err)
@@ -345,6 +466,8 @@ func TestStaleOutputsAreRefreshedAroundARotation(t *testing.T) {
 	if s := storeOf(t, ns); !issuedBy(t, ns, "cred", "credential", s.Materials["fixtureCA"].Current.Certificate) {
 		t.Fatal("the Secret does not hold a certificate of fixtureCA")
 	}
+	freedBeforeEnd(t, ns, "cred")
+	releasedWith(t, ns, "cred", first.Status.Materials)
 	create(t, ns, op(ns, "c-fixture", v1.OperationSpec{ClusterRef: onC, Rotate: &v1.RotateOperation{Target: "fixtureCA"}}))
 	eventually(t, phaseOf(t, ns, "c-fixture", v1.OperationSucceeded, ops.ReasonSucceeded))
 	eventually(t, func() error {

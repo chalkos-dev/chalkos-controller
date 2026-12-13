@@ -175,7 +175,7 @@ func fleetReconcilers(mgr ctrl.Manager, observe time.Duration) error {
 	if err := mgr.Add(jobs); err != nil {
 		return err
 	}
-	opRunner := &controllers.OpRunner{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: rec,
+	opRunner := &controllers.OpRunner{Client: endsWatched{mgr.GetClient()}, Reader: mgr.GetAPIReader(), Recorder: rec,
 		Executor: runs.ExecutorPrefix + "test", LeaseDuration: 10 * time.Second, Poll: 100 * time.Millisecond, Timeout: 20 * time.Second}
 	opJobs := &runs.Manager[ops.Job]{Execute: opRunner.Execute}
 	if err := mgr.Add(opJobs); err != nil {
