@@ -34,10 +34,8 @@ rules:
   - create
   - delete
   - get
-  - list
   - patch
   - update
-  - watch
 - apiGroups:
   - fleet.chalkos.dev
   resources:

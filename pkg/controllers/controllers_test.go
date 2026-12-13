@@ -117,6 +117,7 @@ func start(ctx context.Context, cfg *rest.Config, done chan<- error) error {
 	newManager := func(c cache.Options) (ctrl.Manager, error) {
 		// Both managers run controllers of the same names.
 		return ctrl.NewManager(cfg, ctrl.Options{Scheme: scheme, Metrics: metricsserver.Options{BindAddress: "0"}, Cache: c,
+			Client:     controllers.ClientOptions(),
 			Controller: ctrlconfig.Controller{SkipNameValidation: ptr.To(true)}})
 	}
 	// ProvisionClasses have no namespace to select on.

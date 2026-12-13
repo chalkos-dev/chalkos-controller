@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/events"
@@ -31,10 +32,17 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
 )
 
-// +kubebuilder:rbac:groups=coordination.k8s.io,resources=leases,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=coordination.k8s.io,resources=leases,verbs=get;create;update;patch;delete
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=clusters/status;machines/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;update
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
+
+// ClientOptions are the options of the manager's client. It reads Leases past the cache: the
+// cluster's Lease is read only around a job, and a cache would watch every Lease in the
+// cluster, such as every node's, while Release could read a copy behind the Lease just taken.
+func ClientOptions() client.Options {
+	return client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&coordinationv1.Lease{}}}}
+}
 
 // Runner executes the jobs the Cluster reconciler starts: it takes the cluster's Lease and keeps
 // it while the job runs, builds the job's environment from the namespace, and runs it with
