@@ -76,11 +76,12 @@ func (r *MachinePoolReconciler) listing(ctx context.Context, o client.Object) []
 	return out
 }
 
-// Reconcile applies the pool's Machines and deletes those it no longer lists.
+// Reconcile applies the pool's Machines and deletes those it no longer lists. A deleted pool's
+// Machines go with it: the garbage collector deletes what it owns, and a pool it deletes in the
+// foreground, which waits for them, gets none of them back.
 func (r *MachinePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var pool v1.MachinePool
-	if err := r.Client.Get(ctx, req.NamespacedName, &pool); err != nil {
-		// A deleted pool's Machines go with it: the garbage collector deletes what it owns.
+	if err := r.Client.Get(ctx, req.NamespacedName, &pool); err != nil || !pool.DeletionTimestamp.IsZero() {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	var machines v1.MachineList

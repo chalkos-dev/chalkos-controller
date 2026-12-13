@@ -11,6 +11,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -301,8 +302,10 @@ type machineDisruption struct {
 	reader   client.Reader
 	recorder events.EventRecorder
 	op       client.ObjectKey
-	machine  client.ObjectKey
-	store    *ops.DisruptionStore
+	// opUID is the UID of the Operation op the job started with.
+	opUID   types.UID
+	machine client.ObjectKey
+	store   *ops.DisruptionStore
 }
 
 var _ ops.Disruption = (*machineDisruption)(nil)
@@ -317,7 +320,7 @@ func (d *machineDisruption) Requested(ctx context.Context) (string, error) {
 }
 
 func (d *machineDisruption) State(ctx context.Context) (approved, returned time.Time, err error) {
-	s, err := operationDisruption{client: d.client, reader: d.reader, key: d.op}.Disruption(ctx)
+	s, err := operationDisruption{client: d.client, reader: d.reader, key: d.op, uid: d.opUID}.Disruption(ctx)
 	if err != nil || s == nil {
 		return approved, returned, err
 	}
@@ -351,7 +354,7 @@ func (d *machineDisruption) Recover(ctx context.Context) (time.Time, error) {
 		return time.Time{}, nil
 	}
 	var approved time.Time
-	err := operationDisruption{client: d.client, reader: d.reader, key: d.op}.UpdateDisruption(ctx, func(s *v1.OperationDisruption) error {
+	err := operationDisruption{client: d.client, reader: d.reader, key: d.op, uid: d.opUID}.UpdateDisruption(ctx, func(s *v1.OperationDisruption) error {
 		if s.Approved == nil {
 			// To the second, as the status keeps it, so a later Recover returns the same time.
 			now := metav1.Now().Rfc3339Copy()
@@ -376,7 +379,7 @@ func (d *machineDisruption) mark(ctx context.Context, reason, event, msg string,
 	}
 	d.event(ctx, corev1.EventTypeNormal, event, msg)
 	now := metav1.Now()
-	return operationDisruption{client: d.client, reader: d.reader, key: d.op}.UpdateDisruption(ctx, func(s *v1.OperationDisruption) error {
+	return operationDisruption{client: d.client, reader: d.reader, key: d.op, uid: d.opUID}.UpdateDisruption(ctx, func(s *v1.OperationDisruption) error {
 		set(s, &now)
 		return nil
 	})
@@ -405,13 +408,27 @@ type operationDisruption struct {
 	client client.Client
 	reader client.Reader
 	key    client.ObjectKey
+	// uid is the UID of the Operation the job started with: one that replaced it since counts as
+	// gone, NotFound.
+	uid types.UID
+}
+
+// get reads the Operation of the job.
+func (o operationDisruption) get(ctx context.Context, op *v1.Operation) error {
+	if err := o.reader.Get(ctx, o.key, op); err != nil {
+		return err
+	}
+	if op.UID != o.uid {
+		return apierrors.NewNotFound(v1.GroupVersion.WithResource("operations").GroupResource(), o.key.Name)
+	}
+	return nil
 }
 
 var _ ops.DisruptionOp = operationDisruption{}
 
 func (o operationDisruption) Disruption(ctx context.Context) (*v1.OperationDisruption, error) {
 	var op v1.Operation
-	if err := o.reader.Get(ctx, o.key, &op); err != nil {
+	if err := o.get(ctx, &op); err != nil {
 		return nil, err
 	}
 	return op.Status.Disruption, nil
@@ -420,7 +437,7 @@ func (o operationDisruption) Disruption(ctx context.Context) (*v1.OperationDisru
 func (o operationDisruption) UpdateDisruption(ctx context.Context, change func(*v1.OperationDisruption) error) error {
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		var op v1.Operation
-		if err := o.reader.Get(ctx, o.key, &op); err != nil {
+		if err := o.get(ctx, &op); err != nil {
 			return err
 		}
 		before := op.DeepCopy()

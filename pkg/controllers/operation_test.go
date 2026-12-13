@@ -18,6 +18,7 @@ import (
 	enginekube "github.com/chalkos-dev/chalkos/pkg/sdk/engine/kube"
 	secretsourcekube "github.com/chalkos-dev/chalkos/pkg/sdk/secretsource/kube"
 
+	"github.com/chalkos-dev/chalkos-controller/pkg/controllers"
 	"github.com/chalkos-dev/chalkos-controller/pkg/node/nodetest"
 	"github.com/chalkos-dev/chalkos-controller/pkg/ops"
 	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
@@ -364,5 +365,39 @@ func TestStaleOutputsAreRefreshedAroundARotation(t *testing.T) {
 	}
 	for _, reason := range []string{"GuardWaiting", "GuardPassed"} {
 		eventually(t, func() error { return event(t, ns, "c-fixture", reason) })
+	}
+}
+
+// TestOperationStatusWritesBindTheUID writes a job's status to the Operation it started with
+// alone: one of the same name that replaced it counts as gone, and keeps its status.
+func TestOperationStatusWritesBindTheUID(t *testing.T) {
+	ns := namespace(t)
+	spec := v1.OperationSpec{ClusterRef: v1.LocalRef{Name: "nowhere"}, Revoke: &v1.RevokeOperation{Name: "w9"}}
+	create(t, ns, op(ns, "rev", spec))
+	eventually(t, phaseOf(t, ns, "rev", v1.OperationPending, ops.ReasonClusterUnknown))
+	var earlier v1.Operation
+	if err := get(t, ns, "rev", &earlier); err != nil {
+		t.Fatal(err)
+	}
+	if err := k8sClient.Delete(t.Context(), &earlier); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() error {
+		if err := get(t, ns, "rev", &v1.Operation{}); !apierrors.IsNotFound(err) {
+			return fmt.Errorf("rev stays: %v", err)
+		}
+		return nil
+	})
+	create(t, ns, op(ns, "rev", spec))
+	eventually(t, phaseOf(t, ns, "rev", v1.OperationPending, ops.ReasonClusterUnknown))
+	err := controllers.SetOperationStatus(t.Context(), k8sClient, &earlier, func(o *v1.Operation) {
+		o.Status.Phase, o.Status.Last = v1.OperationSucceeded, "the earlier job's"
+	})
+	if !apierrors.IsNotFound(err) {
+		t.Fatalf("the earlier job's write: %v", err)
+	}
+	var later v1.Operation
+	if err := get(t, ns, "rev", &later); err != nil || later.Status.Phase != v1.OperationPending || later.Status.Last != "" {
+		t.Fatalf("the later Operation: phase %s, last %q: %v", later.Status.Phase, later.Status.Last, err)
 	}
 }

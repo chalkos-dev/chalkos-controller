@@ -24,5 +24,14 @@ func (x *Runner) Joined(c *v1.Cluster) func(ctx context.Context, node string) {
 
 // RecoverApproval exposes the Recover of the disrupt Operation op of the Machine m to the envtest.
 func RecoverApproval(ctx context.Context, c client.Client, op, m client.ObjectKey) (time.Time, error) {
-	return (&machineDisruption{client: c, reader: c, op: op, machine: m}).Recover(ctx)
+	var o v1.Operation
+	if err := c.Get(ctx, op, &o); err != nil {
+		return time.Time{}, err
+	}
+	return (&machineDisruption{client: c, reader: c, op: op, opUID: o.UID, machine: m}).Recover(ctx)
+}
+
+// SetOperationStatus exposes setOperationStatus to the envtest.
+func SetOperationStatus(ctx context.Context, c client.Client, op *v1.Operation, change func(*v1.Operation)) error {
+	return setOperationStatus(ctx, c, op, change)
 }
