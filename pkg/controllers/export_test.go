@@ -35,3 +35,8 @@ func RecoverApproval(ctx context.Context, c client.Client, op, m client.ObjectKe
 func SetOperationStatus(ctx context.Context, c client.Client, op *v1.Operation, change func(*v1.Operation)) error {
 	return setOperationStatus(ctx, c, op, change)
 }
+
+// HoldForRemoval exposes holdForRemoval to the envtest.
+func HoldForRemoval(ctx context.Context, c client.Client, m *v1.Machine) error {
+	return holdForRemoval(ctx, c, c, m)
+}

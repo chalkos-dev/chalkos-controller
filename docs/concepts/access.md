@@ -80,6 +80,7 @@ $ kubectl --as carol create -f site-retire-node7.yaml
 Error from server (Forbidden): error when creating "site-retire-node7.yaml": operations.fleet.chalkos.dev "site-retire-node7" is forbidden: ValidatingAdmissionPolicy 'operations.fleet.chalkos.dev' with binding 'operations.fleet.chalkos.dev' denied request: user carol may not create operations/core.retire in namespace chalkos
 ```
 
-The controller's ClusterRole in `config/rbac/` grants `operations/core.remove` and
-`operations/core.disrupt`, for the removals and disruptions it creates. Without the policy,
+The controller's ClusterRole in `config/rbac/` grants `operations/core.remove`,
+`operations/core.retire` and `operations/core.disrupt`, for the removals, retirements and
+disruptions it creates. Without the policy,
 nothing checks the kind.

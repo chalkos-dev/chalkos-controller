@@ -297,8 +297,9 @@ Error from server (NotFound): machines.fleet.chalkos.dev "node4" not found
 ```
 
 The controller puts the finalizer `fleet.chalkos.dev/remove` on every Machine whose node is
-installed. When such a Machine is deleted, the finalizer holds it, its phase turns `Removing`, and
-the controller creates the Operation `<machine>-remove`:
+installed, and on a Machine it installs before it sends the install, which gives the node a
+certificate of its name. When such a Machine is deleted, the finalizer holds it, its phase turns
+`Removing`, and the controller creates the Operation `<machine>-remove`:
 
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1
@@ -320,12 +321,18 @@ The Machine stays a node of its cluster until the finalizer goes, so the remove 
 node and its role, as it does with chalkctl, which removes a node before its document goes. The
 remove phase runs under an ID of the Operation, so chalkd repeats no action of it that already
 answered. Once the Operation succeeds, the controller drops the finalizer and the Machine goes. A
-Machine whose node was never installed holds no certificate and goes at once. The Operation
+Machine whose node never got an install holds no certificate and goes at once. The Operation
 carries the Machine's UID in the label `fleet.chalkos.dev/machine-uid`. An ended `<machine>-remove`
 of an earlier Machine of the same name, as one of another Cluster, removed nothing of this
 Machine: the controller deletes it and creates its own. It deletes no other Operation of that
 name, such as one that has not ended or one that is not a remove or retire it made for a
 Machine; the Machine waits with the reason `RemoveNameTaken` until the name is free.
+
+A Machine deleted after its install was sent, but before the controller read its node as
+installed, as while the node reboots into the install, gets a `revoke` Operation with
+`retire: true` as its `<machine>-remove` instead. It retires the name without the remove phase,
+since the node never ran in the cluster. Its disk may hold a certificate of the name, which the
+retired name makes worthless.
 
 The Machine's `Ready` condition says why it waits, with the reason `StillListed`, `Removing`,
 `RemoveFailed` or `RemoveNameTaken`; [Conditions](../reference/conditions.md#machine-ready)
