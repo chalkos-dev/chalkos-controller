@@ -28,6 +28,21 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
 )
 
+// leaseFree checks that no one holds the Lease of the cluster. A job writes its result before it
+// releases the Lease, so a test that waited for the result polls the Lease too.
+func leaseFree(t *testing.T, ns, cluster string) func() error {
+	return func() error {
+		var lease coordinationv1.Lease
+		if err := get(t, ns, enginekube.LeaseName(cluster), &lease); err != nil {
+			return err
+		}
+		if lease.Spec.HolderIdentity != nil {
+			return fmt.Errorf("held: %+v", lease.Spec)
+		}
+		return nil
+	}
+}
+
 // runOf checks the Cluster c's status.run.
 func runOf(t *testing.T, ns string, check func(run *v1.ClusterRun) error) func() error {
 	return func() error {
@@ -134,10 +149,7 @@ func TestAConfigDriftIsDelivered(t *testing.T) {
 		})
 	})
 	eventually(t, progressing(t, ns, metav1.ConditionFalse, runs.ReasonUpToDate, ""))
-	var lease coordinationv1.Lease
-	if err := get(t, ns, enginekube.LeaseName("c"), &lease); err != nil || lease.Spec.HolderIdentity != nil {
-		t.Errorf("the Lease after the run: %+v, %v", lease.Spec, err)
-	}
+	eventually(t, leaseFree(t, ns, "c"))
 	eventually(t, func() error { return event(t, ns, "c", "RunStarted") })
 	eventually(t, func() error { return event(t, ns, "c", "RunSucceeded") })
 }

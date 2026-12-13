@@ -6,14 +6,12 @@ import (
 	"testing"
 	"time"
 
-	coordinationv1 "k8s.io/api/coordination/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
-	enginekube "github.com/chalkos-dev/chalkos/pkg/sdk/engine/kube"
 
 	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
 	"github.com/chalkos-dev/chalkos-controller/pkg/controllers"
@@ -320,10 +318,7 @@ func TestDisruptAMachineEndToEnd(t *testing.T) {
 	if err := get(t, ns, "c", &cl); err != nil || cl.Status.Run == nil || cl.Status.Run.Fence != o.Status.Fence {
 		t.Fatalf("the cluster's record: %+v, %v; the Operation took %s", cl.Status.Run, err, o.Status.Fence)
 	}
-	var lease coordinationv1.Lease
-	if err := get(t, ns, enginekube.LeaseName("c"), &lease); err != nil || lease.Spec.HolderIdentity != nil {
-		t.Fatalf("Lease %+v, %v", lease.Spec, err)
-	}
+	eventually(t, leaseFree(t, ns, "c"))
 	for _, reason := range []string{"DisruptionRequested", "DisruptionApproved", "DisruptionReturned", "DisruptionDone"} {
 		eventually(t, func() error { return event(t, ns, "n1", reason) })
 	}
