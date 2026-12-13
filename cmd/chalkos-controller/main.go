@@ -29,7 +29,7 @@ import (
 )
 
 // Leader election takes a Lease and records events.
-// +kubebuilder:rbac:groups=coordination.k8s.io,resources=leases,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=coordination.k8s.io,resources=leases,verbs=get;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
 
 // version is the release, which the Nix build sets with -X main.version.
@@ -106,6 +106,7 @@ func run(args []string, out io.Writer) error {
 		HealthProbeBindAddress: probeAddr,
 		LeaderElection:         leaderElect,
 		LeaderElectionID:       "chalkos-controller.fleet.chalkos.dev",
+		Client:                 controllers.ClientOptions(),
 	})
 	if err != nil {
 		return fmt.Errorf("create the manager: %w", err)

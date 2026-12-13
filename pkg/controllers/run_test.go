@@ -14,7 +14,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/utils/ptr"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 	"github.com/chalkos-dev/chalkos/pkg/sdk/engine"
@@ -25,6 +27,21 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/node/nodetest"
 	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
 )
+
+// leaseFree checks that no one holds the Lease of the cluster. The engine writes a run's end into
+// status.run before the run releases the Lease, so a test that waited for that end polls the Lease.
+func leaseFree(t *testing.T, ns, cluster string) func() error {
+	return func() error {
+		var lease coordinationv1.Lease
+		if err := get(t, ns, enginekube.LeaseName(cluster), &lease); err != nil {
+			return err
+		}
+		if lease.Spec.HolderIdentity != nil {
+			return fmt.Errorf("held: %+v", lease.Spec)
+		}
+		return nil
+	}
+}
 
 // runOf checks the Cluster c's status.run.
 func runOf(t *testing.T, ns string, check func(run *v1.ClusterRun) error) func() error {
@@ -132,10 +149,7 @@ func TestAConfigDriftIsDelivered(t *testing.T) {
 		})
 	})
 	eventually(t, progressing(t, ns, metav1.ConditionFalse, runs.ReasonUpToDate, ""))
-	var lease coordinationv1.Lease
-	if err := get(t, ns, enginekube.LeaseName("c"), &lease); err != nil || lease.Spec.HolderIdentity != nil {
-		t.Errorf("the Lease after the run: %+v, %v", lease.Spec, err)
-	}
+	eventually(t, leaseFree(t, ns, "c"))
 	eventually(t, func() error { return event(t, ns, "c", "RunStarted") })
 	eventually(t, func() error { return event(t, ns, "c", "RunSucceeded") })
 }
@@ -222,6 +236,23 @@ func TestALeaseHeldElsewhereWaits(t *testing.T) {
 		}
 		return nil
 	}))
+}
+
+// The manager's client reads Leases past its cache: a cache would watch every Lease in the
+// cluster, such as every node's, and Release would read a copy that can lag behind the Lease
+// Acquire just took. The manager here is never started, so only a read past its cache succeeds.
+func TestLeasesAreReadPastTheCache(t *testing.T) {
+	ns := namespace(t)
+	create(t, ns, &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: enginekube.LeaseName("c")}})
+	mgr, err := ctrl.NewManager(testEnv.Config, ctrl.Options{Scheme: k8sClient.Scheme(),
+		Metrics: metricsserver.Options{BindAddress: "0"}, Client: controllers.ClientOptions()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lease coordinationv1.Lease
+	if err := mgr.GetClient().Get(t.Context(), client.ObjectKey{Namespace: ns, Name: enginekube.LeaseName("c")}, &lease); err != nil {
+		t.Fatalf("read the Lease: %v", err)
+	}
 }
 
 // A run the controller left unfinished, as when its pod died, is resumed from status.run under

@@ -78,7 +78,7 @@ alice-kubeconfig           site      run k8s/kubeconfig on site   Succeeded   Fa
 | Phase | Meaning |
 |---|---|
 | `Pending` | It waits to start: for the cluster's Lease, for an older Operation of the cluster, for a rotation the store records to end, or for its paused cluster to be unpaused. |
-| `Running` | It holds the cluster's Lease and acts on the cluster's nodes. |
+| `Running` | It holds the cluster's Lease and acts on the cluster's nodes. The job releases the Lease before it writes the end, so `Running` can outlast the hold for a moment; the Lease's holder says who acts on the cluster. |
 | `Paused` | It holds nothing: a rotation waits at its finish guards, or a failed attempt waits to be tried again. On a paused cluster it stays `Paused` until the cluster is unpaused. |
 | `Succeeded` | It is done. A flavor operation's outputs may still be refreshed. |
 | `Failed` | It was refused, as a rotation of a target the cluster's images do not declare, and is not tried again. |

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/events"
@@ -31,10 +32,17 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
 )
 
-// +kubebuilder:rbac:groups=coordination.k8s.io,resources=leases,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=coordination.k8s.io,resources=leases,verbs=get;create;update;patch;delete
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=clusters/status;machines/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;update
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
+
+// ClientOptions are the options of the manager's client. It reads Leases past the cache: the
+// cluster's Lease is read only around a job, and a cache would watch every Lease in the
+// cluster, such as every node's, while Release could read a copy behind the Lease just taken.
+func ClientOptions() client.Options {
+	return client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&coordinationv1.Lease{}}}}
+}
 
 // Runner executes the jobs the Cluster reconciler starts: it takes the cluster's Lease and keeps
 // it while the job runs, builds the job's environment from the namespace, and runs it with
@@ -88,13 +96,8 @@ func (x *Runner) Execute(ctx context.Context, key client.ObjectKey, job runs.Job
 	} else if err != nil {
 		return &notStarted{err: err, msg: err.Error(), generation: job.Generation}
 	}
-	ctx, keep := lease.Keep(ctx)
-	defer func() {
-		keep()
-		if err := lease.Release(ctx); err != nil {
-			log.Error(err, "release the cluster's Lease")
-		}
-	}()
+	ctx, free := keepLease(ctx, lease, log)
+	defer free()
 	// saved is set once the run's record is saved: a job that ends without one failed to start.
 	var saved atomic.Bool
 	env, redact, err := x.env(ctx, &c, job, lease, &saved, log)
@@ -123,12 +126,29 @@ func (x *Runner) Execute(ctx context.Context, key client.ObjectKey, job runs.Job
 		x.Recorder.Eventf(&c, nil, corev1.EventTypeNormal, "RunStarted", "Run", "%s of %d nodes", job.Kind, len(job.Nodes))
 	}
 	rec, err := runs.Execute(ctx, env, job)
+	free()
 	err = ops.DisruptionHint(err)
 	x.ended(&c, job, rec, err, redact)
 	if err != nil && !saved.Load() {
 		return &notStarted{err: err, msg: redact(err.Error()), generation: job.Generation}
 	}
 	return err
+}
+
+// keepLease renews the Lease the job took until free is called, which releases it. A job frees
+// it before it records its end, so that whoever sees the end finds the Lease free; its deferred
+// call does nothing then. A release that fails is logged, and the Lease lapses on its own.
+func keepLease(ctx context.Context, lease *enginekube.Lease, log logr.Logger) (context.Context, func()) {
+	ctx, keep := lease.Keep(ctx)
+	var once sync.Once
+	return ctx, func() {
+		once.Do(func() {
+			keep()
+			if err := lease.Release(ctx); err != nil {
+				log.Error(err, "release the cluster's Lease")
+			}
+		})
+	}
 }
 
 // ended records the end of the job's run as an Event of the Cluster, redacted.

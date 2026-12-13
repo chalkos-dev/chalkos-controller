@@ -92,20 +92,16 @@ func (x *OpRunner) Execute(ctx context.Context, key client.ObjectKey, job ops.Jo
 	} else if err != nil {
 		return x.ended(ctx, &op, ops.Outcome{}, err, none)
 	}
-	ctx, keep := lease.Keep(ctx)
-	defer func() {
-		keep()
-		if err := lease.Release(ctx); err != nil {
-			log.Error(err, "release the cluster's Lease")
-		}
-	}()
+	ctx, free := keepLease(ctx, lease, log)
+	defer free()
 	ce, err := loadCluster(ctx, x.Client, x.Reader, &c)
 	if err != nil {
+		free()
 		return x.ended(ctx, &op, ops.Outcome{}, err, ce.redact)
 	}
 	env := x.env(ctx, &op, &c, ce, executor, lease, log)
 	if job.Refresh {
-		return x.refresh(ctx, &op, env, job, ce.redact)
+		return x.refresh(ctx, &op, env, job, free, ce.redact)
 	}
 	if err := setOperationStatus(ctx, x.Client, &op, func(o *v1.Operation) {
 		o.Status.Phase, o.Status.Executor = v1.OperationRunning, executor
@@ -119,6 +115,9 @@ func (x *OpRunner) Execute(ctx context.Context, key client.ObjectKey, job ops.Jo
 	}
 	x.Recorder.Eventf(&op, nil, corev1.EventTypeNormal, "OperationStarted", "Operation", "%s: took the cluster's Lease", ops.Describe(op.Spec))
 	out, err := ops.Execute(ctx, env, job)
+	if x.publish(ctx, &op, out, err, nil, ce.redact, log) {
+		free()
+	}
 	return x.ended(ctx, &op, out, err, ce.redact)
 }
 
@@ -194,9 +193,6 @@ func (x *OpRunner) ended(ctx context.Context, op *v1.Operation, out ops.Outcome,
 	if apierrors.IsNotFound(serr) {
 		return nil
 	}
-	if op.Spec.Disrupt != nil && phase == v1.OperationSucceeded && serr == nil {
-		serr = disruptionEnded(ctx, x.Client, x.Recorder, op, out)
-	}
 	x.Recorder.Eventf(op, nil, eventType, eventReason, "Operation", "%s: %s", ops.Describe(op.Spec), msg)
 	if len(waiting) > 0 {
 		x.Recorder.Eventf(op, nil, corev1.EventTypeNormal, "GuardWaiting", "Operation", "the finish waits for %s", strs.And(waiting))
@@ -210,19 +206,47 @@ func (x *OpRunner) ended(ctx context.Context, op *v1.Operation, out ops.Outcome,
 	return serr
 }
 
+// publish writes what the job's outcome records while the job still holds the Lease: into the
+// Operation's status, its material versions among them, so a rotation that takes the Lease next
+// finds the outputs the job issued; and, for a disrupt Operation that succeeded, into its Machine,
+// so a disrupt Operation that takes the Lease next approves after the end of this one. A refresh
+// that succeeded passes refreshed, its refresh time, which the same write records with the retry
+// record cleared, so the new versions never stand beside the old refresh time. The end follows
+// once the Lease is free. It reports whether the writes went through; if not, the job keeps the
+// Lease until the end is written, and the Machine reconciler ends the Machine's condition after it.
+func (x *OpRunner) publish(ctx context.Context, op *v1.Operation, out ops.Outcome, jobErr error, refreshed *metav1.Time, redact func(string) string, log logr.Logger) bool {
+	ctx = context.WithoutCancel(ctx)
+	err := setOperationStatus(ctx, x.Client, op, func(o *v1.Operation) {
+		outcomeInto(o, out, redact)
+		if refreshed != nil {
+			o.Status.Retry, o.Status.Refreshed = nil, refreshed
+		}
+	})
+	if err == nil && op.Spec.Disrupt != nil && jobErr == nil && out.Phase == v1.OperationSucceeded {
+		err = disruptionEnded(ctx, x.Client, x.Reader, x.Recorder, op, out)
+	}
+	if client.IgnoreNotFound(err) != nil {
+		log.Error(err, "record the Operation's outcome")
+	}
+	return err == nil
+}
+
 // refresh runs a succeeded run Operation's operation again for its stale outputs. Stale is
 // Refreshing while it runs. On success the status takes the new versions, expiry and refresh time,
 // and Stale turns Current; a failure leaves Stale RefreshFailed with a retry record, and an
 // operation the cluster's images can no longer run NotRefreshable. The phase stays Succeeded.
-func (x *OpRunner) refresh(ctx context.Context, op *v1.Operation, env *ops.Env, job ops.Job, redact func(string) string) error {
+func (x *OpRunner) refresh(ctx context.Context, op *v1.Operation, env *ops.Env, job ops.Job, free func(), redact func(string) string) error {
 	if err := setOperationStatus(ctx, x.Client, op, func(o *v1.Operation) {
 		setStale(o, metav1.ConditionTrue, ops.ReasonRefreshing, "the controller runs "+o.Spec.Run.Operation+" again under the cluster's Lease")
 	}); err != nil {
 		return client.IgnoreNotFound(err)
 	}
 	out, err := ops.Execute(ctx, env, job)
-	ctx = context.WithoutCancel(ctx)
 	now := metav1.Now()
+	if err != nil || x.publish(ctx, op, out, nil, &now, redact, ctrl.LoggerFrom(ctx)) {
+		free()
+	}
+	ctx = context.WithoutCancel(ctx)
 	_, notRefreshable := errors.AsType[*ops.NotRefreshable](err)
 	serr := setOperationStatus(ctx, x.Client, op, func(o *v1.Operation) {
 		switch {

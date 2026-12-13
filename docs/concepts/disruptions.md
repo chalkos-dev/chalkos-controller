@@ -342,9 +342,11 @@ until the controller is back and the replacement has joined. An approved disrupt
 approved, and its Operation resumes from its record: a node held before the restart is not held
 again, and a node handed over waits for the same request to clear.
 
-The controller writes an approval to the Machine before the Operation records it, and an
-Operation's success before the Machine's `Done`. A controller that stops between the two writes
-leaves them apart, and the next one joins them up again. A resumed Operation that finds its node
+The controller writes an approval to the Machine before the Operation records it, and the
+Machine's `Done` before the Operation's success, while the Operation still holds the cluster's
+Lease. A controller that stops between the two writes leaves them apart, and the next one joins
+them up again. An Operation's end leaves the Machine alone while another disrupt Operation of
+the Machine's cluster started and has not ended. A resumed Operation that finds its node
 held and the Machine `Approved` or `Returning` takes the approval as given, even when the request
 cleared meanwhile, and waits for the node to come back. The Machine reconciler ends a Machine still
 `True` from its succeeded Operation, with the Operation's reason and message.
