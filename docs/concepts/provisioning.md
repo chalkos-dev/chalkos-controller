@@ -257,6 +257,24 @@ and recording it.
     To start over instead, delete the Provision, then the objects it reports as `Conflict`, and
     create it again.
 
+### Drift
+
+The controller applies a class's objects with server-side apply, as the field manager
+`fleet.chalkos.dev/provision/<name>`, and owns the fields the class renders. On each pass it compares
+those fields with the live object and applies the object again when one is missing or holds another
+value, whether or not the object's generation changed. A label someone removed, or a ConfigMap's
+data edited in place, comes back on the next pass. Fields other managers set, defaults the API
+server adds, and status stay as they are, and a change of them writes nothing. The API server drops
+some fields when they are empty, such as `false` or `0`, so a missing field counts as applied when
+the class renders it empty. A label, an annotation, or an entry of a ConfigMap's or a Secret's data
+counts as missing whatever its value: one someone removed comes back even when it is `""`.
+
+A change of a Machine or an Endpoint evaluates its Provision at once, through the label the object
+had before the change. Other objects are compared on the next pass: within 10 seconds while the
+Provision is not `Ready`, and after `--provision-resync` once it is. A field that the API server
+stores in another form than the class renders it, such as a quantity `1024Mi` that it keeps as `1Gi`,
+is applied again on every pass. Such an apply changes nothing.
+
 ## How to write a class
 
 A class is YAML in the same shape as the example classes, which are a starting point. To adapt an

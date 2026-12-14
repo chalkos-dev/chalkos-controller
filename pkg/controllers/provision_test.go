@@ -347,6 +347,19 @@ func TestProvisionOfAnEndpoint(t *testing.T) {
 		}
 		return ready(p.Status.Conditions, metav1.ConditionTrue, controllers.ReasonProvisioned, "")
 	})
+	// The Provision is Ready and resyncs only after an hour: removing its label from the
+	// Endpoint, which changes no generation, still evaluates it, and the label comes back.
+	update(t, ns, "c-api", &v1.Endpoint{}, func(e *v1.Endpoint) { delete(e.Labels, api.LabelProvision) })
+	eventually(t, func() error {
+		var e v1.Endpoint
+		if err := get(t, ns, "c-api", &e); err != nil {
+			return err
+		}
+		if e.Labels[api.LabelProvision] != "c-api" {
+			return fmt.Errorf("labels %v", e.Labels)
+		}
+		return nil
+	})
 	eventually(t, func() error {
 		return desired(t, ns, "n1", version(t, endpointDoc, secretDoc("a"), secretDoc("c")), controllers.ReasonNotObserved, "")
 	})

@@ -1,6 +1,7 @@
 package provision
 
 import (
+	"maps"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -10,8 +11,6 @@ import (
 
 	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
 )
-
-var configMapGK = schema.GroupKind{Kind: "ConfigMap"}
 
 // liveObject is a live object of the kind with the uid, generation and labels.
 func liveObject(gk schema.GroupKind, uid types.UID, generation int64, labels map[string]string) *unstructured.Unstructured {
@@ -93,6 +92,62 @@ func TestDecideApply(t *testing.T) {
 			got := decideApply(workers, rendered{gk: tc.gk, hash: tc.hash}, tc.prev, tc.live)
 			if got != tc.want {
 				t.Errorf("decision = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+// Drift is a field the Provision applies that the live object lacks or holds otherwise, whether
+// or not the generation changed. Fields only the live object has, such as another manager's,
+// defaults and status, are not drift. The API server may drop a struct's empty field, such as
+// spec's here, but keeps every entry of a map, such as a label or a ConfigMap's data, whatever its
+// value: a missing entry is drift even when empty.
+func TestDecideApplyDrift(t *testing.T) {
+	entry := &api.ProvisionObject{Kind: "ConfigMap", Name: "a", UID: "u1", Hash: "h1", Generation: 1}
+	labels := map[string]string{api.LabelProvision: "workers", "pool": "w", "blank": ""}
+	rendered := rendered{gk: configMapGK, hash: "h1", object: map[string]any{"apiVersion": "v1", "kind": "ConfigMap",
+		"metadata": map[string]any{"name": "a", "labels": map[string]any{api.LabelProvision: "workers", "pool": "w", "blank": ""}},
+		"spec":     map[string]any{"zone": "a", "replicas": float64(2), "empty": map[string]any{}, "off": false, "list": []any{"x"}},
+		"data":     map[string]any{"zone": "a", "blank": ""},
+		"status":   map[string]any{"phase": "rendered"}}}
+	spec := map[string]any{"zone": "a", "replicas": int64(2), "list": []any{"x"}}
+	data := map[string]any{"zone": "a", "blank": ""}
+	with := func(m map[string]any, k string, v any) map[string]any {
+		m = maps.Clone(m)
+		if v == nil {
+			delete(m, k)
+		} else {
+			m[k] = v
+		}
+		return m
+	}
+	without := func(k string) map[string]string {
+		m := maps.Clone(labels)
+		delete(m, k)
+		return m
+	}
+	for _, tc := range []struct {
+		name       string
+		labels     map[string]string
+		spec, data map[string]any
+		want       action
+	}{
+		{"as applied", labels, spec, data, retain},
+		{"with another manager's field", labels, with(spec, "extra", "b"), data, retain},
+		{"edited", labels, with(spec, "zone", "b"), data, update},
+		{"missing a field", labels, with(spec, "zone", nil), data, update},
+		{"of another number", labels, with(spec, "replicas", int64(3)), data, update},
+		{"of another list", labels, with(spec, "list", []any{"x", "y"}), data, update},
+		{"without a label", without("pool"), spec, data, update},
+		{"without an empty label", without("blank"), spec, data, update},
+		{"without an empty data entry", labels, spec, with(data, "blank", nil), update},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			live := ours(cm("u1", 1))
+			live.SetLabels(tc.labels)
+			live.Object["spec"], live.Object["data"] = tc.spec, tc.data
+			if got := decideApply(workers, rendered, entry, live); got.action != tc.want {
+				t.Errorf("action = %v, want %v", got.action, tc.want)
 			}
 		})
 	}

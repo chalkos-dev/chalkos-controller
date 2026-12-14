@@ -238,7 +238,7 @@ func (l *Loop) apply(ctx context.Context, p *api.Provision, node string, obj *un
 	}
 	sum := sha256.Sum256(raw)
 	entry.Hash = hex.EncodeToString(sum[:])
-	d := decideApply(ownerOf(p), rendered{gk: gk, hash: entry.Hash}, prev, live)
+	d := decideApply(ownerOf(p), rendered{gk: gk, hash: entry.Hash, object: obj.Object}, prev, live)
 	switch d.action {
 	case gone:
 		res.Gone = append(res.Gone, obj.GetName())

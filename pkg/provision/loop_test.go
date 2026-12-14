@@ -635,6 +635,55 @@ func TestLoopRemovesAnObjectOfAVersionRetiredSinceItsRead(t *testing.T) {
 	}
 }
 
+// A pass restores the fields the Provision applies when someone changed them, though the
+// generation stayed: a removed label and edited data. It keeps another manager's fields, and
+// writes nothing for a change of status alone.
+func TestLoopRestoresDrift(t *testing.T) {
+	namespace := ns(t)
+	p, l, class := provisionIn(t, namespace), loop(), machinesClass(t)
+	runPod(t, namespace, "a", "10.244.0.7")
+	pass(t, l, p, class, "a")
+	key := client.ObjectKey{Namespace: namespace, Name: "a"}
+	var vm corev1.ConfigMap
+	if err := k8sClient.Get(t.Context(), key, &vm); err != nil {
+		t.Fatal(err)
+	}
+	generation := vm.Generation
+	delete(vm.Labels, "pool")
+	delete(vm.Labels, api.LabelProvision)
+	vm.Data["zone"], vm.Data["note"] = "b", "kept"
+	if err := k8sClient.Update(t.Context(), &vm, client.FieldOwner("someone")); err != nil {
+		t.Fatal(err)
+	}
+	if vm.Generation != generation {
+		t.Fatalf("generation %d, was %d", vm.Generation, generation)
+	}
+	pass(t, l, p, class, "a")
+	if err := k8sClient.Get(t.Context(), key, &vm); err != nil {
+		t.Fatal(err)
+	}
+	if vm.Labels["pool"] != "w" || vm.Labels[api.LabelProvision] != "workers" || vm.Data["zone"] != "a" || vm.Data["note"] != "kept" {
+		t.Errorf("labels %v, data %v", vm.Labels, vm.Data)
+	}
+
+	var m v1.Machine
+	if err := k8sClient.Get(t.Context(), key, &m); err != nil {
+		t.Fatal(err)
+	}
+	m.Status.Phase = v1.MachineRunning
+	if err := k8sClient.Status().Update(t.Context(), &m); err != nil {
+		t.Fatal(err)
+	}
+	pass(t, l, p, class, "a")
+	var now v1.Machine
+	if err := k8sClient.Get(t.Context(), key, &now); err != nil {
+		t.Fatal(err)
+	}
+	if now.ResourceVersion != m.ResourceVersion {
+		t.Errorf("the pass wrote the Machine whose status alone changed: resourceVersion %s, was %s", now.ResourceVersion, m.ResourceVersion)
+	}
+}
+
 // failingDiscovery is discovery that cannot reach the API server.
 type failingDiscovery struct{ discovery.DiscoveryInterface }
 

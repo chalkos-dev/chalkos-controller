@@ -2,6 +2,7 @@ package provision
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -82,6 +83,8 @@ type rendered struct {
 	gk schema.GroupKind
 	// hash is the SHA-256 of the object the loop would apply.
 	hash string
+	// object is the object the loop would apply.
+	object map[string]any
 }
 
 // decideApply decides what the loop does with an object the graph rendered, given the
@@ -97,7 +100,8 @@ func decideApply(o owner, want rendered, prev *api.ProvisionObject, live *unstru
 	switch {
 	case why != "":
 		return decision{action: conflict, reason: why}
-	case prev != nil && prev.UID == uid && !prev.Removing && prev.Hash == want.hash && prev.Generation == live.GetGeneration():
+	case prev != nil && prev.UID == uid && !prev.Removing && prev.Hash == want.hash && prev.Generation == live.GetGeneration() &&
+		!drifted(want.gk, live.Object, want.object):
 		return decision{action: retain, uid: uid}
 	}
 	return decision{action: update, uid: uid}
@@ -123,4 +127,94 @@ func decideRemove(o owner, entry api.ProvisionObject, live *unstructured.Unstruc
 func gkOf(o api.ProvisionObject) schema.GroupKind {
 	gv, _ := schema.ParseGroupVersion(o.APIVersion)
 	return schema.GroupKind{Group: gv.Group, Kind: o.Kind}
+}
+
+// drifted reports whether the live object lost a field the loop applies, or holds it otherwise,
+// such as a label someone removed or data someone edited: a change that leaves the generation as
+// it was. Fields only the live object has, another manager's, defaults and status, are not drift.
+func drifted(gk schema.GroupKind, live, want map[string]any) bool {
+	owned := maps.Clone(want)
+	delete(owned, "status")
+	return !covers(gk, live, owned, nil)
+}
+
+// covers reports whether live holds every field of want at path, as the API server returns it: a
+// number of either type, and a missing struct field where want's is empty. A map's entries are
+// never missing.
+func covers(gk schema.GroupKind, live, want any, path []string) bool {
+	switch w := want.(type) {
+	case map[string]any:
+		l, _ := live.(map[string]any)
+		entries := holdsEntries(gk, path)
+		for k, v := range w {
+			if lv, ok := l[k]; ok && covers(gk, lv, v, append(slices.Clip(path), k)) || !ok && !entries && empty(v) {
+				continue
+			}
+			return false
+		}
+		return true
+	case []any:
+		l, _ := live.([]any)
+		if len(l) != len(w) {
+			return false
+		}
+		for i := range w {
+			if !covers(gk, l[i], w[i], append(slices.Clip(path), "*")) {
+				return false
+			}
+		}
+		return true
+	}
+	if wn, ok := number(want); ok {
+		ln, ok := number(live)
+		return ok && ln == wn
+	}
+	return live == want
+}
+
+// holdsEntries reports whether the field at path of an object of the kind is a map of entries,
+// which the API server keeps whatever their value, rather than a struct, whose empty fields it may
+// drop: labels and annotations, an object's and those of a template it holds, and a ConfigMap's or
+// a Secret's data.
+func holdsEntries(gk schema.GroupKind, path []string) bool {
+	n := len(path)
+	switch {
+	case n >= 2 && path[n-2] == "metadata" && (path[n-1] == "labels" || path[n-1] == "annotations"):
+		return true
+	case n == 1 && (gk == configMapGK || gk == secretGK):
+		return path[0] == "data" || path[0] == "binaryData" || path[0] == "stringData"
+	}
+	return false
+}
+
+// number is v as a float64, if v is a number.
+func number(v any) (float64, bool) {
+	switch n := v.(type) {
+	case int64:
+		return float64(n), true
+	case float64:
+		return n, true
+	case int:
+		return float64(n), true
+	}
+	return 0, false
+}
+
+// empty reports whether v is a value the API server may drop: nil, or an empty string, map or
+// list, or false or zero.
+func empty(v any) bool {
+	switch e := v.(type) {
+	case nil:
+		return true
+	case map[string]any:
+		return len(e) == 0
+	case []any:
+		return len(e) == 0
+	case string:
+		return e == ""
+	case bool:
+		return !e
+	}
+	n, ok := number(v)
+	return ok && n == 0
 }
