@@ -58,11 +58,10 @@ until the first is done.
 ## Machines from a pool's inline machines
 
 The controller creates one Machine for each entry of a pool's `machines`. The pool owns it, and the
-controller applies its spec from the entry with server-side apply as the field manager
-`chalkos-controller`. It sets the Machine's `clusterRef` and the label `fleet.chalkos.dev/cluster`
-to the pool's cluster. When the pool no longer lists a machine, the controller deletes its Machine.
-A change to such a machine goes into the pool's entry: the controller undoes an edit of the
-Machine's spec.
+controller writes its spec from the entry. It sets the Machine's `clusterRef` and the label
+`fleet.chalkos.dev/cluster` to the pool's cluster. When the pool no longer lists a machine, the
+controller deletes its Machine. A change to such a machine goes into the pool's entry: the
+controller undoes an edit of the Machine's spec.
 
 Every Machine of the namespace carries the label `fleet.chalkos.dev/cluster`, the cluster its
 `clusterRef` names. That includes a Machine written by hand, so the label selects a cluster's
@@ -75,9 +74,10 @@ node1   site      servers   192.168.1.11                        2m
 node3   site      servers   192.168.1.13                        2m
 ```
 
-The controller never takes over a Machine that the pool does not own. When a Machine of a listed
-name exists already, written by hand or owned by another pool, the pool turns `Ready=False` with
-reason `MachineConflict`:
+The controller never takes over a Machine that the pool does not own. It creates a pool's Machine
+only where none exists, and it updates one only as the pool's own, unchanged since the controller
+read it. When a Machine of a listed name exists already, written by hand or owned by another pool,
+the pool turns `Ready=False` with reason `MachineConflict`:
 
 ```text
 $ kubectl get machinepool servers -n chalkos -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}'
