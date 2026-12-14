@@ -1,0 +1,29 @@
+# A kind of several versions for the envtest suites: a class moves between v1beta1 and v1, which
+# are served, and v1alpha1 is retired, as an inventory of an older class may still name it.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: gadgets.test.chalkos.dev}
+spec:
+  group: test.chalkos.dev
+  names: {kind: Gadget, listKind: GadgetList, plural: gadgets, singular: gadget}
+  scope: Namespaced
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      schema: &schema
+        openAPIV3Schema:
+          type: object
+          properties:
+            apiVersion: {type: string}
+            kind: {type: string}
+            metadata: {type: object}
+            spec: {type: object, x-kubernetes-preserve-unknown-fields: true}
+    - name: v1beta1
+      served: true
+      storage: false
+      schema: *schema
+    - name: v1alpha1
+      served: false
+      storage: false
+      schema: *schema

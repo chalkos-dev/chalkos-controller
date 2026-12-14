@@ -205,7 +205,10 @@ spec:
                     made, as the controller last applied it.
                   properties:
                     apiVersion:
-                      description: APIVersion of the object.
+                      description: |-
+                        APIVersion is the version the controller last applied the object through. The object's
+                        group, kind and name identify it: a class that moves it to another served version of its
+                        kind names the same object.
                       type: string
                     generation:
                       description: |-
@@ -231,6 +234,12 @@ spec:
                       description: Removing is set once the object left the graph
                         and the controller removes it.
                       type: boolean
+                    uid:
+                      description: |-
+                        UID is the object's uid, as the API server returned it when the controller applied the
+                        object. The controller applies and deletes only the object of this uid; an object of the
+                        name with another uid replaced the Provision's, and the controller leaves it alone.
+                      type: string
                     wave:
                       description: Wave is the resource's layer in the graph; removal
                         goes from the highest wave down.

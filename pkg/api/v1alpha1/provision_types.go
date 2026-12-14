@@ -3,6 +3,7 @@ package v1alpha1
 import (
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 
 	fleetv1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 )
@@ -245,12 +246,19 @@ type ProvisionMember struct {
 
 // ProvisionObject is an object the Provision's graph made, as the controller last applied it.
 type ProvisionObject struct {
-	// APIVersion of the object.
+	// APIVersion is the version the controller last applied the object through. The object's
+	// group, kind and name identify it: a class that moves it to another served version of its
+	// kind names the same object.
 	APIVersion string `json:"apiVersion"`
 	// Kind of the object.
 	Kind string `json:"kind"`
 	// Name of the object, in the Provision's namespace.
 	Name string `json:"name"`
+	// UID is the object's uid, as the API server returned it when the controller applied the
+	// object. The controller applies and deletes only the object of this uid; an object of the
+	// name with another uid replaced the Provision's, and the controller leaves it alone.
+	// +optional
+	UID types.UID `json:"uid,omitempty"`
 	// Node is the id of the class resource that rendered the object.
 	Node string `json:"node"`
 	// Wave is the resource's layer in the graph; removal goes from the highest wave down.

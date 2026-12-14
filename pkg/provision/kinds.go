@@ -13,8 +13,10 @@ import (
 )
 
 var (
-	machineGK  = schema.GroupKind{Group: v1.GroupVersion.Group, Kind: "Machine"}
-	endpointGK = schema.GroupKind{Group: v1.GroupVersion.Group, Kind: "Endpoint"}
+	machineGK   = schema.GroupKind{Group: v1.GroupVersion.Group, Kind: "Machine"}
+	endpointGK  = schema.GroupKind{Group: v1.GroupVersion.Group, Kind: "Endpoint"}
+	configMapGK = schema.GroupKind{Kind: "ConfigMap"}
+	secretGK    = schema.GroupKind{Kind: "Secret"}
 )
 
 // removedFirst reports whether objects of the kind are removed before any other: a Machine's

@@ -283,7 +283,7 @@ at once.
 | `False` | `NoPool` | The MachinePool of `poolRef` does not exist. |
 | `False` | `ValuesInvalid` | `values` do not keep the class's schema. |
 | `False` | `GraphFailed` | The graph could not be rendered, or an object not be applied or removed. |
-| `False` | `Conflict` | An object of a name the graph renders exists, and the Provision did not make it. |
+| `False` | `Conflict` | An object of a name the graph renders, or of an entry being removed, exists and is not the Provision's: the Provision did not make it, or it replaced an object the Provision made. The message names each and says which. Removal waits on such an object, also for a deleted Provision, until someone deletes it. |
 | `False` | `Pending` | Resources wait for data, such as a load balancer's address, or for their `readyWhen`. The message names them. |
 | `False` | `Removing` | Objects that left the graph, or of a deleted Provision, are being removed. |
 | `False` | `Replacing` | A member is being replaced. The message names it, the reason and how its replacement stands, as `replacing prod-workers-64jb9 (evacuating from chalkos-e2e-worker3): prod-workers-94255 joins`. While the replacement's Machine does not exist yet, the message ends in `is being made`. |

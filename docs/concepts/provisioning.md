@@ -178,6 +178,103 @@ wait. A pending resource's objects stay as they are, so a value that is briefly 
 nothing. A deleted Provision is held by its finalizer until the controller has removed every object
 of its inventory.
 
+### Object identity
+
+Each entry of the inventory records the uid the API server gave the object. The controller applies
+and deletes an object only while its uid is the entry's, and sends that uid with each write, so a
+write fails instead of taking over an object that took the name in between. An object that took the
+name of one the Provision made is never changed or removed, even when it carries the Provision's
+labels. The `Ready` reason is then `Conflict`, and the message names the object:
+
+```console
+$ kubectl -n chalkos get provision prod-workers -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}'
+objects of these names exist and are not the Provision's: VirtualMachine prod-workers-7xk2p (it replaced the Provision's object of uid 5b0c9d1e-…)
+```
+
+Once that object is gone, the controller makes the Provision's object again, except a Machine,
+whose member is replaced.
+
+Removal never deletes such an object, and it does not go past it either. The object stands where
+the Provision's stood, such as someone's own Machine of the name, which may use the VM the
+Provision made: the objects after it in the removal order would go from under it. The controller
+keeps the entry, removes nothing after it, and sets the `Ready` reason to `Conflict`. A deleted
+Provision keeps its finalizer meanwhile:
+
+```console
+$ kubectl -n chalkos get provision prod-workers -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}'
+objects of these names exist and are not the Provision's: Machine prod-workers-7xk2p (it replaced the Provision's object of uid 5b0c9d1e-…; removal waits until someone deletes it)
+```
+
+Removal goes on once someone deletes the object. The controller checks again within 10 seconds.
+
+An object's group, kind and name identify it, and its version is how the controller reads it. A
+class that moves an object to another version its kind serves, such as `v1beta1` to `v1`, keeps the
+object: the entry takes the new version and the object stays. An entry whose version the API server
+no longer serves is read and removed through a version it serves, the one it prefers if the kind
+has it. Before it takes an object for gone, the controller asks the API server which versions it
+serves, so the entry stays while the object exists, even when its version was retired after the
+controller last read through it.
+
+An object the inventory does not name, or names by an older uid, is the Provision's only if the
+controller applied it: it carries the label `fleet.chalkos.dev/provision` with the Provision's name,
+and fields of the Provision's field manager `fleet.chalkos.dev/provision/<name>`. That covers a
+pass whose status write was lost, such as when the controller restarts between applying an object
+and recording it.
+
+!!! warning "Upgrading from 0.7"
+    Releases up to 0.7 record no uids in the inventory. An entry without a uid matches no live
+    object: the controller reports the object of its name as `Conflict` and leaves it alone, and
+    removal waits on it.
+
+    Before the upgrade, let every Provision deletion in progress finish with the old controller.
+    This lists the Provisions still being deleted; upgrade once it prints nothing:
+
+    ```sh
+    kubectl get provisions -A \
+      -o jsonpath='{range .items[?(@.metadata.deletionTimestamp)]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}'
+    ```
+
+    After the upgrade, remove the inventory of each Provision an earlier release made, but only
+    of a Provision that is not being deleted. A deleted Provision with an empty inventory has
+    nothing left to remove, so the controller releases it and leaves its objects behind:
+
+    ```sh
+    kubectl -n chalkos patch provision prod-workers --subresource=status --type=json \
+      -p '[{"op": "remove", "path": "/status/inventory"}]'
+    ```
+
+    The next pass takes over every object the Provision applied, by the rule above, and records
+    its uid. Check that every entry has a uid before you delete the Provision:
+
+    ```console
+    $ kubectl -n chalkos get provision prod-workers \
+        -o jsonpath='{range .status.inventory[*]}{.kind} {.name} {.uid}{"\n"}{end}'
+    Machine prod-workers-7xk2p 5b0c9d1e-…
+    VirtualMachine prod-workers-7xk2p 8f3a61c2-…
+    ```
+
+    An object that was being removed is not in the new inventory and stays; delete it by hand.
+    To start over instead, delete the Provision, then the objects it reports as `Conflict`, and
+    create it again.
+
+### Drift
+
+The controller applies a class's objects with server-side apply, as the field manager
+`fleet.chalkos.dev/provision/<name>`, and owns the fields the class renders. On each pass it compares
+those fields with the live object and applies the object again when one is missing or holds another
+value, whether or not the object's generation changed. A label someone removed, or a ConfigMap's
+data edited in place, comes back on the next pass. Fields other managers set, defaults the API
+server adds, and status stay as they are, and a change of them writes nothing. The API server drops
+some fields when they are empty, such as `false` or `0`, so a missing field counts as applied when
+the class renders it empty. A label, an annotation, or an entry of a ConfigMap's or a Secret's data
+counts as missing whatever its value: one someone removed comes back even when it is `""`.
+
+A change of a Machine or an Endpoint evaluates its Provision at once, through the label the object
+had before the change. Other objects are compared on the next pass: within 10 seconds while the
+Provision is not `Ready`, and after `--provision-resync` once it is. A field that the API server
+stores in another form than the class renders it, such as a quantity `1024Mi` that it keeps as `1Gi`,
+is applied again on every pass. Such an apply changes nothing.
+
 ## How to write a class
 
 A class is YAML in the same shape as the example classes, which are a starting point. To adapt an

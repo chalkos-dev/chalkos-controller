@@ -1099,9 +1099,10 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | APIVersion of the object. |  |  |
+| `apiVersion` _string_ | APIVersion is the version the controller last applied the object through. The object's<br />group, kind and name identify it: a class that moves it to another served version of its<br />kind names the same object. |  |  |
 | `kind` _string_ | Kind of the object. |  |  |
 | `name` _string_ | Name of the object, in the Provision's namespace. |  |  |
+| `uid` _[UID](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#uid-types-pkg)_ | UID is the object's uid, as the API server returned it when the controller applied the<br />object. The controller applies and deletes only the object of this uid; an object of the<br />name with another uid replaced the Provision's, and the controller leaves it alone. |  | Optional: \{\} <br /> |
 | `node` _string_ | Node is the id of the class resource that rendered the object. |  |  |
 | `wave` _integer_ | Wave is the resource's layer in the graph; removal goes from the highest wave down. |  |  |
 | `hash` _string_ | Hash is the SHA-256 of the object as the controller last applied it. |  | Optional: \{\} <br /> |

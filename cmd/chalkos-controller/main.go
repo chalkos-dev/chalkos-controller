@@ -13,6 +13,7 @@ import (
 
 	"github.com/kubernetes-sigs/kro/pkg/graphengine/compiler"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/discovery"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -163,7 +164,11 @@ func run(args []string, out io.Writer) error {
 	if err := (&controllers.ProvisionClassReconciler{Client: mgr.GetClient(), Engine: engine, Retry: retry}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the ProvisionClass reconciler: %w", err)
 	}
-	if err := (&controllers.ProvisionReconciler{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: rec,
+	dc, err := discovery.NewDiscoveryClientForConfigAndClient(cfg, hc)
+	if err != nil {
+		return err
+	}
+	if err := (&controllers.ProvisionReconciler{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Discovery: dc, Recorder: rec,
 		Engine: engine, Poll: 10 * time.Second, Resync: provResync}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the Provision reconciler: %w", err)
 	}
