@@ -36,7 +36,9 @@ nix run .#generate            # the CRDs, the RBAC and the API reference
 ```
 
 The envtest suite runs kube-apiserver and etcd from nixpkgs. The development shell sets
-`KUBEBUILDER_ASSETS` to their directory. The `generated` check fails when the CRDs, the RBAC or the
+`KUBEBUILDER_ASSETS` to their directory. The first test that needs the API server starts it, so
+tests that don't need it, such as `go test ./pkg/provision -run TestMembers`, run without it. A
+test that needs it fails when `KUBEBUILDER_ASSETS` is not set. The `generated` check fails when the CRDs, the RBAC or the
 API reference (`docs/reference/api.md`) differ from what `nix run .#generate` writes.
 
 After a change to an RBAC marker, run `nix run .#generate` and commit the RBAC it writes.

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -55,11 +56,37 @@ var k8sClient client.Client
 // retry is how soon the reconcilers try again in the tests.
 const retry = 500 * time.Millisecond
 
-// TestMain runs the reconcilers in a manager against an envtest API server that serves the CRDs.
+var (
+	// envOnce starts the envtest API server and the managers for the first test that needs them.
+	envOnce sync.Once
+	envErr  error
+	// stopEnv stops the managers and the API server once the tests have run.
+	stopEnv func()
+)
+
+// TestMain stops the envtest API server and the managers if a test started them.
 func TestMain(m *testing.M) {
+	code := m.Run()
+	if stopEnv != nil {
+		stopEnv()
+	}
+	os.Exit(code)
+}
+
+// useEnv starts, on its first call, the reconcilers in a manager against an envtest API server that
+// serves the CRDs, and fails t if they do not start. The tests that read testEnv or k8sClient call
+// it, through namespace mostly; the others run without an API server.
+func useEnv(t testing.TB) {
+	t.Helper()
+	envOnce.Do(func() { envErr = startEnv() })
+	if envErr != nil {
+		t.Fatal(envErr)
+	}
+}
+
+func startEnv() error {
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
-		os.Stderr.WriteString("KUBEBUILDER_ASSETS is not set: run the tests in nix develop\n")
-		os.Exit(1)
+		return errors.New("KUBEBUILDER_ASSETS is not set: run the tests in nix develop")
 	}
 	env := &envtest.Environment{
 		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "config", "crd"), filepath.Join("..", "..", "test", "crds")},
@@ -71,28 +98,28 @@ func TestMain(m *testing.M) {
 	args.Set("endpoint-reconciler-type", "none")
 	cfg, err := env.Start()
 	if err != nil {
-		os.Stderr.WriteString("start envtest: " + err.Error() + "\n")
-		os.Exit(1)
+		return fmt.Errorf("start envtest: %w", err)
 	}
 	testEnv = env
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 2)
 	if err = start(ctx, cfg, done); err != nil {
-		os.Stderr.WriteString(err.Error() + "\n")
+		cancel()
 		_ = env.Stop()
-		os.Exit(1)
+		return err
 	}
-	code := m.Run()
-	cancel()
-	for range 2 {
-		if err := <-done; err != nil {
-			os.Stderr.WriteString("manager: " + err.Error() + "\n")
+	stopEnv = func() {
+		cancel()
+		for range 2 {
+			if err := <-done; err != nil {
+				os.Stderr.WriteString("manager: " + err.Error() + "\n")
+			}
+		}
+		if err := env.Stop(); err != nil {
+			os.Stderr.WriteString("stop envtest: " + err.Error() + "\n")
 		}
 	}
-	if err := env.Stop(); err != nil {
-		os.Stderr.WriteString("stop envtest: " + err.Error() + "\n")
-	}
-	os.Exit(code)
+	return nil
 }
 
 // observeHourly is the namespace whose nodes the reconcilers read again only every hour, as
@@ -232,6 +259,7 @@ func applyPolicies(ctx context.Context) error {
 // userClient is a client of the user name, who has no rights until a test grants them.
 func userClient(t *testing.T, name string) client.Client {
 	t.Helper()
+	useEnv(t)
 	u, err := testEnv.AddUser(envtest.User{Name: name}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -273,6 +301,7 @@ func eventually(t *testing.T, check func() error) {
 // ends, so the reconcilers stop working on them: envtest runs no namespace controller.
 func namespace(t *testing.T) string {
 	t.Helper()
+	useEnv(t)
 	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "fleet-"}}
 	if err := k8sClient.Create(t.Context(), ns); err != nil {
 		t.Fatal(err)
@@ -288,6 +317,7 @@ func namespace(t *testing.T) string {
 // create creates the objects in namespace ns.
 func create(t *testing.T, ns string, objs ...client.Object) {
 	t.Helper()
+	useEnv(t)
 	for _, o := range objs {
 		o.SetNamespace(ns)
 		if err := k8sClient.Create(t.Context(), o); err != nil {

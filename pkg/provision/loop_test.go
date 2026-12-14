@@ -19,6 +19,7 @@ import (
 // ns creates a namespace of its own for the test.
 func ns(t *testing.T) string {
 	t.Helper()
+	useEnv(t)
 	n := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "p-" + rand.String(6)}}
 	if err := k8sClient.Create(t.Context(), n); err != nil {
 		t.Fatal(err)
@@ -71,7 +72,7 @@ func pass(t *testing.T, l *provision.Loop, p *api.Provision, class *api.Provisio
 	if err != nil {
 		t.Fatal(err)
 	}
-	rt, err := liveEngine.Runtime(class, u)
+	rt, err := liveEngine(t).Runtime(class, u)
 	if err != nil {
 		t.Fatal(err)
 	}

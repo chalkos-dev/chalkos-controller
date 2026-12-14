@@ -158,6 +158,7 @@ func TestAConfigDriftIsDelivered(t *testing.T) {
 // has the controller read the node again rather than wait for its next observe, which in
 // observeHourly is an hour away.
 func TestAMachineIsUpToDateOnceItsRunSucceeded(t *testing.T) {
+	useEnv(t)
 	ns := observeHourly
 	t.Cleanup(func() { emptyObserveHourly(t) })
 	driftingCluster(t, ns, false)

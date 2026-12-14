@@ -39,7 +39,7 @@ func exampleClass(t *testing.T, name string) *api.ProvisionClass {
 // answer with their objects in refs, and templates come back with the status in status.
 func render(t *testing.T, class *api.ProvisionClass, values map[string]any, c provision.Chalkos, refs map[string][]*unstructured.Unstructured, status map[string]map[string]any) []byte {
 	t.Helper()
-	if _, err := liveEngine.Check(class); err != nil {
+	if _, err := liveEngine(t).Check(class); err != nil {
 		t.Fatal(err)
 	}
 	p := &api.Provision{ObjectMeta: metav1.ObjectMeta{Name: "prod-api", Namespace: "e2e"}, Spec: api.ProvisionSpec{Values: js(t, values)}}
@@ -47,7 +47,7 @@ func render(t *testing.T, class *api.ProvisionClass, values map[string]any, c pr
 	if err != nil {
 		t.Fatal(err)
 	}
-	rt, err := liveEngine.Runtime(class, u)
+	rt, err := liveEngine(t).Runtime(class, u)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +179,7 @@ func TestKubevirtNodeWaitsForTheAddress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rt, err := liveEngine.Runtime(class, u)
+	rt, err := liveEngine(t).Runtime(class, u)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +209,7 @@ func TestServiceLBWaitsForTheAddress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rt, err := liveEngine.Runtime(class, u)
+	rt, err := liveEngine(t).Runtime(class, u)
 	if err != nil {
 		t.Fatal(err)
 	}
