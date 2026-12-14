@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.8.0](https://github.com/chalkos-dev/chalkos-controller/compare/v0.7.1...v0.8.0) (2026-12-14)
+
+
+### ⚠ BREAKING CHANGES
+
+* **provision:** Provisions made by an earlier release have no uids in their inventory. The controller reports their objects as conflicts and removal waits on them. Let Provision deletions in progress finish before upgrading. After upgrading, remove the status.inventory of each such Provision that is not being deleted; the next pass records the uid of every object the Provision applied.
+
+### Bug Fixes
+
+* **controllers:** foreground pool deletion and the remove finalizer from install ([#122](https://github.com/chalkos-dev/chalkos-controller/issues/122)) ([46de3ff](https://github.com/chalkos-dev/chalkos-controller/commit/46de3ff9c711f29ce2cdb0ca3ec473974c7eb040))
+* **controllers:** read cluster Leases past the cache and free them before a job's end ([#123](https://github.com/chalkos-dev/chalkos-controller/issues/123)) ([90349d2](https://github.com/chalkos-dev/chalkos-controller/commit/90349d2252d5bd08bc1ca9da782ef0fd3487dcf6))
+* **controllers:** tie machine reads and pool writes to the Machine they were made for ([#135](https://github.com/chalkos-dev/chalkos-controller/issues/135)) ([a1c0ecb](https://github.com/chalkos-dev/chalkos-controller/commit/a1c0ecbed8d75e76680c28be2bdc1e5a7ba75034))
+* **provision:** identify inventory objects by uid and by group, kind and name ([#136](https://github.com/chalkos-dev/chalkos-controller/issues/136)) ([2d3970a](https://github.com/chalkos-dev/chalkos-controller/commit/2d3970a887d444950aa9cf85b0946877455b3863))
+
+
+### Dependencies
+
+* update chalkos to v0.35.0 ([#112](https://github.com/chalkos-dev/chalkos-controller/issues/112)) ([f529328](https://github.com/chalkos-dev/chalkos-controller/commit/f52932893d49b4f529adcea203a613b6a7c20ec5))
+* update chalkos to v0.36.0 ([#114](https://github.com/chalkos-dev/chalkos-controller/issues/114)) ([07c1fda](https://github.com/chalkos-dev/chalkos-controller/commit/07c1fdaec2dc12d4a67d374491a81c4ef3224ca9))
+* update chalkos to v0.36.1 ([#126](https://github.com/chalkos-dev/chalkos-controller/issues/126)) ([a416f86](https://github.com/chalkos-dev/chalkos-controller/commit/a416f8653ff841f46971493ba3c01c2262527b63))
+* update chalkos to v0.37.0 ([#139](https://github.com/chalkos-dev/chalkos-controller/issues/139)) ([ec1892e](https://github.com/chalkos-dev/chalkos-controller/commit/ec1892e9aa774f474947947345a2afa655b706dc))
+
 ## [0.7.1](https://github.com/chalkos-dev/chalkos-controller/compare/v0.7.0...v0.7.1) (2026-12-12)
 
 
