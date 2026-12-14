@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,16 +24,47 @@ import (
 )
 
 var (
-	k8sClient  client.Client
-	liveEngine *provision.Engine
+	k8sClient client.Client
+	live      *provision.Engine
+
+	// envOnce starts the envtest API server for the first test that needs it.
+	envOnce sync.Once
+	envErr  error
+	// stopEnv stops the API server once the tests have run.
+	stopEnv func() error
 )
 
-// TestMain serves the controller's CRDs and the stubs of KubeVirt's for the tests that apply,
-// and builds an Engine whose compiler reads that API server's discovery.
+// TestMain stops the envtest API server if a test started it.
 func TestMain(m *testing.M) {
+	code := m.Run()
+	if stopEnv != nil {
+		_ = stopEnv()
+	}
+	os.Exit(code)
+}
+
+// useEnv starts, on its first call, an API server that serves the controller's CRDs and the stubs
+// of KubeVirt's for the tests that apply, and builds an Engine whose compiler reads its discovery.
+// It fails t if the server does not start. The tests that read k8sClient call it, through ns; the
+// others run without an API server.
+func useEnv(t testing.TB) {
+	t.Helper()
+	envOnce.Do(func() { envErr = startEnv() })
+	if envErr != nil {
+		t.Fatal(envErr)
+	}
+}
+
+// liveEngine is the Engine whose compiler reads the envtest API server's discovery.
+func liveEngine(t testing.TB) *provision.Engine {
+	t.Helper()
+	useEnv(t)
+	return live
+}
+
+func startEnv() error {
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
-		os.Stderr.WriteString("KUBEBUILDER_ASSETS is not set: run the tests in nix develop\n")
-		os.Exit(1)
+		return errors.New("KUBEBUILDER_ASSETS is not set: run the tests in nix develop")
 	}
 	env := &envtest.Environment{
 		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "config", "crd"), filepath.Join("..", "..", "test", "crds")},
@@ -47,13 +79,11 @@ func TestMain(m *testing.M) {
 		err = setup(cfg)
 	}
 	if err != nil {
-		os.Stderr.WriteString(err.Error() + "\n")
 		_ = env.Stop()
-		os.Exit(1)
+		return err
 	}
-	code := m.Run()
-	_ = env.Stop()
-	os.Exit(code)
+	stopEnv = env.Stop
+	return nil
 }
 
 func setup(cfg *rest.Config) error {
@@ -76,7 +106,7 @@ func setup(cfg *rest.Config) error {
 	if err != nil {
 		return err
 	}
-	liveEngine = provision.NewEngine(c)
+	live = provision.NewEngine(c)
 	return nil
 }
 
