@@ -25,7 +25,7 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/controllers"
 )
 
-// fakeClient is a fake client of the objects, with Cluster status as a subresource.
+// fakeClient is a fake client of the objects, with Cluster and MachinePool status as subresources.
 func fakeClient(t *testing.T, funcs *interceptor.Funcs, objs ...client.Object) client.WithWatch {
 	t.Helper()
 	s := runtime.NewScheme()
@@ -38,7 +38,7 @@ func fakeClient(t *testing.T, funcs *interceptor.Funcs, objs ...client.Object) c
 	if err := v1.AddToScheme(s); err != nil {
 		t.Fatal(err)
 	}
-	b := fake.NewClientBuilder().WithScheme(s).WithObjects(objs...).WithStatusSubresource(&v1.Cluster{})
+	b := fake.NewClientBuilder().WithScheme(s).WithObjects(objs...).WithStatusSubresource(&v1.Cluster{}, &v1.MachinePool{})
 	if funcs != nil {
 		b = b.WithInterceptorFuncs(*funcs)
 	}

@@ -346,8 +346,8 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 					rm.RenewAt = mos.CertificateRenewAt.Time
 				}
 			}
-			rm.Observed = r.Observations.At(client.ObjectKeyFromObject(m), rm.Config, rm.Image)
-			rm.Unjoined = r.Observations.Unjoined(client.ObjectKeyFromObject(m))
+			read := r.Observations.Of(m, rm.Config, rm.Image)
+			rm.Observed, rm.Unjoined = read.At, read.Unjoined
 			// A replacement whose report a stopped bring-up lost holds materials but never gets
 			// Joined from the normal path, and its old member would stay.
 			rm.Unreported = !rm.Unjoined && replacing[name] && m.Labels[api.LabelProvision] != "" && ranInstalled(m) &&

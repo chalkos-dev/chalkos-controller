@@ -6,17 +6,16 @@
 package controllers
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
 
+	"k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -25,9 +24,6 @@ import (
 
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 )
-
-// FieldManager is the field manager of what the controller applies.
-const FieldManager = "chalkos-controller"
 
 // Reasons of the conditions the reconcilers set.
 const (
@@ -76,7 +72,7 @@ func (r *MachinePoolReconciler) listing(ctx context.Context, o client.Object) []
 	return out
 }
 
-// Reconcile applies the pool's Machines and deletes those it no longer lists. A deleted pool's
+// Reconcile creates or updates the pool's Machines and deletes those it no longer lists. A deleted pool's
 // Machines go with it: the garbage collector deletes what it owns, and a pool it deletes in the
 // foreground, which waits for them, gets none of them back.
 func (r *MachinePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -94,12 +90,12 @@ func (r *MachinePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	}
 	var conflicts []string
 	for _, name := range slices.Sorted(maps.Keys(pool.Spec.Machines)) {
-		if m, ok := existing[name]; ok && !metav1.IsControlledBy(m, &pool) {
-			conflicts = append(conflicts, name)
-			continue
+		owned, err := r.write(ctx, &pool, existing[name], name, pool.Spec.Machines[name])
+		if err != nil {
+			return ctrl.Result{}, fmt.Errorf("write Machine %s: %w", name, err)
 		}
-		if err := r.apply(ctx, &pool, name, pool.Spec.Machines[name]); err != nil {
-			return ctrl.Result{}, fmt.Errorf("apply Machine %s: %w", name, err)
+		if !owned {
+			conflicts = append(conflicts, name)
 		}
 	}
 	for _, m := range machines.Items {
@@ -123,35 +119,38 @@ func (r *MachinePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	return ctrl.Result{}, patchStatus(ctx, r.Client, &pool, client.MergeFrom(before), before.Status, pool.Status)
 }
 
-// apply applies the Machine of a pool's entry: its spec from the entry, the pool's cluster as its
-// clusterRef and label, and the pool as its controller.
-func (r *MachinePoolReconciler) apply(ctx context.Context, pool *v1.MachinePool, name string, settings v1.MachineSettings) error {
-	spec, err := object(v1.MachineSpec{ClusterRef: pool.Spec.ClusterRef, PoolRef: v1.LocalRef{Name: pool.Name}, MachineSettings: settings})
-	if err != nil {
-		return err
+// write creates the Machine of a pool's entry, or updates the one the pool owns: its spec from the
+// entry, the pool's cluster as its clusterRef and label, and the pool as its controller. have is
+// the Machine of the name the cache holds; nil when it holds none. It writes nothing to a Machine
+// the pool does not own, one created since the cache was read included, and reports it. An update
+// carries have's resource version, so it fails on a Machine changed or created again since.
+func (r *MachinePoolReconciler) write(ctx context.Context, pool *v1.MachinePool, have *v1.Machine, name string, settings v1.MachineSettings) (owned bool, err error) {
+	want := &v1.Machine{
+		ObjectMeta: metav1.ObjectMeta{Namespace: pool.Namespace, Name: name, Labels: map[string]string{v1.LabelCluster: pool.Spec.ClusterRef.Name},
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(pool, v1.GroupVersion.WithKind("MachinePool"))}},
+		Spec: v1.MachineSpec{ClusterRef: pool.Spec.ClusterRef, PoolRef: v1.LocalRef{Name: pool.Name}, MachineSettings: settings},
 	}
-	u := &unstructured.Unstructured{Object: map[string]any{"spec": spec}}
-	u.SetAPIVersion(v1.GroupVersion.String())
-	u.SetKind("Machine")
-	u.SetName(name)
-	u.SetNamespace(pool.Namespace)
-	u.SetLabels(map[string]string{v1.LabelCluster: pool.Spec.ClusterRef.Name})
-	yes := true
-	u.SetOwnerReferences([]metav1.OwnerReference{{
-		APIVersion: v1.GroupVersion.String(), Kind: "MachinePool", Name: pool.Name, UID: pool.UID,
-		Controller: &yes, BlockOwnerDeletion: &yes,
-	}})
-	return r.Client.Apply(ctx, client.ApplyConfigurationFromUnstructured(u), client.FieldOwner(FieldManager), client.ForceOwnership)
-}
-
-// object is v as JSON decodes it into a map, its numbers exact.
-func object(v any) (map[string]any, error) {
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return nil, err
+	if have == nil {
+		if err := r.Client.Create(ctx, want); !apierrors.IsAlreadyExists(err) {
+			return true, err
+		}
+		// Created since the cache was read: by the pool's last reconcile or by someone else.
+		have = &v1.Machine{}
+		if err := r.Client.Get(ctx, client.ObjectKeyFromObject(want), have); err != nil {
+			return false, err
+		}
 	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.UseNumber()
-	var m map[string]any
-	return m, d.Decode(&m)
+	if !metav1.IsControlledBy(have, pool) {
+		return false, nil
+	}
+	m := have.DeepCopy()
+	m.Spec = want.Spec
+	if m.Labels == nil {
+		m.Labels = map[string]string{}
+	}
+	m.Labels[v1.LabelCluster] = pool.Spec.ClusterRef.Name
+	if equality.Semantic.DeepEqual(m, have) {
+		return true, nil
+	}
+	return true, r.Client.Update(ctx, m)
 }
