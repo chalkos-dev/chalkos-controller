@@ -221,6 +221,66 @@ func TestProvisionOfAPool(t *testing.T) {
 	gone(t, ns, map[string]client.Object{ms[0].Name: &corev1.ConfigMap{}})
 }
 
+// A deleted Provision waits on an object of its inventory that is not its own, here a VM's
+// ConfigMap that replaced the one it made: it reports the object and keeps its finalizer until
+// someone deletes the object.
+func TestProvisionRemovalWaitsOnAConflict(t *testing.T) {
+	ns := namespace(t)
+	class := vmClass(t, "vm-"+ns)
+	one := int32(1)
+	create(t, "", class)
+	create(t, ns, clusterObj("c"), machineConfig("c", secretDoc("c")), pool("p", nil),
+		&api.Provision{ObjectMeta: metav1.ObjectMeta{Name: "w"}, Spec: api.ProvisionSpec{
+			ClassRef: v1.LocalRef{Name: class.Name}, PoolRef: &v1.LocalRef{Name: "p"}, Replicas: &one}})
+	vm := members(t, ns, "w", 1)[0].Name
+	eventually(t, func() error {
+		var p api.Provision
+		if err := get(t, ns, "w", &p); err != nil {
+			return err
+		}
+		if len(p.Status.Inventory) != 1 || p.Status.Inventory[0].UID == "" {
+			return fmt.Errorf("inventory %+v", p.Status.Inventory)
+		}
+		return nil
+	})
+	// The controller may make the ConfigMap again between the delete and the create.
+	var repl corev1.ConfigMap
+	eventually(t, func() error {
+		var made corev1.ConfigMap
+		if err := get(t, ns, vm, &made); client.IgnoreNotFound(err) != nil {
+			return err
+		} else if err == nil {
+			if err := k8sClient.Delete(t.Context(), &made); client.IgnoreNotFound(err) != nil {
+				return err
+			}
+		}
+		repl = corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: vm, Namespace: ns, Labels: made.Labels}}
+		return k8sClient.Create(t.Context(), &repl)
+	})
+
+	if err := k8sClient.Delete(t.Context(), &api.Provision{ObjectMeta: metav1.ObjectMeta{Name: "w", Namespace: ns}}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() error {
+		var p api.Provision
+		if err := get(t, ns, "w", &p); err != nil {
+			return err
+		}
+		if err := ready(p.Status.Conditions, metav1.ConditionFalse, controllers.ReasonConflict, ""); err != nil {
+			return err
+		}
+		if c := meta.FindStatusCondition(p.Status.Conditions, v1.ConditionReady); !strings.Contains(c.Message, "ConfigMap "+vm+" (it replaced") ||
+			!strings.Contains(c.Message, "removal waits") {
+			return fmt.Errorf("Ready message %q", c.Message)
+		}
+		return nil
+	})
+	if err := k8sClient.Delete(t.Context(), &repl); err != nil {
+		t.Fatal(err)
+	}
+	gone(t, ns, map[string]client.Object{"w": &api.Provision{}})
+}
+
 // lbClass stands for service-lb: a Service of type LoadBalancer and an Endpoint with its address.
 func lbClass(t *testing.T, name string) *api.ProvisionClass {
 	return &api.ProvisionClass{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: api.ProvisionClassSpec{

@@ -45,7 +45,9 @@ type Result struct {
 	Held []string
 	// Gone are Machines someone else deleted, which the loop does not make again.
 	Gone []string
-	// Conflicts are objects of a name the Provision did not make: "<Kind> <name>".
+	// Conflicts are objects of a name the graph renders, or of an entry being removed, that are
+	// not the Provision's, which the loop leaves alone: "<Kind> <name> (<why>)". A conflict of an
+	// entry being removed holds the removal.
 	Conflicts []string
 	// AddressChanged are installed Machines whose class rendered another address; each keeps
 	// its address, and its member is replaced.
@@ -84,11 +86,12 @@ func (l *Loop) Reconcile(ctx context.Context, p *api.Provision, rt *krort.Runtim
 			if err != nil {
 				return nil, err
 			}
-			if got == nil {
-				continue
+			if entry != nil {
+				applied[keyOf(*entry)] = *entry
 			}
-			applied[keyOf(entry)] = entry
-			live = append(live, got)
+			if got != nil {
+				live = append(live, got)
+			}
 		}
 		return live, nil
 	}
@@ -178,9 +181,10 @@ func (l *Loop) read(ctx context.Context, p *api.Provision, ref *unstructured.Uns
 
 // apply makes one rendered object live, with the provision label and, on Machines and
 // Endpoints, the cluster label. decideApply decides whether it creates, updates, retains or
-// refuses the object; apply reads the live object for it and makes the write. A nil object means
-// the loop leaves it out of this pass.
-func (l *Loop) apply(ctx context.Context, p *api.Provision, node string, obj *unstructured.Unstructured, last map[key]api.ProvisionObject, res *Result) (*unstructured.Unstructured, api.ProvisionObject, error) {
+// refuses the object; apply reads the live object for it and makes the write. It returns the live
+// object, nil when the loop leaves it out of this pass, and the inventory entry, nil when the
+// object leaves the inventory.
+func (l *Loop) apply(ctx context.Context, p *api.Provision, node string, obj *unstructured.Unstructured, last map[key]api.ProvisionObject, res *Result) (*unstructured.Unstructured, *api.ProvisionObject, error) {
 	lbls := obj.GetLabels()
 	if lbls == nil {
 		lbls = map[string]string{}
@@ -202,8 +206,9 @@ func (l *Loop) apply(ctx context.Context, p *api.Provision, node string, obj *un
 	if err := l.Reader.Get(ctx, client.ObjectKeyFromObject(obj), live); apierrors.IsNotFound(err) {
 		live = nil
 	} else if err != nil {
-		return nil, entry, err
+		return nil, nil, err
 	}
+	var moved *AddressChange
 	if gk == machineGK && live != nil {
 		rendered, _, _ := unstructured.NestedString(obj.Object, "spec", "address")
 		was, _, _ := unstructured.NestedString(live.Object, "spec", "address")
@@ -211,34 +216,49 @@ func (l *Loop) apply(ctx context.Context, p *api.Provision, node string, obj *un
 			// The Machine keeps the address its node was installed and joined under, which a
 			// restarted VM may have lost; the member is replaced instead.
 			if err := unstructured.SetNestedField(obj.Object, was, "spec", "address"); err != nil {
-				return nil, entry, err
+				return nil, nil, err
 			}
-			res.AddressChanged = append(res.AddressChanged, AddressChange{Machine: obj.GetName(), From: was, To: rendered})
+			moved = &AddressChange{Machine: obj.GetName(), From: was, To: rendered}
 		}
 	}
 	raw, err := json.Marshal(obj.Object)
 	if err != nil {
-		return nil, entry, err
+		return nil, nil, err
 	}
 	sum := sha256.Sum256(raw)
 	entry.Hash = hex.EncodeToString(sum[:])
-	switch d := decideApply(owner{provision: p.Name}, rendered{gk: gk, hash: entry.Hash}, prev, live); d.action {
+	d := decideApply(ownerOf(p), rendered{gk: gk, hash: entry.Hash}, prev, live)
+	switch d.action {
 	case gone:
 		res.Gone = append(res.Gone, obj.GetName())
-		return nil, entry, nil
+		return nil, nil, nil
 	case conflict:
-		res.Conflicts = append(res.Conflicts, obj.GetKind()+" "+obj.GetName())
-		return nil, entry, nil
-	case retain:
-		entry.Generation = live.GetGeneration()
-		return live, entry, nil
+		res.Conflicts = append(res.Conflicts, fmt.Sprintf("%s %s (%s)", obj.GetKind(), obj.GetName(), d.reason))
+		if prev == nil {
+			return nil, nil, nil
+		}
+		// The entry stays, so the object that replaced the Provision's is never adopted, and the
+		// Provision's is made again once the replacement is gone.
+		kept := *prev
+		kept.Node, kept.Removing = node, false
+		return nil, &kept, nil
 	}
+	if moved != nil {
+		res.AddressChanged = append(res.AddressChanged, *moved)
+	}
+	if d.action == retain {
+		entry.UID, entry.Generation = d.uid, live.GetGeneration()
+		return live, &entry, nil
+	}
+	// The uid makes the apply fail, rather than take over, if another object took the name
+	// since the read.
+	obj.SetUID(d.uid)
 	// Apply decodes the server's answer into obj, which is then the live object.
 	if err := l.Client.Apply(ctx, client.ApplyConfigurationFromUnstructured(obj), client.FieldOwner(fieldManager(p)), client.ForceOwnership); err != nil {
-		return nil, entry, fmt.Errorf("apply %s %s: %w", obj.GetKind(), obj.GetName(), err)
+		return nil, nil, fmt.Errorf("apply %s %s: %w", obj.GetKind(), obj.GetName(), err)
 	}
-	entry.Generation = obj.GetGeneration()
-	return obj, entry, nil
+	entry.UID, entry.Generation = obj.GetUID(), obj.GetGeneration()
+	return obj, &entry, nil
 }
 
 // ranInstalled reports whether the controller ever read the Machine's node as an installed node,

@@ -43,8 +43,9 @@ const (
 	ReasonValuesInvalid = "ValuesInvalid"
 	// ReasonGraphFailed: the graph could not be rendered, or an object not be applied or removed.
 	ReasonGraphFailed = "GraphFailed"
-	// ReasonConflict: objects of the names the graph renders exist and the Provision did not
-	// make them.
+	// ReasonConflict: objects of the names the graph renders, or of entries being removed, exist
+	// and are not the Provision's: it did not make them, or they replaced the objects it made.
+	// Removal waits on them.
 	ReasonConflict = "Conflict"
 	// ReasonPending: resources of the graph wait for data or for readiness.
 	ReasonPending = "Pending"
@@ -356,8 +357,12 @@ func (r *ProvisionReconciler) deleted(ctx context.Context, p *api.Provision, loo
 	}
 	p.Status.Inventory = res.Inventory
 	cond := readyCondition(metav1.ConditionFalse, ReasonRemoving, removingMessage(res))
-	if err != nil {
+	switch {
+	case err != nil:
 		cond = readyCondition(metav1.ConditionFalse, ReasonGraphFailed, err.Error())
+	case len(res.Conflicts) > 0:
+		// The finalizer stays: the inventory keeps the entries of the objects removal waits on.
+		cond = conflictCondition(res)
 	}
 	cond.ObservedGeneration = p.Generation
 	meta.SetStatusCondition(&p.Status.Conditions, cond)
@@ -386,6 +391,12 @@ func removingMessage(res provision.Result) string {
 	return msg
 }
 
+// conflictCondition is the Ready condition that names the objects the loop leaves alone.
+func conflictCondition(res provision.Result) metav1.Condition {
+	return readyCondition(metav1.ConditionFalse, ReasonConflict,
+		"objects of these names exist and are not the Provision's: "+strings.Join(res.Conflicts, ", "))
+}
+
 // provisionReady is the Ready condition after a pass of the loop, from the most to the least urgent
 // thing to say.
 func provisionReady(p *api.Provision, res provision.Result, loopErr error) metav1.Condition {
@@ -393,8 +404,7 @@ func provisionReady(p *api.Provision, res provision.Result, loopErr error) metav
 	case loopErr != nil:
 		return readyCondition(metav1.ConditionFalse, ReasonGraphFailed, loopErr.Error())
 	case len(res.Conflicts) > 0:
-		return readyCondition(metav1.ConditionFalse, ReasonConflict,
-			"objects of these names exist and the Provision did not make them: "+strings.Join(res.Conflicts, ", "))
+		return conflictCondition(res)
 	case len(res.Pending) > 0 || len(res.NotReady) > 0:
 		return readyCondition(metav1.ConditionFalse, ReasonPending, "waiting for "+strings.Join(slices.Concat(res.Pending, res.NotReady), ", "))
 	case res.Removing > 0:

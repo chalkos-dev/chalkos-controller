@@ -3,11 +3,11 @@ package provision
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"slices"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
@@ -16,8 +16,7 @@ import (
 // tiers orders objects for removal: Machines first, then the rest by wave, highest first.
 func tiers(objs []api.ProvisionObject) [][]api.ProvisionObject {
 	rank := func(o api.ProvisionObject) int32 {
-		gv, _ := schema.ParseGroupVersion(o.APIVersion)
-		if removedFirst(schema.GroupKind{Group: gv.Group, Kind: o.Kind}) {
+		if removedFirst(gkOf(o)) {
 			return 1 << 30
 		}
 		return o.Wave
@@ -36,7 +35,8 @@ func tiers(objs []api.ProvisionObject) [][]api.ProvisionObject {
 
 // remove deletes the objects tier by tier: a tier's objects are deleted once every object of the
 // tiers before it is gone. It returns the objects not gone yet. A held object stays, and so does
-// everything after it.
+// everything after it; so does an object that is not the Provision's, which the loop reports as a
+// conflict.
 func (l *Loop) remove(ctx context.Context, p *api.Provision, objs []api.ProvisionObject, res *Result) ([]api.ProvisionObject, error) {
 	ts := tiers(objs)
 	for i, tier := range ts {
@@ -51,11 +51,18 @@ func (l *Loop) remove(ctx context.Context, p *api.Provision, objs []api.Provisio
 			} else if err != nil {
 				return slices.Concat(ts[i:]...), err
 			}
-			d := decideRemove(owner{provision: p.Name}, o, live)
+			d := decideRemove(ownerOf(p), o, live)
 			if d.action == gone {
 				continue
 			}
 			left = true
+			if d.action == conflict {
+				// The object is not the Provision's, yet it may stand where the entry's stood, such
+				// as someone's own Machine of the name that uses the VM the next tier holds. The loop
+				// leaves it alone and removes nothing after it.
+				res.Conflicts = append(res.Conflicts, fmt.Sprintf("%s %s (%s; removal waits until someone deletes it)", o.Kind, o.Name, d.reason))
+				continue
+			}
 			if why, err := held(ctx, l.Reader, live); err != nil {
 				return slices.Concat(ts[i:]...), err
 			} else if why != "" {

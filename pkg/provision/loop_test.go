@@ -141,7 +141,7 @@ func TestLoopRefusesForeignObjects(t *testing.T) {
 		t.Fatal(err)
 	}
 	res := pass(t, loop(), provisionIn(t, namespace), machinesClass(t), "a")
-	if !slices.Equal(res.Conflicts, []string{"ConfigMap a"}) {
+	if !slices.Equal(res.Conflicts, []string{"ConfigMap a (the Provision did not make it)"}) {
 		t.Errorf("conflicts = %v", res.Conflicts)
 	}
 	var cm corev1.ConfigMap
@@ -225,7 +225,7 @@ func TestLoopHoldsEndpointsInUse(t *testing.T) {
 		}
 	}
 	p := &api.Provision{ObjectMeta: metav1.ObjectMeta{Name: "api", Namespace: namespace}}
-	last := []api.ProvisionObject{{APIVersion: "fleet.chalkos.dev/v1alpha1", Kind: "Endpoint", Name: "prod-api", Node: "endpoint", Wave: 3}}
+	last := []api.ProvisionObject{{APIVersion: "fleet.chalkos.dev/v1alpha1", Kind: "Endpoint", Name: "prod-api", UID: ep.UID, Node: "endpoint", Wave: 3}}
 	res, err := loop().Remove(t.Context(), p, last)
 	if err != nil {
 		t.Fatal(err)
@@ -295,3 +295,194 @@ func TestLoopKeepsAnInstalledMachinesAddress(t *testing.T) {
 		})
 	}
 }
+
+// replace deletes the namespace's ConfigMap a and makes another of the name, with the labels of
+// the one it replaces and its data, and returns it.
+func replace(t *testing.T, namespace string) *corev1.ConfigMap {
+	t.Helper()
+	key := client.ObjectKey{Namespace: namespace, Name: "a"}
+	var old corev1.ConfigMap
+	if err := k8sClient.Get(t.Context(), key, &old); err != nil {
+		t.Fatal(err)
+	}
+	if err := k8sClient.Delete(t.Context(), &old); err != nil {
+		t.Fatal(err)
+	}
+	repl := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: namespace, Labels: old.Labels}, Data: old.Data}
+	if err := k8sClient.Create(t.Context(), repl); err != nil {
+		t.Fatal(err)
+	}
+	if repl.Generation != old.Generation {
+		t.Fatalf("generation %d, replaced %d", repl.Generation, old.Generation)
+	}
+	return repl
+}
+
+// untouched fails t unless the ConfigMap is as it was.
+func untouched(t *testing.T, cm *corev1.ConfigMap) {
+	t.Helper()
+	var now corev1.ConfigMap
+	if err := k8sClient.Get(t.Context(), client.ObjectKeyFromObject(cm), &now); err != nil {
+		t.Fatalf("the replacement is gone: %v", err)
+	}
+	if now.UID != cm.UID || now.ResourceVersion != cm.ResourceVersion {
+		t.Errorf("the replacement changed: uid %s, resourceVersion %s; was %s, %s", now.UID, now.ResourceVersion, cm.UID, cm.ResourceVersion)
+	}
+}
+
+// entryOf is the inventory's entry of the kind and name.
+func entryOf(t *testing.T, inv []api.ProvisionObject, kind, name string) api.ProvisionObject {
+	t.Helper()
+	i := slices.IndexFunc(inv, func(o api.ProvisionObject) bool { return o.Kind == kind && o.Name == name })
+	if i < 0 {
+		t.Fatalf("no %s %s in the inventory %+v", kind, name, inv)
+	}
+	return inv[i]
+}
+
+// An object that took the name of one the Provision made, with its labels and generation, is
+// neither applied nor removed: the loop reports it, keeps the entry of the object it made, and
+// makes that object again once the replacement is gone.
+func TestLoopLeavesAReplacementAlone(t *testing.T) {
+	t.Run("before a spec change", func(t *testing.T) {
+		namespace := ns(t)
+		p, l, class := provisionIn(t, namespace), loop(), machinesClass(t)
+		pass(t, l, p, class, "a")
+		made := entryOf(t, p.Status.Inventory, "ConfigMap", "a")
+		if made.UID == "" {
+			t.Fatalf("no uid in %+v", made)
+		}
+		repl := replace(t, namespace)
+		p.Spec.Values = js(t, map[string]any{"zone": "b"})
+		res := pass(t, l, p, class, "a")
+		if want := []string{"ConfigMap a (it replaced the Provision's object of uid " + string(made.UID) + ")"}; !slices.Equal(res.Conflicts, want) {
+			t.Errorf("conflicts = %v, want %v", res.Conflicts, want)
+		}
+		untouched(t, repl)
+		if e := entryOf(t, res.Inventory, "ConfigMap", "a"); e.UID != made.UID {
+			t.Errorf("entry uid %s, want %s", e.UID, made.UID)
+		}
+		if err := k8sClient.Delete(t.Context(), repl); err != nil {
+			t.Fatal(err)
+		}
+		res = pass(t, l, p, class, "a")
+		var again corev1.ConfigMap
+		if err := k8sClient.Get(t.Context(), client.ObjectKeyFromObject(repl), &again); err != nil {
+			t.Fatal(err)
+		}
+		if e := entryOf(t, res.Inventory, "ConfigMap", "a"); len(res.Conflicts) != 0 || e.UID != again.UID {
+			t.Errorf("conflicts %v, entry uid %s, want none and %s", res.Conflicts, e.UID, again.UID)
+		}
+	})
+	t.Run("before removal", func(t *testing.T) {
+		namespace := ns(t)
+		p, l, class := provisionIn(t, namespace), loop(), machinesClass(t)
+		pass(t, l, p, class, "a")
+		made := entryOf(t, p.Status.Inventory, "ConfigMap", "a")
+		repl := replace(t, namespace)
+		res, err := l.Remove(t.Context(), p, p.Status.Inventory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Conflicts) != 1 || len(res.Inventory) != 1 || res.Inventory[0].UID != made.UID {
+			t.Errorf("conflicts %v, inventory %+v; want one of each, of uid %s", res.Conflicts, res.Inventory, made.UID)
+		}
+		untouched(t, repl)
+		if err := k8sClient.Delete(t.Context(), repl); err != nil {
+			t.Fatal(err)
+		}
+		if res, err = l.Remove(t.Context(), p, res.Inventory); err != nil || len(res.Inventory) != 0 {
+			t.Errorf("inventory %+v, %v; want empty", res.Inventory, err)
+		}
+	})
+}
+
+// Removal waits on an object of an entry that is not the Provision's, such as someone's own
+// Machine that replaced the Provision's: it neither deletes it nor goes on to the objects the
+// Machine needs, such as its VM. It reports the object and keeps every entry, until someone
+// deletes the object.
+func TestLoopRemovalWaitsOnAConflict(t *testing.T) {
+	namespace := ns(t)
+	p, l, class := provisionIn(t, namespace), loop(), machinesClass(t)
+	runPod(t, namespace, "a", "10.244.0.7")
+	pass(t, l, p, class, "a")
+	made := entryOf(t, p.Status.Inventory, "Machine", "a")
+	key := client.ObjectKey{Namespace: namespace, Name: "a"}
+	var m v1.Machine
+	if err := k8sClient.Get(t.Context(), key, &m); err != nil {
+		t.Fatal(err)
+	}
+	if err := k8sClient.Delete(t.Context(), &m); err != nil {
+		t.Fatal(err)
+	}
+	own := &v1.Machine{ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: namespace}, Spec: m.Spec}
+	if err := k8sClient.Create(t.Context(), own); err != nil {
+		t.Fatal(err)
+	}
+	res, err := l.Remove(t.Context(), p, p.Status.Inventory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"Machine a (it replaced the Provision's object of uid " + string(made.UID) + "; removal waits until someone deletes it)"}
+	if !slices.Equal(res.Conflicts, want) || res.Removing != 2 || len(res.Inventory) != 2 {
+		t.Fatalf("conflicts %v, removing %d, inventory %+v; want %v and both entries", res.Conflicts, res.Removing, res.Inventory, want)
+	}
+	var vm corev1.ConfigMap
+	if err := k8sClient.Get(t.Context(), key, &vm); err != nil || vm.DeletionTimestamp != nil {
+		t.Fatalf("the VM's ConfigMap went before the Machine: %v", err)
+	}
+	if err := k8sClient.Get(t.Context(), key, &m); err != nil || m.UID != own.UID || m.DeletionTimestamp != nil {
+		t.Fatalf("Machine a = %v, uid %s, deleting %v; want %s left alone", err, m.UID, m.DeletionTimestamp, own.UID)
+	}
+
+	if err := k8sClient.Delete(t.Context(), own); err != nil {
+		t.Fatal(err)
+	}
+	if res, err = l.Remove(t.Context(), p, res.Inventory); err != nil || len(res.Conflicts) != 0 {
+		t.Fatalf("conflicts %v, %v", res.Conflicts, err)
+	}
+	if err := k8sClient.Get(t.Context(), key, &vm); !apierrors.IsNotFound(err) {
+		t.Errorf("ConfigMap a = %v, want gone", err)
+	}
+	if res, err = l.Remove(t.Context(), p, res.Inventory); err != nil || len(res.Inventory) != 0 {
+		t.Errorf("inventory %+v, %v; want empty", res.Inventory, err)
+	}
+}
+
+// A pass whose result is lost, as when the controller stops between applying and writing the
+// status, leaves objects the inventory does not name or names by an older uid. The next pass
+// takes them over: it makes no other object and removes none.
+func TestLoopConvergesAfterALostPass(t *testing.T) {
+	namespace := ns(t)
+	p, l, class := provisionIn(t, namespace), loop(), machinesClass(t)
+	runPod(t, namespace, "a", "10.244.0.7")
+	lost := *p
+	pass(t, l, &lost, class, "a") // the first objects, unrecorded
+	res := pass(t, l, p, class, "a")
+	if len(res.Conflicts) != 0 || len(res.Inventory) != 2 {
+		t.Fatalf("conflicts %v, inventory %+v", res.Conflicts, res.Inventory)
+	}
+	key := client.ObjectKey{Namespace: namespace, Name: "a"}
+	var vm corev1.ConfigMap
+	if err := k8sClient.Get(t.Context(), key, &vm); err != nil {
+		t.Fatal(err)
+	}
+	if e := entryOf(t, res.Inventory, "ConfigMap", "a"); e.UID != vm.UID {
+		t.Fatalf("entry uid %s, want %s", e.UID, vm.UID)
+	}
+	// Someone deletes the VM's ConfigMap; the pass that makes it again is lost.
+	if err := k8sClient.Delete(t.Context(), &vm); err != nil {
+		t.Fatal(err)
+	}
+	lost = *p
+	pass(t, l, &lost, class, "a")
+	res = pass(t, l, p, class, "a")
+	var again corev1.ConfigMap
+	if err := k8sClient.Get(t.Context(), key, &again); err != nil {
+		t.Fatal(err)
+	}
+	if e := entryOf(t, res.Inventory, "ConfigMap", "a"); len(res.Conflicts) != 0 || e.UID != again.UID || again.UID == vm.UID {
+		t.Errorf("conflicts %v, entry uid %s; want none and %s", res.Conflicts, e.UID, again.UID)
+	}
+}
+
