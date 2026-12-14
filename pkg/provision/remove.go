@@ -47,9 +47,13 @@ func (l *Loop) remove(ctx context.Context, p *api.Provision, objs []api.Provisio
 			live.SetKind(o.Kind)
 			err := l.Reader.Get(ctx, client.ObjectKey{Namespace: p.Namespace, Name: o.Name}, live)
 			if apierrors.IsNotFound(err) {
-				continue
+				live = nil
 			} else if err != nil {
 				return slices.Concat(ts[i:]...), err
+			}
+			d := decideRemove(owner{provision: p.Name}, o, live)
+			if d.action == gone {
+				continue
 			}
 			left = true
 			if why, err := held(ctx, l.Reader, live); err != nil {
@@ -58,11 +62,10 @@ func (l *Loop) remove(ctx context.Context, p *api.Provision, objs []api.Provisio
 				res.Held = append(res.Held, why)
 				continue
 			}
-			if live.GetDeletionTimestamp() != nil {
+			if d.action == wait {
 				continue
 			}
-			uid := live.GetUID()
-			if err := l.Client.Delete(ctx, live, client.Preconditions{UID: &uid}); client.IgnoreNotFound(err) != nil {
+			if err := l.Client.Delete(ctx, live, client.Preconditions{UID: &d.uid}); client.IgnoreNotFound(err) != nil {
 				return slices.Concat(ts[i:]...), err
 			}
 		}

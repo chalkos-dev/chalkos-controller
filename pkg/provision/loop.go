@@ -177,9 +177,9 @@ func (l *Loop) read(ctx context.Context, p *api.Provision, ref *unstructured.Uns
 }
 
 // apply makes one rendered object live, with the provision label and, on Machines and
-// Endpoints, the cluster label. It applies when the object is missing, when its rendered hash
-// changed or when someone changed it since; it refuses an object of the name the Provision did
-// not make. A nil object means the loop leaves it out of this pass.
+// Endpoints, the cluster label. decideApply decides whether it creates, updates, retains or
+// refuses the object; apply reads the live object for it and makes the write. A nil object means
+// the loop leaves it out of this pass.
 func (l *Loop) apply(ctx context.Context, p *api.Provision, node string, obj *unstructured.Unstructured, last map[key]api.ProvisionObject, res *Result) (*unstructured.Unstructured, api.ProvisionObject, error) {
 	lbls := obj.GetLabels()
 	if lbls == nil {
@@ -193,16 +193,18 @@ func (l *Loop) apply(ctx context.Context, p *api.Provision, node string, obj *un
 	}
 	obj.SetLabels(lbls)
 	entry := api.ProvisionObject{APIVersion: obj.GetAPIVersion(), Kind: obj.GetKind(), Name: obj.GetName(), Node: node}
-	prev, had := last[keyOf(entry)]
-
+	var prev *api.ProvisionObject
+	if o, ok := last[keyOf(entry)]; ok {
+		prev = &o
+	}
 	live := &unstructured.Unstructured{}
 	live.SetGroupVersionKind(obj.GroupVersionKind())
-	err := l.Reader.Get(ctx, client.ObjectKeyFromObject(obj), live)
-	exists := err == nil
-	if err != nil && !apierrors.IsNotFound(err) {
+	if err := l.Reader.Get(ctx, client.ObjectKeyFromObject(obj), live); apierrors.IsNotFound(err) {
+		live = nil
+	} else if err != nil {
 		return nil, entry, err
 	}
-	if gk == machineGK && exists {
+	if gk == machineGK && live != nil {
 		rendered, _, _ := unstructured.NestedString(obj.Object, "spec", "address")
 		was, _, _ := unstructured.NestedString(live.Object, "spec", "address")
 		if rendered != "" && was != "" && rendered != was && ranInstalled(live) {
@@ -220,14 +222,14 @@ func (l *Loop) apply(ctx context.Context, p *api.Provision, node string, obj *un
 	}
 	sum := sha256.Sum256(raw)
 	entry.Hash = hex.EncodeToString(sum[:])
-	switch {
-	case had && !recreated(gk) && (!exists || live.GetDeletionTimestamp() != nil):
+	switch d := decideApply(owner{provision: p.Name}, rendered{gk: gk, hash: entry.Hash}, prev, live); d.action {
+	case gone:
 		res.Gone = append(res.Gone, obj.GetName())
 		return nil, entry, nil
-	case exists && !had && live.GetLabels()[api.LabelProvision] != p.Name:
+	case conflict:
 		res.Conflicts = append(res.Conflicts, obj.GetKind()+" "+obj.GetName())
 		return nil, entry, nil
-	case exists && had && !prev.Removing && prev.Hash == entry.Hash && prev.Generation == live.GetGeneration():
+	case retain:
 		entry.Generation = live.GetGeneration()
 		return live, entry, nil
 	}
