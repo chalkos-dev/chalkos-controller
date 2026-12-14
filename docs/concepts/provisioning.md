@@ -207,6 +207,14 @@ objects of these names exist and are not the Provision's: Machine prod-workers-7
 
 Removal goes on once someone deletes the object. The controller checks again within 10 seconds.
 
+An object's group, kind and name identify it, and its version is how the controller reads it. A
+class that moves an object to another version its kind serves, such as `v1beta1` to `v1`, keeps the
+object: the entry takes the new version and the object stays. An entry whose version the API server
+no longer serves is read and removed through a version it serves, the one it prefers if the kind
+has it. Before it takes an object for gone, the controller asks the API server which versions it
+serves, so the entry stays while the object exists, even when its version was retired after the
+controller last read through it.
+
 An object the inventory does not name, or names by an older uid, is the Provision's only if the
 controller applied it: it carries the label `fleet.chalkos.dev/provision` with the Provision's name,
 and fields of the Provision's field manager `fleet.chalkos.dev/provision/<name>`. That covers a

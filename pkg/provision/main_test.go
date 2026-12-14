@@ -24,8 +24,9 @@ import (
 )
 
 var (
-	k8sClient client.Client
-	live      *provision.Engine
+	k8sClient       client.Client
+	discoveryClient discovery.DiscoveryInterface
+	live            *provision.Engine
 
 	// envOnce starts the envtest API server for the first test that needs it.
 	envOnce sync.Once
@@ -99,7 +100,11 @@ func setup(cfg *rest.Config) error {
 	if err != nil {
 		return err
 	}
-	if err := servesOpenAPI(cfg, "apis/fleet.chalkos.dev/v1alpha1", "apis/kubevirt.io/v1", "apis/cdi.kubevirt.io/v1beta1"); err != nil {
+	if discoveryClient, err = discovery.NewDiscoveryClientForConfigAndClient(cfg, hc); err != nil {
+		return err
+	}
+	if err := servesOpenAPI(cfg, "apis/fleet.chalkos.dev/v1alpha1", "apis/kubevirt.io/v1", "apis/cdi.kubevirt.io/v1beta1",
+		"apis/test.chalkos.dev/v1", "apis/test.chalkos.dev/v1beta1"); err != nil {
 		return err
 	}
 	c, err := compiler.NewCompiler(cfg, hc)

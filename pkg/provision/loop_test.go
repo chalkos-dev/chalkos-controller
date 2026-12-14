@@ -1,14 +1,20 @@
 package provision_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/rand"
+	"k8s.io/apimachinery/pkg/util/wait"
+	"k8s.io/client-go/discovery"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
@@ -84,7 +90,9 @@ func pass(t *testing.T, l *provision.Loop, p *api.Provision, class *api.Provisio
 	return res
 }
 
-func loop() *provision.Loop { return &provision.Loop{Client: k8sClient, Reader: k8sClient} }
+func loop() *provision.Loop {
+	return &provision.Loop{Client: k8sClient, Reader: k8sClient, Discovery: discoveryClient}
+}
 
 func provisionIn(t *testing.T, namespace string) *api.Provision {
 	p := provisionOf(t, map[string]any{"zone": "a"})
@@ -486,3 +494,166 @@ func TestLoopConvergesAfterALostPass(t *testing.T) {
 	}
 }
 
+// gadgetClass makes one Gadget of the version.
+func gadgetClass(t *testing.T, version string) *api.ProvisionClass {
+	return &api.ProvisionClass{ObjectMeta: metav1.ObjectMeta{Name: "gadgets"}, Spec: api.ProvisionClassSpec{
+		Schema: js(t, map[string]any{"zone": "string"}),
+		Resources: []api.ProvisionResource{{ID: "gadget", Template: js(t, map[string]any{
+			"apiVersion": "test.chalkos.dev/" + version, "kind": "Gadget",
+			"metadata": map[string]any{"name": "g"},
+			"spec":     map[string]any{"zone": "${schema.spec.zone}"},
+		})}},
+	}}
+}
+
+// gadget reads the namespace's Gadget g.
+func gadget(t *testing.T, namespace string) (*unstructured.Unstructured, error) {
+	t.Helper()
+	u := &unstructured.Unstructured{}
+	u.SetAPIVersion("test.chalkos.dev/v1")
+	u.SetKind("Gadget")
+	return u, k8sClient.Get(t.Context(), client.ObjectKey{Namespace: namespace, Name: "g"}, u)
+}
+
+// A class that moves an object to another served version of its kind keeps the object: the
+// inventory keeps one entry of the same uid, under the new version, and nothing is removed.
+func TestLoopKeepsAnObjectAcrossVersions(t *testing.T) {
+	namespace := ns(t)
+	p, l := provisionIn(t, namespace), loop()
+	pass(t, l, p, gadgetClass(t, "v1beta1"))
+	before, err := gadget(t, namespace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := pass(t, l, p, gadgetClass(t, "v1"))
+	if res.Removing != 0 || len(res.Inventory) != 1 {
+		t.Fatalf("removing %d, inventory %+v", res.Removing, res.Inventory)
+	}
+	if e := res.Inventory[0]; e.APIVersion != "test.chalkos.dev/v1" || e.UID != before.GetUID() {
+		t.Errorf("entry %+v, want test.chalkos.dev/v1 of uid %s", e, before.GetUID())
+	}
+	after, err := gadget(t, namespace)
+	if err != nil {
+		t.Fatalf("the Gadget is gone: %v", err)
+	}
+	if after.GetUID() != before.GetUID() || after.GetDeletionTimestamp() != nil {
+		t.Errorf("Gadget uid %s, deleting %v; want %s, not deleting", after.GetUID(), after.GetDeletionTimestamp(), before.GetUID())
+	}
+}
+
+// An entry of a version the API server no longer serves, as an older class's, is still removed:
+// the loop reads and deletes the object through a version it serves.
+func TestLoopRemovesAnObjectOfARetiredVersion(t *testing.T) {
+	namespace := ns(t)
+	p, l := provisionIn(t, namespace), loop()
+	pass(t, l, p, gadgetClass(t, "v1beta1"))
+	last := slices.Clone(p.Status.Inventory)
+	last[0].APIVersion = "test.chalkos.dev/v1alpha1"
+	res, err := l.Remove(t.Context(), p, last)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gadget(t, namespace); !apierrors.IsNotFound(err) {
+		t.Errorf("Gadget = %v, want gone", err)
+	}
+	// The next pass finds it gone.
+	if res, err = l.Remove(t.Context(), p, res.Inventory); err != nil || len(res.Inventory) != 0 {
+		t.Errorf("inventory %+v, %v; want empty", res.Inventory, err)
+	}
+}
+
+// serve sets whether the API server serves the version of the CRD, and waits until its discovery
+// says so.
+func serve(t *testing.T, crd, version string, served bool) {
+	t.Helper()
+	// Without the test's cancel, to serve the version again in a cleanup.
+	ctx := context.WithoutCancel(t.Context())
+	u := &unstructured.Unstructured{}
+	u.SetAPIVersion("apiextensions.k8s.io/v1")
+	u.SetKind("CustomResourceDefinition")
+	if err := k8sClient.Get(ctx, client.ObjectKey{Name: crd}, u); err != nil {
+		t.Fatal(err)
+	}
+	versions, _, _ := unstructured.NestedSlice(u.Object, "spec", "versions")
+	for _, v := range versions {
+		if v := v.(map[string]any); v["name"] == version {
+			v["served"] = served
+		}
+	}
+	if err := unstructured.SetNestedSlice(u.Object, versions, "spec", "versions"); err != nil {
+		t.Fatal(err)
+	}
+	if err := k8sClient.Update(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	group, _, _ := unstructured.NestedString(u.Object, "spec", "group")
+	kind, _, _ := unstructured.NestedString(u.Object, "spec", "names", "kind")
+	gv := group + "/" + version
+	err := wait.PollUntilContextTimeout(ctx, 100*time.Millisecond, 30*time.Second, true, func(context.Context) (bool, error) {
+		rs, err := discoveryClient.ServerResourcesForGroupVersion(gv)
+		if err != nil && !apierrors.IsNotFound(err) {
+			return false, err
+		}
+		lists := rs != nil && slices.ContainsFunc(rs.APIResources, func(r metav1.APIResource) bool { return r.Kind == kind })
+		return lists == served, nil
+	})
+	if err != nil {
+		t.Fatalf("%s served %v: %v", gv, served, err)
+	}
+}
+
+// A client that read an object through a version before the API server stopped serving it still
+// maps the kind to that version, and reading through it answers NotFound rather than no match.
+// Removal reads the object again through a version the API server serves before it takes the
+// object for gone, and deletes it.
+func TestLoopRemovesAnObjectOfAVersionRetiredSinceItsRead(t *testing.T) {
+	namespace := ns(t)
+	w := &unstructured.Unstructured{}
+	w.SetAPIVersion("test.chalkos.dev/v1beta1")
+	w.SetKind("Widget")
+	w.SetName("w")
+	w.SetNamespace(namespace)
+	if err := k8sClient.Create(t.Context(), w); err != nil {
+		t.Fatal(err)
+	}
+	last := []api.ProvisionObject{{APIVersion: "test.chalkos.dev/v1beta1", Kind: "Widget", Name: "w", UID: w.GetUID(), Node: "widget"}}
+	serve(t, "widgets.test.chalkos.dev", "v1beta1", false)
+	t.Cleanup(func() { serve(t, "widgets.test.chalkos.dev", "v1beta1", true) })
+	p, l := provisionIn(t, namespace), loop()
+	res, err := l.Remove(t.Context(), p, last)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := &unstructured.Unstructured{}
+	now.SetAPIVersion("test.chalkos.dev/v1")
+	now.SetKind("Widget")
+	if err := k8sClient.Get(t.Context(), client.ObjectKeyFromObject(w), now); !apierrors.IsNotFound(err) {
+		t.Errorf("Widget = %v, inventory %+v; want gone", err, res.Inventory)
+	}
+	if res, err = l.Remove(t.Context(), p, res.Inventory); err != nil || len(res.Inventory) != 0 {
+		t.Errorf("inventory %+v, %v; want empty", res.Inventory, err)
+	}
+}
+
+// failingDiscovery is discovery that cannot reach the API server.
+type failingDiscovery struct{ discovery.DiscoveryInterface }
+
+var errDiscovery = errors.New("discovery is down")
+
+func (failingDiscovery) ServerGroups() (*metav1.APIGroupList, error) { return nil, errDiscovery }
+
+// An object that reads as NotFound may still exist through another version, which only discovery
+// tells. When discovery fails, removal keeps the entry and fails, so the Provision keeps its
+// finalizer and removal tries again.
+func TestLoopKeepsAnEntryWhenDiscoveryFails(t *testing.T) {
+	namespace := ns(t)
+	last := []api.ProvisionObject{{APIVersion: "test.chalkos.dev/v1beta1", Kind: "Widget", Name: "w", UID: "u1", Node: "widget"}}
+	l := &provision.Loop{Client: k8sClient, Reader: k8sClient, Discovery: failingDiscovery{discoveryClient}}
+	res, err := l.Remove(t.Context(), provisionIn(t, namespace), last)
+	if !errors.Is(err, errDiscovery) || apierrors.IsNotFound(err) {
+		t.Errorf("error %v, want the discovery error, not NotFound", err)
+	}
+	if len(res.Inventory) != 1 {
+		t.Errorf("inventory %+v, want the entry kept", res.Inventory)
+	}
+}

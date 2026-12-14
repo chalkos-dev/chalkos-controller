@@ -205,7 +205,10 @@ spec:
                     made, as the controller last applied it.
                   properties:
                     apiVersion:
-                      description: APIVersion of the object.
+                      description: |-
+                        APIVersion is the version the controller last applied the object through. The object's
+                        group, kind and name identify it: a class that moves it to another served version of its
+                        kind names the same object.
                       type: string
                     generation:
                       description: |-

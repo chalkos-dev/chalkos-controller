@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	utilrand "k8s.io/apimachinery/pkg/util/rand"
+	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/tools/events"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -68,9 +69,11 @@ type ProvisionReconciler struct {
 	Client client.Client
 	// Reader reads the objects a class names past the manager's cache, which holds only the
 	// metadata of an externalRef's kind, for its watch.
-	Reader   client.Reader
-	Recorder events.EventRecorder
-	Engine   *provision.Engine
+	Reader client.Reader
+	// Discovery tells which versions the API server serves now, for removal.
+	Discovery discovery.DiscoveryInterface
+	Recorder  events.EventRecorder
+	Engine    *provision.Engine
 	// Poll is how soon a Provision is evaluated again while anything is pending, not ready or
 	// being removed; Resync otherwise. A change of an object its class reads through an
 	// externalRef evaluates it at once.
@@ -126,7 +129,7 @@ func (r *ProvisionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	if err := r.Client.Get(ctx, req.NamespacedName, &p); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	loop := &provision.Loop{Client: r.Client, Reader: r.Reader}
+	loop := &provision.Loop{Client: r.Client, Reader: r.Reader, Discovery: r.Discovery}
 	if !p.DeletionTimestamp.IsZero() {
 		return r.deleted(ctx, &p, loop)
 	}

@@ -27,6 +27,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/apimachinery/pkg/util/yaml"
+	"k8s.io/client-go/discovery"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	clientretry "k8s.io/client-go/util/retry"
@@ -168,9 +169,13 @@ func start(ctx context.Context, cfg *rest.Config, done chan<- error) error {
 	if err := (&controllers.ProvisionClassReconciler{Client: mgr.GetClient(), Engine: engine, Retry: retry}).SetupWithManager(mgr); err != nil {
 		return err
 	}
+	dc, err := discovery.NewDiscoveryClientForConfigAndClient(cfg, hc)
+	if err != nil {
+		return err
+	}
 	// A Provision whose objects are all applied is evaluated again only on a change: the tests
 	// show that one comes without waiting for a resync.
-	if err := (&controllers.ProvisionReconciler{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Recorder: mgr.GetEventRecorder("chalkos-controller"),
+	if err := (&controllers.ProvisionReconciler{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Discovery: dc, Recorder: mgr.GetEventRecorder("chalkos-controller"),
 		Engine: engine, Poll: 200 * time.Millisecond, Resync: time.Hour}).SetupWithManager(mgr); err != nil {
 		return err
 	}

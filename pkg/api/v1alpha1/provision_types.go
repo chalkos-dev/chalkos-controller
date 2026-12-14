@@ -246,7 +246,9 @@ type ProvisionMember struct {
 
 // ProvisionObject is an object the Provision's graph made, as the controller last applied it.
 type ProvisionObject struct {
-	// APIVersion of the object.
+	// APIVersion is the version the controller last applied the object through. The object's
+	// group, kind and name identify it: a class that moves it to another served version of its
+	// kind names the same object.
 	APIVersion string `json:"apiVersion"`
 	// Kind of the object.
 	Kind string `json:"kind"`

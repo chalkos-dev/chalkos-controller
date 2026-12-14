@@ -17,6 +17,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/discovery"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
@@ -31,6 +33,9 @@ type Loop struct {
 	Client client.Client
 	// Reader reads them past any cache, so no informer starts for the kinds a class names.
 	Reader client.Reader
+	// Discovery tells which versions the API server serves now, for removal, which reads an
+	// object through a served one once its recorded version is retired.
+	Discovery discovery.DiscoveryInterface
 }
 
 // Result is what one pass of the loop did.
@@ -60,9 +65,15 @@ type AddressChange struct{ Machine, From, To string }
 // fieldManager is the field manager of a Provision's objects.
 func fieldManager(p *api.Provision) string { return "fleet.chalkos.dev/provision/" + p.Name }
 
-type key struct{ apiVersion, kind, name string }
+// key identifies an object of the inventory: its group, kind and name. The version is how the
+// loop reads the object, not which object it is: a class that moves an object to another served
+// version of its kind names the same object.
+type key struct {
+	gk   schema.GroupKind
+	name string
+}
 
-func keyOf(o api.ProvisionObject) key { return key{o.APIVersion, o.Kind, o.Name} }
+func keyOf(o api.ProvisionObject) key { return key{gkOf(o), o.Name} }
 
 // Reconcile evaluates rt, applies what resolved, and removes what is in last but not in the
 // evaluation, unless its resource is pending.
