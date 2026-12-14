@@ -74,7 +74,9 @@ The controller keeps two things in memory alone, so a restart forgets them:
 
 - When it last read each node. A run that succeeded starts no other run of its target until the
   controller read each drifting node after the run ended, and after a restart each node counts as
-  unread until the controller reads it again, within `--observe-interval`.
+  unread until the controller reads it again, within `--observe-interval`. A read counts for the
+  Machine it was made for: a Machine deleted and created again under its name, or moved to another
+  address, counts as unread too.
 - When a run last failed to start. The `--run-retry` wait of a run that never saved a record
   starts over, so the first reconcile after a restart tries again at once. The wait of a run that
   failed, paused or was fenced out comes from its record and survives the restart.

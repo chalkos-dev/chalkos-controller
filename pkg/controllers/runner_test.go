@@ -12,8 +12,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/events"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -163,44 +165,84 @@ func TestJobEndedNotesMaintenance(t *testing.T) {
 	}
 }
 
+// observedMachine is the Machine n1 of the namespace ns with the UID uid at the address addr.
+func observedMachine(uid types.UID, addr string) *v1.Machine {
+	return &v1.Machine{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "n1", UID: uid}, Spec: v1.MachineSpec{MachineSettings: v1.MachineSettings{Address: addr}}}
+}
+
 // A read counts for a Machine whose status shows what the read found: a cached Machine that
 // still shows an older read does not take the newer read's time.
 func TestObservationsMatchTheStatus(t *testing.T) {
-	key := client.ObjectKey{Namespace: "ns", Name: "n1"}
+	m := observedMachine("a", "10.0.0.1")
 	var o Observations
 	at := time.Now()
-	o.set(key, at, "v2", "h2", true)
-	if got := o.At(key, "v2", "h2"); !got.Equal(at) {
-		t.Errorf("At of the status read = %v, want %v", got, at)
+	o.set(m, at, "v2", "h2", true)
+	if got := o.Of(m, "v2", "h2"); !got.At.Equal(at) {
+		t.Errorf("At of the status read = %v, want %v", got.At, at)
 	}
 	for _, tc := range [][2]string{{"v1", "h2"}, {"v2", "h1"}} {
-		if got := o.At(key, tc[0], tc[1]); !got.IsZero() {
-			t.Errorf("At(%s, %s) = %v, want zero", tc[0], tc[1], got)
+		if got := o.Of(m, tc[0], tc[1]); !got.At.IsZero() {
+			t.Errorf("At(%s, %s) = %v, want zero", tc[0], tc[1], got.At)
 		}
 	}
 	var none *Observations
-	if got := none.At(key, "v2", "h2"); !got.IsZero() {
-		t.Errorf("nil At = %v", got)
+	if got := none.Of(m, "v2", "h2"); got != (Read{}) {
+		t.Errorf("nil Of = %+v", got)
 	}
 }
 
 // A node read without materials is unjoined until a read finds them; one not read yet is not.
 func TestObservationsUnjoined(t *testing.T) {
-	key := client.ObjectKey{Namespace: "ns", Name: "w2"}
+	m := observedMachine("a", "10.0.0.1")
 	var o Observations
-	if o.Unjoined(key) {
+	if o.Of(m, "", "").Unjoined {
 		t.Error("unread node unjoined")
 	}
-	o.set(key, time.Now(), "v1", "h1", false)
-	if !o.Unjoined(key) {
+	o.set(m, time.Now(), "v1", "h1", false)
+	if !o.Of(m, "", "").Unjoined {
 		t.Error("node without materials not unjoined")
 	}
-	o.set(key, time.Now(), "v1", "h1", true)
-	if o.Unjoined(key) {
+	o.set(m, time.Now(), "v1", "h1", true)
+	if o.Of(m, "", "").Unjoined {
 		t.Error("node with materials unjoined")
 	}
-	var none *Observations
-	if none.Unjoined(key) {
-		t.Error("nil Unjoined")
+}
+
+// A read of a Machine counts for that Machine alone: neither a Machine created again under its
+// name, though its node runs the same config and image, nor the Machine moved to another address
+// takes its time or its unjoined.
+func TestObservationsOfAnotherIncarnation(t *testing.T) {
+	m := observedMachine("a", "10.0.0.1")
+	var o Observations
+	o.set(m, time.Now(), "v1", "h1", false)
+	for name, other := range map[string]*v1.Machine{
+		"created again": observedMachine("b", "10.0.0.1"),
+		"moved":         observedMachine("a", "10.0.0.2"),
+	} {
+		if got := o.Of(other, "v1", "h1"); got != (Read{}) {
+			t.Errorf("%s: %+v, want no read", name, got)
+		}
+	}
+}
+
+// The Machine reconciler forgets the read of a Machine once the Machine is gone, so Machines
+// created and deleted again and again leave no reads behind.
+func TestObservationsOfDeletedMachinesGo(t *testing.T) {
+	s := runtime.NewScheme()
+	if err := v1.AddToScheme(s); err != nil {
+		t.Fatal(err)
+	}
+	o := &Observations{}
+	r := &MachineReconciler{Client: fake.NewClientBuilder().WithScheme(s).Build(), Observations: o}
+	for i := range 100 {
+		m := observedMachine(types.UID(fmt.Sprint(i)), "10.0.0.1")
+		m.Name = fmt.Sprintf("n%d", i%7)
+		o.set(m, time.Now(), "v1", "h1", true)
+		if _, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(m)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := len(o.at); n != 0 {
+		t.Errorf("%d reads of deleted Machines kept", n)
 	}
 }

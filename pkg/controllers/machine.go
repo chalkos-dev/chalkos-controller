@@ -14,6 +14,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -143,46 +144,51 @@ type MachineReconciler struct {
 // what it found, which the Cluster reconciler compares with the end of the cluster's last run: a
 // drift read before a run ended may be one the run removed. A read counts once the Machine the
 // Cluster reconciler reads, from its cache, shows what it found, so a cache that lags behind the
-// read never pairs an older drift with the newer time. They live in memory: after a restart, each
-// node counts as unread until the Machine reconciler reads it again.
+// read never pairs an older drift with the newer time. A read counts only for the Machine it was
+// made for, of its UID and address: a Machine created again under the name, or moved to another
+// address, counts as unread. They live in memory, and a deleted Machine's read goes: after a
+// restart, each node counts as unread until the Machine reconciler reads it again.
 type Observations struct {
 	mu sync.Mutex
 	at map[client.ObjectKey]observation
 }
 
 type observation struct {
+	uid           types.UID
+	address       string
 	at            time.Time
 	config, image string
 	materials     bool
 }
 
-// At is when the node of the Machine key was last read, when that read found the config and
-// image the Machine's status shows; zero otherwise, and before it was read.
-func (o *Observations) At(key client.ObjectKey, config, image string) time.Time {
+// Read is what the last read of a Machine's node found.
+type Read struct {
+	// At is when the node was read, when that read found the config and image the Machine's
+	// status shows; zero otherwise, and before it was read.
+	At time.Time
+	// Unjoined is set when the read found the node holding no materials; false before it was read.
+	Unjoined bool
+}
+
+// Of is the last read of the node of m, whose status shows the config and image.
+func (o *Observations) Of(m *v1.Machine, config, image string) Read {
 	if o == nil {
-		return time.Time{}
+		return Read{}
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if ob := o.at[key]; ob.config == config && ob.image == image {
-		return ob.at
+	ob, ok := o.at[client.ObjectKeyFromObject(m)]
+	if !ok || ob.uid != m.UID || ob.address != m.Spec.Address {
+		return Read{}
 	}
-	return time.Time{}
+	r := Read{Unjoined: !ob.materials}
+	if ob.config == config && ob.image == image {
+		r.At = ob.at
+	}
+	return r
 }
 
-// Unjoined reports whether the last read of the node of the Machine key found it holding no
-// materials; false before it was read.
-func (o *Observations) Unjoined(key client.ObjectKey) bool {
-	if o == nil {
-		return false
-	}
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	ob, ok := o.at[key]
-	return ok && !ob.materials
-}
-
-func (o *Observations) set(key client.ObjectKey, at time.Time, config, image string, materials bool) {
+func (o *Observations) set(m *v1.Machine, at time.Time, config, image string, materials bool) {
 	if o == nil {
 		return
 	}
@@ -191,7 +197,17 @@ func (o *Observations) set(key client.ObjectKey, at time.Time, config, image str
 	if o.at == nil {
 		o.at = map[client.ObjectKey]observation{}
 	}
-	o.at[key] = observation{at: at, config: config, image: image, materials: materials}
+	o.at[client.ObjectKeyFromObject(m)] = observation{uid: m.UID, address: m.Spec.Address, at: at, config: config, image: image, materials: materials}
+}
+
+// forget drops the read of the Machine key, which is gone.
+func (o *Observations) forget(key client.ObjectKey) {
+	if o == nil {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	delete(o.at, key)
 }
 
 // SetupWithManager registers the reconciler. It runs for a change of a Machine's spec, labels or
@@ -254,13 +270,16 @@ func removes(_ context.Context, o client.Object) []reconcile.Request {
 	return nil
 }
 
-// Reconcile removes a deleted Machine's node; otherwise it sets the Machine's cluster label, acts
+// Reconcile removes a deleted Machine's node, and forgets its read once it is gone; otherwise it sets the Machine's cluster label, acts
 // on its disrupt request and reads its node, holding the Machine of an installed node with the
 // remove finalizer. A Machine
 // of a released Cluster loses the remove finalizer and its node is not read.
 func (r *MachineReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var m v1.Machine
 	if err := r.Client.Get(ctx, req.NamespacedName, &m); err != nil {
+		if apierrors.IsNotFound(err) {
+			r.Observations.forget(req.NamespacedName)
+		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if !m.DeletionTimestamp.IsZero() {
@@ -531,7 +550,7 @@ func (r *MachineReconciler) observe(ctx context.Context, m *v1.Machine) (ctrl.Re
 	switch {
 	case err == nil:
 		// Before the write, so the Cluster reconcile the write starts finds the read.
-		r.Observations.set(key, read, o.Running, o.RootHash, o.Materials)
+		r.Observations.set(m, read, o.Running, o.RootHash, o.Materials)
 		// The node holds a certificate of its name: the finalizer goes on before the status says
 		// Installed, so a Machine deleted at any time after waits for its name to be retired.
 		// The install put it on already when the controller installed the node. A finalizer changes

@@ -146,13 +146,14 @@ func TestDecideAfterARun(t *testing.T) {
 		attempt  *runs.Attempt
 		observed time.Time
 		// converged has the node run its desired config, as after the operator delivered it with
-		// chalkctl; bringUp leaves the cluster to bring up.
-		converged, bringUp bool
-		action             runs.Action
-		reason             string
-		resume             bool
-		after              time.Duration
-		msg                string
+		// chalkctl; bringUp leaves the cluster to bring up; neverRead has the controller not read
+		// the node at all, as a Machine replaced under its name.
+		converged, bringUp, neverRead bool
+		action                        runs.Action
+		reason                        string
+		resume                        bool
+		after                         time.Duration
+		msg                           string
 	}{
 		{name: "stopped", last: run(engine.Stopped, "controller/c-0", now), action: runs.Start, reason: runs.ReasonResume, resume: true},
 		{name: "running when the controller died", last: run(engine.Running, "controller/c-1", now), action: runs.Start, reason: runs.ReasonResume, resume: true},
@@ -187,6 +188,8 @@ func TestDecideAfterARun(t *testing.T) {
 			action: runs.Nothing, reason: runs.ReasonUpToDate},
 		{name: "stopped, the nodes converged but not read since", last: run(engine.Stopped, "controller/c-0", now.Add(-time.Minute)), converged: true,
 			observed: now.Add(-2 * time.Minute), action: runs.Start, reason: runs.ReasonResume, resume: true},
+		{name: "stopped, the nodes converged but never read", last: run(engine.Stopped, "controller/c-0", now.Add(-time.Minute)), converged: true,
+			neverRead: true, action: runs.Start, reason: runs.ReasonResume, resume: true},
 		{name: "stopped, the nodes converged and the cluster to bring up", last: run(engine.Stopped, "controller/c-0", now.Add(-time.Minute)), converged: true,
 			bringUp: true, action: runs.Start, reason: runs.ReasonResume, resume: true},
 		{name: "the same target, on trial, the nodes converged", last: onTrial(now.Add(3 * time.Minute)), converged: true,
@@ -222,6 +225,9 @@ func TestDecideAfterARun(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			drift := current("n1")
 			drift.DesiredConfig, drift.Observed = "v2", cmp.Or(tc.observed, now)
+			if tc.neverRead {
+				drift.Observed = time.Time{}
+			}
 			if tc.converged {
 				drift.Config = "v2"
 			}
