@@ -234,9 +234,21 @@ and recording it.
       -o jsonpath='{range .items[?(@.metadata.deletionTimestamp)]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}'
     ```
 
-    After the upgrade, remove the inventory of each Provision an earlier release made, but only
+    After the upgrade, rebuild the inventory of each Provision an earlier release made, but only
     of a Provision that is not being deleted. A deleted Provision with an empty inventory has
-    nothing left to remove, so the controller releases it and leaves its objects behind:
+    nothing left to remove, so the controller releases it and leaves its objects behind.
+
+    First save the entries, so that you can check the rebuilt inventory against them, and make
+    sure the Provision is not paused: a paused Provision runs no pass, so its inventory stays
+    empty.
+
+    ```sh
+    kubectl -n chalkos get provision prod-workers \
+      -o jsonpath='{range .status.inventory[*]}{.kind} {.name}{"\n"}{end}' | sort > prod-workers.before
+    kubectl -n chalkos patch provision prod-workers --type=merge -p '{"spec": {"paused": false}}'
+    ```
+
+    Then remove the inventory:
 
     ```sh
     kubectl -n chalkos patch provision prod-workers --subresource=status --type=json \
@@ -244,14 +256,23 @@ and recording it.
     ```
 
     The next pass takes over every object the Provision applied, by the rule above, and records
-    its uid. Check that every entry has a uid before you delete the Provision:
+    its uid. Wait for that pass, then compare. The rebuilt inventory must name every kind and name
+    in the saved copy, and every entry must have a uid. An empty inventory does not pass this
+    check: it means the pass has not run yet.
 
     ```console
     $ kubectl -n chalkos get provision prod-workers \
         -o jsonpath='{range .status.inventory[*]}{.kind} {.name} {.uid}{"\n"}{end}'
     Machine prod-workers-7xk2p 5b0c9d1e-…
     VirtualMachine prod-workers-7xk2p 8f3a61c2-…
+    $ kubectl -n chalkos get provision prod-workers \
+        -o jsonpath='{range .status.inventory[?(@.uid)]}{.kind} {.name}{"\n"}{end}' \
+        | sort | comm -23 prod-workers.before -
     ```
+
+    The last command prints every saved entry that the rebuilt inventory lacks or holds without a
+    uid. Delete the Provision only once it prints nothing. Pause the Provision again afterwards if
+    it was paused before.
 
     An object that was being removed is not in the new inventory and stays; delete it by hand.
     To start over instead, delete the Provision, then the objects it reports as `Conflict`, and
