@@ -274,9 +274,58 @@ and recording it.
     uid. Delete the Provision only once it prints nothing. Pause the Provision again afterwards if
     it was paused before.
 
-    An object that was being removed is not in the new inventory and stays; delete it by hand.
-    To start over instead, delete the Provision, then the objects it reports as `Conflict`, and
-    create it again.
+    An object that was being removed is not in the new inventory and stays. Delete it by hand
+    once you have checked that it is the Provision's, as described next. Its line in the saved
+    copy then has no match in the rebuilt inventory: remove from `prod-workers.before` the lines
+    of objects that no longer exist or are being deleted before you compare.
+
+    To start over instead, delete the Provision and then the objects it made, and create it
+    again. A `Conflict` only says that the controller cannot confirm the object is the
+    Provision's. The object of that name may belong to someone else, so the conflict list is not a
+    list of objects to delete. Before you delete an object by hand, check that its uid is the
+    one the Provision's inventory records for it, as the controller does. The Provision keeps the
+    entry while the conflict holds:
+
+    ```sh
+    kubectl -n chalkos get machine prod-workers-7xk2p -o jsonpath='{.metadata.uid}{"\n"}'
+    kubectl -n chalkos get provision prod-workers \
+      -o jsonpath='{range .status.inventory[?(@.name=="prod-workers-7xk2p")]}{.apiVersion} {.kind} {.uid}{"\n"}{end}'
+    ```
+
+    Delete the object only when the two uids match, for the entry of its API group and kind.
+    Leave it alone when they differ or the entry records no uid: then the controller cannot tell
+    it is the Provision's, and it may belong to someone else, whatever its labels say. Settle
+    with its owner before you delete it.
+
+    While such an object holds the name, the deleted Provision waits on it: it reports the object
+    as `Conflict`, keeps its inventory entry and its finalizer, and stays in deletion, so a new
+    Provision of the same name cannot be created. To let removal go on without the object,
+    remove its entry from the Provision's inventory. The object itself stays as it is.
+
+    Removing the entry also lets removal reach the tiers after it. The Provision then deletes the
+    objects it made for that entry, such as the VM behind a Machine, even if the other owner's
+    object still uses them. Before you remove a Machine's entry, check what the other owner's
+    Machine uses. Remove the entries of those objects as well, so that the Provision lets go of
+    them without deleting them, and delete them by hand once nothing uses them.
+
+    Find the entry's index by its API version, kind and name, since two objects of one kind and
+    name can sit in different API groups. Then remove it. The `test` operations make the patch fail without
+    removing anything if the inventory changed since you read it. Read the index again and retry.
+
+    ```sh
+    kubectl -n chalkos get provision prod-workers \
+      -o jsonpath='{range .status.inventory[*]}{.apiVersion} {.kind} {.name}{"\n"}{end}' \
+      | grep -n 'fleet.chalkos.dev/v1alpha1 Machine prod-workers-7xk2p'
+    kubectl -n chalkos patch provision prod-workers --subresource=status --type=json -p '[
+      {"op": "test", "path": "/status/inventory/3/apiVersion", "value": "fleet.chalkos.dev/v1alpha1"},
+      {"op": "test", "path": "/status/inventory/3/kind", "value": "Machine"},
+      {"op": "test", "path": "/status/inventory/3/name", "value": "prod-workers-7xk2p"},
+      {"op": "remove", "path": "/status/inventory/3"}]'
+    ```
+
+    `grep -n` counts from 1, and the patch path counts from 0: line 4 is index 3. The next pass
+    removes what is left and releases the Provision. Settle with the object's owner whether it
+    should stay, before you create the Provision again.
 
 ### Drift
 
