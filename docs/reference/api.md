@@ -151,7 +151,7 @@ _Appears in:_
 | `current` _string array_ | Current are the nodes the run works on now. |  | Optional: \{\} <br /> |
 | `last` _string_ | Last is the last line of the run's trail. The full trail is in the writer's log. |  | Optional: \{\} <br /> |
 | `version` _integer_ | Version moves on with every save of Record. A writer saves only over the version it read. |  | Optional: \{\} <br /> |
-| `record` _[JSON](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#json-v1-apiextensions-k8s-io)_ | Record is the engine's run record, of the schema engine.chalkos.dev/v1alpha1. |  | Type: object <br />Optional: \{\} <br /> |
+| `record` _[JSON](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#json-v1-apiextensions-k8s-io)_ | Record is the engine's run record, of the schema engine.chalkos.dev/v1alpha2. |  | Type: object <br />Optional: \{\} <br /> |
 
 
 #### ClusterSpec
