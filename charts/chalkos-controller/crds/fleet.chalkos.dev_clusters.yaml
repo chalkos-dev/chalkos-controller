@@ -420,7 +420,7 @@ spec:
                     type: string
                   record:
                     description: Record is the engine's run record, of the schema
-                      engine.chalkos.dev/v1alpha1.
+                      engine.chalkos.dev/v1alpha2.
                     type: object
                     x-kubernetes-preserve-unknown-fields: true
                   started:
