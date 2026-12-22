@@ -116,7 +116,14 @@ func TestDecideWithAJobRunning(t *testing.T) {
 // RetryAfter before it is tried again.
 func TestDecideAfterARun(t *testing.T) {
 	run := func(state engine.RunState, executor string, updated time.Time) *engine.Record {
-		return &engine.Record{ID: "c-20261208-3", Kind: engine.KindDeliver, Executor: executor, State: state, Updated: updated}
+		return &engine.Record{ID: "c-20261208-3", Kind: engine.KindDeliver, Executor: executor, State: state, Updated: updated,
+			Policies: map[string]engine.PolicySelection{"": {Source: "running"}}}
+	}
+	// older is a run as a controller recorded it that knew no policies.
+	older := func(state engine.RunState, node engine.NodeRecord) *engine.Record {
+		r := run(state, "controller/c-0", now.Add(-time.Minute))
+		r.Policies, r.Plan = nil, []engine.Stage{{Stage: "deliver", Nodes: map[string]*engine.NodeRecord{"n1": &node}}}
+		return r
 	}
 	paused := func(reason string) *engine.Record {
 		r := run(engine.Paused, "controller/c-0", now.Add(-time.Minute))
@@ -200,6 +207,14 @@ func TestDecideAfterARun(t *testing.T) {
 			action: runs.Nothing, reason: runs.ReasonForeignRun},
 		{name: "another target after the nodes converged under the stopped run", last: run(engine.Stopped, "controller/c-0", now.Add(-time.Minute)),
 			target: "sha256:older", action: runs.Start, reason: runs.ReasonConfigDrift},
+		{name: "older, stopped", last: older(engine.Stopped, engine.NodeRecord{State: engine.Pending}), action: runs.Nothing, reason: runs.ReasonNotResumable,
+			msg: "without its orchestration policy; the controller starts no run until it is marked abandoned"},
+		{name: "older, failed, a node held", last: older(engine.Failed, engine.NodeRecord{Held: true}), action: runs.Nothing, reason: runs.ReasonNotResumable,
+			msg: "it may still hold n1, which to release first"},
+		{name: "older, abandoned", last: older(engine.Stopped, engine.NodeRecord{State: engine.Pending}), abandoned: "c-20261208-3", action: runs.Start, reason: runs.ReasonConfigDrift},
+		{name: "older, of another target", last: older(engine.Stopped, engine.NodeRecord{State: engine.Pending}), target: "sha256:older", action: runs.Start, reason: runs.ReasonConfigDrift},
+		{name: "older, the nodes converged", last: older(engine.Stopped, engine.NodeRecord{State: engine.Done}), converged: true, action: runs.Nothing, reason: runs.ReasonUpToDate},
+		{name: "older, succeeded", last: older(engine.Succeeded, engine.NodeRecord{State: engine.Done}), action: runs.Start, reason: runs.ReasonConfigDrift},
 		{name: "rolled back", last: run(engine.RolledBack, "controller/c-0", now), action: runs.Nothing, reason: runs.ReasonRolledBack},
 		{name: "succeeded", last: run(engine.Succeeded, "controller/c-0", now.Add(-time.Minute)), action: runs.Start, reason: runs.ReasonConfigDrift},
 		{name: "succeeded, the node not read since", last: run(engine.Succeeded, "controller/c-0", now.Add(-time.Minute)), observed: now.Add(-2 * time.Minute),

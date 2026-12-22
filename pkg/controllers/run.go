@@ -29,6 +29,7 @@ import (
 	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
 	"github.com/chalkos-dev/chalkos-controller/pkg/node"
 	"github.com/chalkos-dev/chalkos-controller/pkg/ops"
+	"github.com/chalkos-dev/chalkos-controller/pkg/runrecord"
 	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
 )
 
@@ -202,7 +203,7 @@ func (x *Runner) env(ctx context.Context, c *v1.Cluster, job runs.Job, lease *en
 			return updateStore(ctx, x.Client, x.Reader, c, change)
 		},
 		Store: &enginekube.RunStore{
-			Client: x.Client, Reader: x.Reader, Key: client.ObjectKeyFromObject(c), Target: job.Target, Redact: redact,
+			Client: x.Client, Reader: runrecord.Reader{Reader: x.Reader}, Key: client.ObjectKeyFromObject(c), Target: job.Target, Redact: redact,
 			// The record OnSave hears is redacted, so no Secret value reaches a Machine's status.
 			OnSave: func(ctx context.Context, rec *engine.Record) {
 				if rec.ID != "" {

@@ -10,6 +10,7 @@ import (
 
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
@@ -270,7 +271,8 @@ func TestAnUnfinishedRunIsResumed(t *testing.T) {
 		APIVersion: engine.APIVersion, ID: "c-20261208-3", Cluster: "c", Kind: engine.KindDeliver, Executor: runs.ExecutorPrefix + "old-pod",
 		Fence: engine.RecordFence{Cluster: "c", Generation: 3, Executor: runs.ExecutorPrefix + "old-pod"}, State: engine.Running,
 		Started: started, Updated: started,
-		Inputs: engine.Inputs{Command: runs.Command, Nodes: []string{"n1"}, MaxUnavailable: 1, Documents: map[string]string{"n1": desired}},
+		Inputs:   engine.Inputs{Command: runs.Command, Nodes: []string{"n1"}, MaxUnavailable: 1, Documents: map[string]string{"n1": desired}},
+		Policies: map[string]engine.PolicySelection{"": {Source: "running"}},
 		Plan: []engine.Stage{{Stage: "deliver", Delivery: engine.DeliveryLive, State: engine.Running, Waves: [][]string{{"n1"}},
 			Nodes: map[string]*engine.NodeRecord{"n1": {State: engine.Pending}}}},
 	}, target)
@@ -288,6 +290,61 @@ func TestAnUnfinishedRunIsResumed(t *testing.T) {
 	eventually(t, func() error {
 		return eventNote(t, ns, "c", "RunResumed", "resuming run c-20261208-3 (deliver) of 1 node, 0 done")
 	})
+}
+
+// setOlderRun saves a run of the controller as a controller did whose engine wrote v1alpha1.
+func setOlderRun(t *testing.T, ns, state, target string) {
+	t.Helper()
+	at := time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
+	raw := fmt.Sprintf(`{"apiVersion": "engine.chalkos.dev/v1alpha1", "id": "c-20261208-7", "cluster": "c", "kind": "deliver",
+		"executor": "controller/old-pod", "fence": {"cluster": "c", "generation": 7, "executor": "controller/old-pod"},
+		"state": %q, "started": %[2]q, "updated": %[2]q}`, state, at.Format(time.RFC3339))
+	eventually(t, func() error {
+		var c v1.Cluster
+		if err := get(t, ns, "c", &c); err != nil {
+			return err
+		}
+		c.Status.Run = &v1.ClusterRun{ID: "c-20261208-7", Kind: "deliver", Executor: "controller/old-pod", Fence: "c/7", State: state,
+			Target: target, Version: 1, Record: &apiextensionsv1.JSON{Raw: []byte(raw)}}
+		return k8sClient.Status().Update(t.Context(), &c)
+	})
+}
+
+// deliveredAbove checks for a new run that succeeded under the token after the older run's.
+func deliveredAbove(run *v1.ClusterRun) error {
+	if _, _, err := enginekube.Record(run); err != nil {
+		return err
+	}
+	if run.ID == "c-20261208-7" || run.State != "Succeeded" || run.Fence != "c/8" {
+		return fmt.Errorf("run %s %s %s", run.ID, run.State, run.Fence)
+	}
+	return nil
+}
+
+// After an upgrade of the controller, a finished run in the engine's older schema does not keep it
+// from the cluster's next run, which takes the token above the older one's.
+func TestARunFollowsAnOlderRecord(t *testing.T) {
+	ns := namespace(t)
+	driftingCluster(t, ns, true)
+	desiredOf(t, ns)
+	setOlderRun(t, ns, "Succeeded", "sha256:older")
+	update(t, ns, "c", &v1.Cluster{}, func(c *v1.Cluster) { c.Spec.Paused = false })
+	eventually(t, runOf(t, ns, deliveredAbove))
+}
+
+// An unfinished run in the older schema is not resumed: the controller says so until the operator
+// marks it abandoned, and then delivers in a run of its own.
+func TestAnOlderUnfinishedRunWaitsForTheOperator(t *testing.T) {
+	ns := namespace(t)
+	driftingCluster(t, ns, true)
+	m := desiredOf(t, ns)
+	setOlderRun(t, ns, "Stopped", runs.TargetOf([]runs.Member{{Name: "n1", DesiredConfig: m.Status.Config.Desired, DesiredImage: m.Status.OS.DesiredRootHash}}))
+	update(t, ns, "c", &v1.Cluster{}, func(c *v1.Cluster) { c.Spec.Paused = false })
+	eventually(t, progressing(t, ns, metav1.ConditionFalse, runs.ReasonNotResumable, "run c-20261208-7 is unfinished (Stopped) and cannot be resumed"))
+	update(t, ns, "c", &v1.Cluster{}, func(c *v1.Cluster) {
+		c.Annotations = map[string]string{controllers.AnnotationAbandonRun: "c-20261208-7"}
+	})
+	eventually(t, runOf(t, ns, deliveredAbove))
 }
 
 // An unfinished run chalkctl left is neither resumed nor replaced: the controller says so until

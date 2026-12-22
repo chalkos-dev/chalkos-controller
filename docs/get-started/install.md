@@ -100,7 +100,9 @@ helm template chalkos-controller oci://ghcr.io/chalkos-dev/charts/chalkos-contro
 
 `helm upgrade` with a newer chart version upgrades the controller. Helm installs the CRDs from the
 chart's `crds/` directory on the first install but never upgrades them, so apply a newer release's
-CRDs before the upgrade:
+CRDs before the upgrade. From v0.8.0 or older, first let the cluster's runs and disrupt Operations
+finish, since the newer controller
+[does not resume them](../concepts/runs.md#runs-of-an-older-controller):
 
 <!-- x-release-please-start-version -->
 ```sh

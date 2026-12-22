@@ -17,6 +17,7 @@ import (
 	"github.com/chalkos-dev/chalkos/pkg/sdk/runsetup"
 
 	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
+	"github.com/chalkos-dev/chalkos-controller/pkg/runrecord"
 )
 
 // DisruptionOp is where a DisruptionStore reads and writes the Operation's status.disruption.
@@ -55,8 +56,12 @@ func disruptionRecord(d *v1.OperationDisruption) (*engine.Record, string, error)
 	if d == nil || d.Record == nil {
 		return nil, "", nil
 	}
+	raw, err := runrecord.Upgrade(d.Record.Raw)
+	if err != nil {
+		return nil, "", fmt.Errorf("status.disruption: %w", err)
+	}
 	var rec engine.Record
-	if err := json.Unmarshal(d.Record.Raw, &rec); err != nil {
+	if err := json.Unmarshal(raw, &rec); err != nil {
 		return nil, "", fmt.Errorf("the run record in status.disruption: %w", err)
 	}
 	return &rec, strconv.FormatInt(d.Version, 10), nil

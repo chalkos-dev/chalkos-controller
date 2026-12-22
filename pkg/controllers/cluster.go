@@ -41,6 +41,7 @@ import (
 
 	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
 	"github.com/chalkos-dev/chalkos-controller/pkg/ops"
+	"github.com/chalkos-dev/chalkos-controller/pkg/runrecord"
 	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
 )
 
@@ -452,7 +453,7 @@ func (r *ClusterReconciler) decide(ctx context.Context, c *v1.Cluster, dc *deliv
 		Abandoned: c.Annotations[AnnotationAbandonRun], Now: time.Now(), RetryAfter: r.RetryAfter, Maintained: r.maintainedOf(key)}
 	// The record past the cache: the one a job that just ended saved last.
 	var now v1.Cluster
-	if err := r.SecretReader.Get(ctx, key, &now); err != nil {
+	if err := (runrecord.Reader{Reader: r.SecretReader}).Get(ctx, key, &now); err != nil {
 		return 0, client.IgnoreNotFound(err)
 	}
 	last, _, err := enginekube.Record(now.Status.Run)

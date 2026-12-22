@@ -141,6 +141,8 @@ A cluster whose nodes drift can still wait, for one of these reasons:
   (`ImagesNotPinned`).
 - `status.run` holds an unfinished run of another executor (`ForeignRun`), as
   [Runs of another executor](#runs-of-another-executor) describes.
+- `status.run` holds an unfinished run of an older controller (`NotResumable`), as
+  [Runs of an older controller](#runs-of-an-older-controller) describes.
 
 ## How a run stops
 
@@ -180,7 +182,7 @@ status:
     last: "node2: delivering config d2935c0e4b1a on trial until 2026-12-08T10:24:31Z"
     version: 6
     record:
-      apiVersion: engine.chalkos.dev/v1alpha1
+      apiVersion: engine.chalkos.dev/v1alpha2
       id: site-20261208-42
       cluster: site
       kind: deliver
@@ -296,6 +298,27 @@ The controller then treats that run as over and plans a new one from what the no
 annotation works on the controller's own runs too: an abandoned run of the controller is not
 resumed after a pause or a failure. The annotation names one run, so it does nothing once
 another run replaced that one in `status.run`, and can be removed then.
+
+## Runs of an older controller
+
+A controller up to v0.8.0 did not record the orchestration policy its runs followed. The
+controller reads the records of such runs and takes its next token above theirs, but it does not
+resume a run without knowing the policy it began under. An unfinished one of the current target
+sets `NotResumable`, unless every node already runs its desired image and config:
+
+```text
+run site-20261208-42 is unfinished (Stopped) and cannot be resumed, as an older controller recorded it without its orchestration policy; the controller starts no run until it is marked abandoned
+```
+
+When the message says that the run may still hold a node, release what the flavor's hooks left on
+it first, such as a cordon. Then mark the run abandoned:
+
+```sh
+kubectl annotate cluster site -n chalkos fleet.chalkos.dev/abandon-run=site-20261208-42
+```
+
+A disrupt [Operation](operations.md) that was under way is not resumed either, so let it finish
+before you upgrade the controller.
 
 ## What the controller does not do
 

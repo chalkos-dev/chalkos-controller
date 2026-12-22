@@ -34,6 +34,7 @@ import (
 	"github.com/chalkos-dev/chalkos/pkg/strs"
 
 	"github.com/chalkos-dev/chalkos-controller/pkg/ops"
+	"github.com/chalkos-dev/chalkos-controller/pkg/runrecord"
 	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
 )
 
@@ -131,7 +132,7 @@ func (x *OpRunner) env(ctx context.Context, op *v1.Operation, c *v1.Cluster, ce 
 	if c.Status.Run != nil {
 		target = c.Status.Run.Target
 	}
-	store := &enginekube.RunStore{Client: x.Client, Reader: x.Reader, Key: client.ObjectKeyFromObject(c), Target: target, Redact: ce.redact}
+	store := &enginekube.RunStore{Client: x.Client, Reader: runrecord.Reader{Reader: x.Reader}, Key: client.ObjectKeyFromObject(c), Target: target, Redact: ce.redact}
 	var disruption ops.Disruption
 	if op.Spec.Disrupt != nil {
 		disruption = &machineDisruption{client: x.Client, reader: x.Reader, recorder: x.Recorder, op: key, opUID: op.UID,
