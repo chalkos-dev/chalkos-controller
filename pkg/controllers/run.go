@@ -38,35 +38,35 @@ import (
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;update
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
-// ClientOptions are the options of the manager's client. It reads Leases past the cache: the
-// cluster's Lease is read only around a job, and a cache would watch every Lease in the
-// cluster, such as every node's, while Release could read a copy behind the Lease just taken.
+// ClientOptions are the options of the manager's client. Leases bypass the cache, for two reasons:
+// the cache would watch every Lease in the cluster, including one per node, and Release could see
+// an outdated copy of the Lease that was just taken.
 func ClientOptions() client.Options {
 	return client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&coordinationv1.Lease{}}}}
 }
 
-// Runner executes the jobs the Cluster reconciler starts: it takes the cluster's Lease and keeps
-// it while the job runs, builds the job's environment from the namespace, and runs it with
-// runs.Execute. The run's record goes into the Cluster's status.run, each node's place into its
-// Machine's status.update, the run's trail into the log, and the run's start and end into Events
-// of the Cluster.
+// Runner runs the jobs that the Cluster reconciler starts. It holds the cluster's Lease while a job
+// runs, builds the job's environment from the namespace and runs it with runs.Execute.
+//
+// The run's record goes to the Cluster's status.run, the progress of each node to its Machine's
+// status.update, and the trail to the log. Start and end are recorded as Events of the Cluster.
 type Runner struct {
 	Client client.Client
-	// Reader reads the Cluster, the secrets store and Secret sources past the cache: the manager's
-	// API reader.
+	// Reader is the manager's API reader, which bypasses the cache. It reads the Cluster, the
+	// secrets store and Secret sources.
 	Reader   client.Reader
 	Recorder events.EventRecorder
-	// Executor names the controller in runs and on the Lease, as controller/<pod>.
+	// Executor is the controller's name in runs and on the Lease, controller/<pod>.
 	Executor string
-	// LeaseDuration is how long the Lease holds after each renewal.
+	// LeaseDuration is how long the Lease is valid after each renewal.
 	LeaseDuration time.Duration
-	// Poll is the time between two looks of a run at a node it waits for.
+	// Poll is how often a run checks a node that it waits for.
 	Poll time.Duration
 }
 
-// notStarted is the Runner's error of a job that failed before the engine saved a record of its
-// run, such as one refused on a degraded cluster: the Cluster reconciler waits before it tries
-// again, unless the Cluster's spec changed since generation, the job's. Its message is redacted.
+// notStarted is the error of a job that failed before the engine saved a record of its run, for
+// example because the cluster is degraded. The Cluster reconciler waits before it tries again,
+// unless the Cluster's spec has changed since the job's generation. The message is redacted.
 type notStarted struct {
 	err        error
 	msg        string
@@ -76,8 +76,8 @@ type notStarted struct {
 func (e *notStarted) Error() string { return e.msg }
 func (e *notStarted) Unwrap() error { return e.err }
 
-// Execute runs the job on the cluster key under the cluster's Lease. A Lease another executor
-// holds fails with an *enginekube.HeldError, before anything is read.
+// Execute runs the job on the cluster key under the cluster's Lease. If another executor holds the
+// Lease, it returns an *enginekube.HeldError and does nothing.
 func (x *Runner) Execute(ctx context.Context, key client.ObjectKey, job runs.Job) error {
 	log := ctrl.LoggerFrom(ctx).WithValues("cluster", key.String())
 	var c v1.Cluster
@@ -89,8 +89,8 @@ func (x *Runner) Execute(ctx context.Context, key client.ObjectKey, job runs.Job
 	}
 	lease := &enginekube.Lease{Client: x.Client, Key: client.ObjectKey{Namespace: key.Namespace, Name: enginekube.LeaseName(key.Name)},
 		Holder: x.Executor, Duration: x.LeaseDuration}
-	// A Lease another executor holds is tried again after the Cluster reconciler's LeaseRetry;
-	// any other failure waits as a job that failed to start.
+	// If another executor holds the Lease, the Cluster reconciler tries again after LeaseRetry.
+	// After any other failure it waits as for a job that failed to start.
 	var held *enginekube.HeldError
 	if err := lease.Acquire(ctx); errors.As(err, &held) {
 		return err
@@ -99,7 +99,8 @@ func (x *Runner) Execute(ctx context.Context, key client.ObjectKey, job runs.Job
 	}
 	ctx, free := keepLease(ctx, lease, log)
 	defer free()
-	// saved is set once the run's record is saved: a job that ends without one failed to start.
+	// saved is set when the run's record is saved. A job that fails without a record failed to
+	// start.
 	var saved atomic.Bool
 	env, redact, err := x.env(ctx, &c, job, lease, &saved, log)
 	if err != nil {
@@ -136,9 +137,10 @@ func (x *Runner) Execute(ctx context.Context, key client.ObjectKey, job runs.Job
 	return err
 }
 
-// keepLease renews the Lease the job took until free is called, which releases it. A job frees
-// it before it records its end, so that whoever sees the end finds the Lease free; its deferred
-// call does nothing then. A release that fails is logged, and the Lease lapses on its own.
+// keepLease renews the job's Lease until the returned function is called, which releases it. A job
+// should release the Lease before it records its end, so that whoever sees the end finds the Lease
+// free. Calling the function again, for example with defer, does nothing. If the release fails,
+// this is logged and the Lease expires on its own.
 func keepLease(ctx context.Context, lease *enginekube.Lease, log logr.Logger) (context.Context, func()) {
 	ctx, keep := lease.Keep(ctx)
 	var once sync.Once
@@ -152,7 +154,7 @@ func keepLease(ctx context.Context, lease *enginekube.Lease, log logr.Logger) (c
 	}
 }
 
-// ended records the end of the job's run as an Event of the Cluster, redacted.
+// ended records the end of the job's run as a redacted Event of the Cluster.
 func (x *Runner) ended(c *v1.Cluster, job runs.Job, rec *engine.Record, err error, redact func(string) string) {
 	warn := func(reason, format string, args ...any) {
 		x.Recorder.Eventf(c, nil, corev1.EventTypeWarning, reason, "Run", "%s", redact(fmt.Sprintf(format, args...)))
@@ -179,18 +181,16 @@ func (x *Runner) ended(c *v1.Cluster, job runs.Job, rec *engine.Record, err erro
 	}
 }
 
-// env is the job's environment: the cluster built from its objects, its nodes at their Machines'
-// addresses reached with admin certificates of the store's cluster CA, the secrets store with its
-// write-back, the run store on the Cluster's status and the Lease. saved is set once the store
-// saves a record of a run. redact removes the values of the cluster's Secret documents from a
-// line.
+// env returns the job's environment for the cluster c. saved is set when the store saves the record
+// of a run. The returned function removes the values of the cluster's Secret documents from a line.
+// It is also valid if env returns an error.
 func (x *Runner) env(ctx context.Context, c *v1.Cluster, job runs.Job, lease *enginekube.Lease, saved *atomic.Bool, log logr.Logger) (runs.Env, func(string) string, error) {
 	ce, err := loadCluster(ctx, x.Client, x.Reader, c)
 	if err != nil {
 		return runs.Env{}, ce.redact, err
 	}
 	redact := ce.redact
-	// A cluster whose documents list a retired name runs nothing, as with chalkctl.
+	// Like chalkctl, refuse to run if the cluster's documents list a retired name.
 	if err := deliver.RetiredListed(ce.dc, ce.store.Secrets); err != nil {
 		return runs.Env{}, redact, err
 	}
@@ -204,7 +204,7 @@ func (x *Runner) env(ctx context.Context, c *v1.Cluster, job runs.Job, lease *en
 		},
 		Store: &enginekube.RunStore{
 			Client: x.Client, Reader: runrecord.Reader{Reader: x.Reader}, Key: client.ObjectKeyFromObject(c), Target: job.Target, Redact: redact,
-			// The record OnSave hears is redacted, so no Secret value reaches a Machine's status.
+			// OnSave gets the redacted record, so no Secret value reaches a Machine's status.
 			OnSave: func(ctx context.Context, rec *engine.Record) {
 				if rec.ID != "" {
 					saved.Store(true)
@@ -213,7 +213,7 @@ func (x *Runner) env(ctx context.Context, c *v1.Cluster, job runs.Job, lease *en
 			},
 		},
 		Lease: lease, Executor: x.Executor, Rollout: ce.fc.RolloutOf(job.Nodes), Poll: x.Poll,
-		// Say hears every line of the run, those of its trail too, which the record counts.
+		// Say gets every line of the run, including those of the trail, which the record counts.
 		Say:      func(format string, args ...any) { log.Info(redact(fmt.Sprintf(format, args...))) },
 		Warn:     func(format string, args ...any) { log.Info(redact(fmt.Sprintf(format, args...)), "warning", true) },
 		OnJoined: x.joined(c, log),
@@ -222,8 +222,9 @@ func (x *Runner) env(ctx context.Context, c *v1.Cluster, job runs.Job, lease *en
 	return env, redact, nil
 }
 
-// joined records the Joined condition on the Machine of each node a bring-up of c joined, which a
-// replacement's member waits for before the member it replaces is removed.
+// joined returns a callback that sets the Joined condition on the Machine of a node that a bring-up
+// of c has joined. When a member is replaced, the old one is only removed after its replacement has
+// this condition.
 func (x *Runner) joined(c *v1.Cluster, log logr.Logger) func(ctx context.Context, node string) {
 	return func(ctx context.Context, node string) {
 		key := client.ObjectKey{Namespace: c.Namespace, Name: node}
@@ -235,7 +236,8 @@ func (x *Runner) joined(c *v1.Cluster, log logr.Logger) func(ctx context.Context
 	}
 }
 
-// redactor removes the values of the Secret documents of every node of the cluster from a line.
+// redactor returns a function that removes the values of the Secret documents of all nodes of the
+// cluster from a line.
 func redactor(dc *deliver.Cluster) func(string) string {
 	var docs []config.Document
 	for _, n := range dc.NodeNames() {
@@ -246,8 +248,8 @@ func redactor(dc *deliver.Cluster) func(string) string {
 	return func(s string) string { return node.Scrub(s, docs) }
 }
 
-// machineUpdates writes where each node of the run stands into its Machine's status.update, and
-// the phase Updating while the run runs and changes it.
+// machineUpdates writes the progress of each node in the run to its Machine's status.update. The
+// phase is Updating while the run is changing the node.
 func (x *Runner) machineUpdates(ctx context.Context, ns string, rec *engine.Record, log logr.Logger) {
 	for name, u := range runs.Updates(rec) {
 		err := setMachineStatus(ctx, x.Client, client.ObjectKey{Namespace: ns, Name: name}, func(m *v1.Machine) {
@@ -265,15 +267,15 @@ func (x *Runner) machineUpdates(ctx context.Context, ns string, rec *engine.Reco
 	}
 }
 
-// updating reports whether the cluster's run changes the node whose place in it is u: the run is
-// the cluster's last, it runs, and the node is part way through. A stopped or failed run may
-// leave a node part way, which no run changes then.
+// updating reports whether the cluster's last run, run, is currently changing the node with the
+// progress u. After a run has stopped or failed, a node may be left halfway, but it is not updating
+// any more.
 func updating(u *v1.MachineUpdate, run *v1.ClusterRun) bool {
 	return u != nil && run != nil && u.Run == run.ID && run.State == string(engine.Running) && runs.Active(u.State)
 }
 
-// adminCerts issues the run's admin certificates from the cluster CA: a new one once the last is half
-// through its validity, as a run may last longer than one.
+// adminCerts issues admin certificates from the cluster CA. A run may last longer than a
+// certificate is valid, so a new one is issued after half the validity.
 type adminCerts struct {
 	secrets clustersecrets.Secrets
 	mu      sync.Mutex

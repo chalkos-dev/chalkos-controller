@@ -20,7 +20,8 @@ import (
 
 var update = flag.Bool("update", false, "write the golden files of TestExampleClasses")
 
-// exampleClass reads the ProvisionClass of examples/kubevirt/classes/<name>.yaml, its first document.
+// exampleClass reads the ProvisionClass from examples/kubevirt/classes/<name>.yaml, where it is the
+// first document.
 func exampleClass(t *testing.T, name string) *api.ProvisionClass {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("..", "..", "examples", "kubevirt", "classes", name+".yaml"))
@@ -35,8 +36,9 @@ func exampleClass(t *testing.T, name string) *api.ProvisionClass {
 	return &c
 }
 
-// render renders the class for the values as one evaluation of Provision e2e/prod-api: refs
-// answer with their objects in refs, and templates come back with the status in status.
+// render evaluates the class once with the values, for the Provision e2e/prod-api, and returns the
+// templates' objects as YAML. refs has the objects each ref finds. status has the status each
+// template's objects get.
 func render(t *testing.T, class *api.ProvisionClass, values map[string]any, c provision.Chalkos, refs map[string][]*unstructured.Unstructured, status map[string]map[string]any) []byte {
 	t.Helper()
 	if _, err := liveEngine(t).Check(class); err != nil {
@@ -88,7 +90,7 @@ func render(t *testing.T, class *api.ProvisionClass, values map[string]any, c pr
 	return out.Bytes()
 }
 
-// golden compares got with testdata/<name>.golden.yaml, which -update writes.
+// golden compares got with testdata/<name>.golden.yaml. The flag -update rewrites the file.
 func golden(t *testing.T, name string, got []byte) {
 	t.Helper()
 	path := filepath.Join("testdata", name+".golden.yaml")
@@ -111,10 +113,11 @@ func golden(t *testing.T, name string, got []byte) {
 
 const bootDisk = "docker://ghcr.io/chalkos-dev/chalkos-k8s/k8s-1-37-kvm-disk@sha256:b64e274012af43e1a6b646531537c9237243a9a5328f4a95383d6e178c77a34e"
 
-// launcher is the running virt-launcher pod of member w-abcde of cluster prod's pool workers.
+// launcher returns the running virt-launcher pod of the member w-abcde in the pool workers of
+// cluster prod.
 func launcher() *unstructured.Unstructured { return launcherOf("w-abcde", "10.244.0.17") }
 
-// launcherOf is the running virt-launcher pod of the member of cluster prod's pool workers.
+// launcherOf returns the running virt-launcher pod of a member in the pool workers of cluster prod.
 func launcherOf(member, ip string) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "Pod",
 		"metadata": map[string]any{"name": "virt-launcher-" + member + "-x", "namespace": "e2e", "labels": map[string]any{
@@ -123,8 +126,8 @@ func launcherOf(member, ip string) *unstructured.Unstructured {
 		"status": map[string]any{"phase": "Running", "podIP": ip}}}
 }
 
-// vmi is the VMI of the member of cluster prod's pool workers, running on host; evacuating names
-// the node a drain evacuates it from, if any.
+// vmi returns the VMI of a member in the pool workers of cluster prod, running on host. evacuating
+// is the node a drain moves it away from, or "".
 func vmi(member, host, evacuating string) *unstructured.Unstructured {
 	status := map[string]any{"nodeName": host}
 	if evacuating != "" {
@@ -136,7 +139,7 @@ func vmi(member, host, evacuating string) *unstructured.Unstructured {
 		"status": status}}
 }
 
-// The example classes compile against the API server and render as their golden files.
+// The example classes compile against the API server, and their output matches the golden files.
 func TestExampleClasses(t *testing.T) {
 	workers := provision.Chalkos{Cluster: "prod", Pool: "workers", Members: []provision.Member{{Name: "w-abcde"}}}
 	t.Run("kubevirt-node", func(t *testing.T) {
@@ -150,7 +153,7 @@ func TestExampleClasses(t *testing.T) {
 			workers, map[string][]*unstructured.Unstructured{"launchers": {launcher()}, "vmis": {vmi("w-abcde", "kind-worker2", "")}}, nil)
 		golden(t, "kubevirt-node-secure-boot", got)
 	})
-	// A drain of w-a's host: w-a's Machine asks to be replaced, w-b's does not.
+	// When w-a's host is drained, w-a's Machine asks to be replaced and w-b's does not.
 	t.Run("kubevirt-node-evacuating", func(t *testing.T) {
 		got := render(t, exampleClass(t, "kubevirt-node"),
 			map[string]any{"bootDisk": bootDisk, "nodeSelector": map[string]any{"example.chalkos.dev/vm-pool": "workers"}},
@@ -170,7 +173,7 @@ func TestExampleClasses(t *testing.T) {
 	})
 }
 
-// A member whose launcher pod has no address yet leaves its Machine pending, and the VM is made.
+// While a member's launcher pod has no address, its Machine is pending, but the VM is created.
 func TestKubevirtNodeWaitsForTheAddress(t *testing.T) {
 	class := exampleClass(t, "kubevirt-node")
 	p := &api.Provision{ObjectMeta: metav1.ObjectMeta{Name: "workers", Namespace: "e2e"},
@@ -199,7 +202,7 @@ func TestKubevirtNodeWaitsForTheAddress(t *testing.T) {
 	}
 }
 
-// service-lb's Endpoint waits for the load balancer's address.
+// The Endpoint of service-lb waits for the load balancer's address.
 func TestServiceLBWaitsForTheAddress(t *testing.T) {
 	class := exampleClass(t, "service-lb")
 	p := &api.Provision{ObjectMeta: metav1.ObjectMeta{Name: "prod-api", Namespace: "e2e"},

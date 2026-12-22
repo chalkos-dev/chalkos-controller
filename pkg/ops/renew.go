@@ -12,11 +12,12 @@ import (
 	"github.com/chalkos-dev/chalkos/pkg/strs"
 )
 
-// Renew issues nodes of the cluster new node certificates from its node issuer and delivers them,
-// as chalkctl node renew does, under the cluster's token: the nodes the spec names, or every node.
-// It refuses a cluster whose images let their nodes renew certificates themselves, and one whose
-// documents list a retired name. A resumed renewal leaves out the nodes the Operation's status says
-// it renewed.
+// Renew issues new node certificates from the cluster's node issuer and delivers them, like
+// chalkctl node renew. It covers the nodes in the spec, or every node, and takes the cluster's
+// token. A resumed job skips the nodes that the Operation's status lists as renewed.
+//
+// It refuses a cluster whose images let the nodes renew their certificates themselves, and a
+// cluster whose documents still list a retired name.
 func Renew(ctx context.Context, env *Env, job Job) (Outcome, error) {
 	out := Outcome{Renewed: slices.Clone(job.Status.Renewed)}
 	c, st := env.Cluster, env.setup()

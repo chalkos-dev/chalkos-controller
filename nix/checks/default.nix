@@ -1,8 +1,4 @@
-# The repository's checks: the Go tests and vet, with the envtest suites against the CRDs; that
-# the KubeVirt example's classes and cluster build with kustomize; that the deepcopy code, the CRDs, the RBAC and the API
-# reference match the API types and the RBAC markers; that the Helm chart passes helm lint and
-# renders what config/default does; the format of the Go and Nix code; and that go.mod and
-# flake.lock pin the same chalkos.
+# The checks of nix flake check. Each one is described where it is defined.
 {
   pkgs,
   chalkos-controller,
@@ -24,8 +20,7 @@
     doCheck = false;
   };
 
-  # Runs nix run .#generate on the source and compares the result with the tracked files. The
-  # package's source lacks docs/, so the API reference is compared with its tracked file alone.
+  # Fails when nix run .#generate would change a tracked file.
   generated = chalkos-controller.overrideAttrs {
     pname = "chalkos-controller-generated";
     nativeBuildInputs = chalkos-controller.nativeBuildInputs ++ [ generate ];
@@ -46,8 +41,8 @@
     doCheck = false;
   };
 
-  # kubectl apply -k examples/kubevirt/classes and examples/kubevirt/cluster need kustomizations
-  # that build. pkg/provision's tests compile and render the classes themselves.
+  # The example's kustomizations must build. The tests of pkg/provision cover the classes
+  # themselves.
   example-classes =
     pkgs.runCommand "chalkos-controller-example-classes" { nativeBuildInputs = [ pkgs.kustomize ]; }
       ''
@@ -62,10 +57,8 @@
         touch $out
       '';
 
-  # helm template with the default values renders the objects of kustomize build config/default,
-  # the namespace aside, which the chart creates only with namespace.create=true: the same kinds
-  # and names, and the same objects once the labels Helm adds are dropped. With
-  # namespace.create=true it renders the namespace too.
+  # The chart with default values must render the same objects as config/default, apart from the
+  # labels Helm adds. The namespace appears only with namespace.create=true.
   chart-config =
     pkgs.runCommand "chalkos-controller-chart-config"
       {
@@ -81,10 +74,9 @@
       ''
         export HOME=$TMPDIR
         helm lint --strict $chart
-        # Each object as JSON with sorted keys, sorted by kind and name, without the labels Helm
-        # adds. The chart puts app.kubernetes.io/name on every object, install.yaml on the
-        # Deployment and its pods alone, so the objects' own labels are compared without it, and
-        # the pods' with it.
+        # Prints each object as sorted JSON without Helm's labels. The chart sets
+        # app.kubernetes.io/name on every object but install.yaml only on the Deployment and its
+        # pods, so that label is compared for the pods only.
         normalise() {
           yq eval-all -o=json -I=0 'select(. != null)' | jq -S -s '
             def strip($keys): with_entries(select(.key | IN($keys[]) | not)) | select(. != {});
@@ -130,8 +122,7 @@
           echo "$unformatted" >&2
           exit 1
         fi
-        # A go.mod that requires chalkos requires the chalkos that flake.lock pins: the commit of
-        # a pseudo-version, or the tag the flake's input names.
+        # go.mod and flake.lock must pin the same chalkos: the same commit or the same tag.
         if want=$(grep -oP 'github.com/chalkos-dev/chalkos \Kv\S+' go.mod); then
           rev=$(jq -r .nodes.chalkos.locked.rev flake.lock)
           ref=$(jq -r '.nodes.chalkos.original.ref // .nodes.chalkos.original.rev' flake.lock)

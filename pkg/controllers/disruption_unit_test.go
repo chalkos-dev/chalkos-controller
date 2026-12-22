@@ -18,8 +18,8 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/ops"
 )
 
-// disruptFixture is a Machine n1 of the cluster c and its disrupt Operations of the names,
-// Running, in a fake API server.
+// disruptFixture is a fake API server with a Machine n1 of the cluster c and running disrupt
+// Operations.
 type disruptFixture struct {
 	t   *testing.T
 	c   client.Client
@@ -52,7 +52,7 @@ func (f *disruptFixture) op(name string) *v1.Operation {
 	return &o
 }
 
-// queue has the Operation name wait for the Lease.
+// queue makes the Operation name wait for the Lease.
 func (f *disruptFixture) queue(name string) {
 	f.t.Helper()
 	op := f.op(name)
@@ -70,8 +70,8 @@ func (f *disruptFixture) approve(name string) {
 	}
 }
 
-// end ends the Operation name with reason, as its job does, marks it Succeeded, and checks the
-// reason of the Machine's Disruption condition after.
+// end ends the Operation name with reason like its job does and marks it Succeeded. The Machine's
+// Disruption condition must then have the reason want.
 func (f *disruptFixture) end(name, reason, want string) {
 	f.t.Helper()
 	op := f.op(name)
@@ -97,8 +97,8 @@ func (f *disruptFixture) is(want string) {
 	}
 }
 
-// The end of a disrupt Operation leaves alone an approval that another Operation of the Machine
-// gave since, and the end of that one ends it.
+// When a disrupt Operation ends, it must not clear an approval that a newer Operation gave the same
+// Machine. Only the newer Operation's end clears it.
 func TestAnOlderDisruptOperationLeavesANewerApproval(t *testing.T) {
 	f := newDisruptFixture(t, "n1-disrupt", "n1-firmware")
 	f.approve("n1-disrupt")
@@ -107,8 +107,9 @@ func TestAnOlderDisruptOperationLeavesANewerApproval(t *testing.T) {
 	f.end("n1-firmware", DisruptionDone, DisruptionDone)
 }
 
-// An Operation that ended holds nothing: a later one whose request cleared before it approved
-// ends the Machine Cancelled. While the later one waits, the earlier one ends its approval.
+// An ended Operation does not hold the node. If a later request is withdrawn before approval, the
+// Machine ends as Cancelled. While the later Operation is only waiting, the earlier one still ends
+// its own approval.
 func TestAnEndedDisruptOperationHoldsNothing(t *testing.T) {
 	f := newDisruptFixture(t, "n1-firmware", "n1-disrupt")
 	f.queue("n1-disrupt")
@@ -121,8 +122,8 @@ func TestAnEndedDisruptOperationHoldsNothing(t *testing.T) {
 	f.end("n1-disrupt", DisruptionCancelled, DisruptionCancelled)
 }
 
-// An Operation that never started holds nothing: a request that cleared before its Operation
-// approved ends the Machine Cancelled.
+// An Operation that never started does not hold the node. If another request is withdrawn before
+// approval, the Machine ends as Cancelled.
 func TestAnOperationThatNeverStartedHoldsNothing(t *testing.T) {
 	f := newDisruptFixture(t, "n1-disrupt")
 	waiting := &v1.Operation{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "n1-waiting"},
@@ -136,8 +137,8 @@ func TestAnOperationThatNeverStartedHoldsNothing(t *testing.T) {
 	f.end("n1-disrupt", DisruptionCancelled, DisruptionCancelled)
 }
 
-// An Operation of another cluster holds nothing, though it started and runs: a request that
-// cleared before its Operation approved ends the Machine Cancelled.
+// An Operation of another cluster does not hold the node, even if it is running. If a request is
+// withdrawn before approval, the Machine ends as Cancelled.
 func TestAnOperationOfAnotherClusterHoldsNothing(t *testing.T) {
 	f := newDisruptFixture(t, "n1-disrupt")
 	now := metav1.Now()

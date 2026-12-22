@@ -1,8 +1,11 @@
-// Package controllers holds the controller's reconcilers: MachinePool, which creates the Machines
-// of a pool's inline machines; Machine, which labels each Machine with its cluster and reads its
-// node into its status; and Cluster, which builds a Cluster from the objects that name it, pins
-// its images, keeps its secrets store and writes the members and desired config versions it
-// gives.
+// Package controllers contains the controller's reconcilers:
+//
+//   - MachinePool creates the Machines for a pool's inline machines.
+//   - Machine installs nodes and reads them into their Machine's status.
+//   - Cluster builds a Cluster from the objects that refer to it, pins its images, maintains its
+//     secrets store and starts its runs.
+//   - Operation runs Operations.
+//   - ProvisionClass and Provision create infrastructure and Machines from a resource graph.
 package controllers
 
 import (
@@ -27,9 +30,10 @@ import (
 
 // Reasons of the conditions the reconcilers set.
 const (
-	// ReasonMachinesApplied: a pool's Machines match its inline machines.
+	// ReasonMachinesApplied: the pool's Machines match its inline machines.
 	ReasonMachinesApplied = "MachinesApplied"
-	// ReasonMachineConflict: a Machine of a name a pool lists exists, and the pool does not own it.
+	// ReasonMachineConflict: a Machine with a name the pool lists exists, but the pool does not own
+	// it.
 	ReasonMachineConflict = "MachineConflict"
 )
 
@@ -38,15 +42,15 @@ const (
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machinepools/finalizers,verbs=update
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=machines,verbs=get;list;watch;create;update;patch;delete
 
-// MachinePoolReconciler keeps a Machine for each entry of a pool's machines, owned by the pool,
-// and deletes the Machines the pool owns but no longer lists.
+// MachinePoolReconciler keeps one Machine, owned by the pool, for each entry in a pool's list, and
+// deletes the pool's Machines that have no entry.
 type MachinePoolReconciler struct {
 	Client client.Client
 }
 
-// SetupWithManager registers the reconciler. It runs for a change of a pool's spec, of a Machine
-// it owns and of a Machine of a name it lists, so that a pool takes a name once a Machine of
-// another owner gives it up. A change of a Machine's status alone does not run it.
+// SetupWithManager registers the reconciler. It runs when a pool's spec changes, or when a Machine
+// changes that the pool owns or lists. The latter lets a pool take over a name once another owner's
+// Machine is gone. Status changes of Machines do not trigger it.
 func (r *MachinePoolReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("machinepool").
@@ -56,7 +60,7 @@ func (r *MachinePoolReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Complete(r)
 }
 
-// listing are the pools of the Machine's namespace that list its name.
+// listing returns requests for the pools in the Machine's namespace that list its name.
 func (r *MachinePoolReconciler) listing(ctx context.Context, o client.Object) []reconcile.Request {
 	var pools v1.MachinePoolList
 	if err := r.Client.List(ctx, &pools, client.InNamespace(o.GetNamespace())); err != nil {
@@ -72,9 +76,9 @@ func (r *MachinePoolReconciler) listing(ctx context.Context, o client.Object) []
 	return out
 }
 
-// Reconcile creates or updates the pool's Machines and deletes those it no longer lists. A deleted pool's
-// Machines go with it: the garbage collector deletes what it owns, and a pool it deletes in the
-// foreground, which waits for them, gets none of them back.
+// Reconcile creates, updates and deletes the pool's Machines to match its list. When the pool
+// itself is deleted, it leaves the Machines to the garbage collector and does not create them
+// again.
 func (r *MachinePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var pool v1.MachinePool
 	if err := r.Client.Get(ctx, req.NamespacedName, &pool); err != nil || !pool.DeletionTimestamp.IsZero() {
@@ -119,11 +123,12 @@ func (r *MachinePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	return ctrl.Result{}, patchStatus(ctx, r.Client, &pool, client.MergeFrom(before), before.Status, pool.Status)
 }
 
-// write creates the Machine of a pool's entry, or updates the one the pool owns: its spec from the
-// entry, the pool's cluster as its clusterRef and label, and the pool as its controller. have is
-// the Machine of the name the cache holds; nil when it holds none. It writes nothing to a Machine
-// the pool does not own, one created since the cache was read included, and reports it. An update
-// carries have's resource version, so it fails on a Machine changed or created again since.
+// write creates or updates the Machine for a pool's entry. have is the cached Machine with that
+// name, or nil. If the Machine exists but does not belong to the pool, write does not change it and
+// returns owned as false. This includes a Machine created since the cache was read.
+//
+// An update uses have's resource version, so it fails if the Machine was changed or created again
+// in the meantime.
 func (r *MachinePoolReconciler) write(ctx context.Context, pool *v1.MachinePool, have *v1.Machine, name string, settings v1.MachineSettings) (owned bool, err error) {
 	want := &v1.Machine{
 		ObjectMeta: metav1.ObjectMeta{Namespace: pool.Namespace, Name: name, Labels: map[string]string{v1.LabelCluster: pool.Spec.ClusterRef.Name},
@@ -134,7 +139,8 @@ func (r *MachinePoolReconciler) write(ctx context.Context, pool *v1.MachinePool,
 		if err := r.Client.Create(ctx, want); !apierrors.IsAlreadyExists(err) {
 			return true, err
 		}
-		// Created since the cache was read: by the pool's last reconcile or by someone else.
+		// The Machine was created after the cache was read, by the pool's last reconcile or by
+		// someone else.
 		have = &v1.Machine{}
 		if err := r.Client.Get(ctx, client.ObjectKeyFromObject(want), have); err != nil {
 			return false, err

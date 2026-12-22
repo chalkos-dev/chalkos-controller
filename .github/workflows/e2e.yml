@@ -1,10 +1,11 @@
-# The kind + KubeVirt end-to-end test, in two paths that run side by side: current runs the
-# cluster on the chalkos-k8s release the test pins, and upgrade starts it on the release before and
-# upgrades it (E2E_UPGRADE=1). A ready pull request runs current with the label e2e and upgrade
-# with the label e2e:upgrade; nightly on main and by hand run both, and a failure there opens or
-# updates the issue labelled ci-failure. Adding a label runs its path alone. GitHub's
-# ubuntu-latest runners have /dev/kvm. It is no required check: the labels ask for
-# it where a change touches installs, upgrades or the e2e itself.
+# The kind + KubeVirt end-to-end test. It has two paths, which run in parallel:
+#
+# - current installs the cluster on the pinned chalkos-k8s release. Label: e2e.
+# - upgrade starts on the release before and upgrades. Label: e2e:upgrade.
+#
+# Add the labels to a pull request that changes installs, upgrades or the test itself; they are not
+# required to merge. Both paths run every night on main, and a failure opens or updates the issue
+# labelled ci-failure.
 name: e2e
 
 on:
@@ -53,7 +54,7 @@ jobs:
       fail-fast: false
       matrix:
         path: ${{ fromJSON(needs.paths.outputs.paths) }}
-    # A newer run of a path cancels the older one; the other path runs on.
+    # A new run cancels the older one of the same path only.
     concurrency:
       group: e2e-${{ github.event.pull_request.number || github.ref }}-${{ matrix.path }}
       cancel-in-progress: true
@@ -67,7 +68,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The VMs' disks, KubeVirt's images and the Nix store need more room than the runner leaves.
+      # The VM disks, KubeVirt's images and the Nix store do not fit in the runner's free space.
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - name: Let the runner user open /dev/kvm
@@ -76,20 +77,18 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Raise the inotify limits
-        # Each of the four kind nodes runs a virt-handler, which exits with "too many open files"
-        # under the runner's default inotify limits.
+        # Each kind node runs a virt-handler, which fails with "too many open files" under the
+        # runner's default inotify limits.
         run: sudo sysctl -w fs.inotify.max_user_instances=8192 fs.inotify.max_user_watches=524288
       - name: Unload the runner's AppArmor profile for passt
-        # The runner's podman installs passt, and its AppArmor profile attaches by path to
-        # /usr/bin/passt inside the privileged kind node too. It denies KubeVirt's passt its log
-        # file and vhost-user socket, so every VM fails to start.
+        # The runner's AppArmor profile for passt also applies inside the kind nodes. It blocks the
+        # log file and socket that KubeVirt's passt needs, and no VM starts.
         run: |
           sudo aa-status 2>/dev/null | grep -i passt || true
           if sudo grep -q '^passt ' /sys/kernel/security/apparmor/profiles 2>/dev/null; then
             echo -n passt | sudo tee /sys/kernel/security/apparmor/.remove
           fi
-          # passt sandboxes itself in user namespaces, which Ubuntu's AppArmor restricts for
-          # unconfined processes.
+          # passt also needs user namespaces, which Ubuntu's AppArmor restricts.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - uses: ./.github/actions/nix
         with:
@@ -112,8 +111,7 @@ jobs:
           path: ${{ runner.temp }}/e2e-artifacts
           retention-days: 7
 
-  # A failed path in the nightly run or a run by hand opens the issue labelled ci-failure, or
-  # comments on the open one.
+  # Opens the issue labelled ci-failure, or comments on it if it is already open.
   report:
     needs: [paths, kind-kubevirt]
     if: always() && github.event_name != 'pull_request'

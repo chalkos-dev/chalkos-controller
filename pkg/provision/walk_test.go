@@ -12,7 +12,7 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/provision"
 )
 
-// pod is a running Pod of the member with the address.
+// pod returns a running Pod for the member with the given address.
 func pod(member, ip string) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "v1", "kind": "Pod",
@@ -21,7 +21,7 @@ func pod(member, ip string) *unstructured.Unstructured {
 	}}
 }
 
-// fixtures answers refs with the Pods and templates with what they render.
+// fixtures returns the Pods for every ref, and for a template the objects it renders.
 func fixtures(pods ...*unstructured.Unstructured) provision.Visit {
 	return func(_ context.Context, n *krort.Node, desired []*unstructured.Unstructured) ([]*unstructured.Unstructured, error) {
 		if n.Kind() == compiler.NodeKindRef {
@@ -48,7 +48,7 @@ func runtimeOf(t *testing.T, members ...string) *krort.Runtime {
 	return rt
 }
 
-// With every Pod running, every resource renders, the addresses from the Pods.
+// If every Pod is running, every resource renders, with the addresses from the Pods.
 func TestWalkRendersEverything(t *testing.T) {
 	w, err := provision.WalkGraph(t.Context(), runtimeOf(t, "a", "b"), fixtures(pod("a", "10.244.0.7"), pod("b", "10.244.0.8")))
 	if err != nil {
@@ -69,7 +69,7 @@ func TestWalkRendersEverything(t *testing.T) {
 	}
 }
 
-// A member without a running Pod leaves the whole addresses resource pending; the VMs render.
+// If one member has no running Pod, the whole addresses resource is pending. The VMs still render.
 func TestWalkPends(t *testing.T) {
 	w, err := provision.WalkGraph(t.Context(), runtimeOf(t, "a", "b"), fixtures(pod("a", "10.244.0.7")))
 	if err != nil {
@@ -80,7 +80,7 @@ func TestWalkPends(t *testing.T) {
 	}
 }
 
-// A Visit's ErrPending makes the resource and what reads it pending.
+// If a Visit returns ErrPending, the resource and everything that reads it are pending.
 func TestWalkVisitPends(t *testing.T) {
 	visit := func(_ context.Context, n *krort.Node, desired []*unstructured.Unstructured) ([]*unstructured.Unstructured, error) {
 		if n.ID() == "pods" {
@@ -97,8 +97,8 @@ func TestWalkVisitPends(t *testing.T) {
 	}
 }
 
-// A selector ref's readyWhen reads every object it matched: one Pod not running holds back what
-// reads the Pods.
+// The readyWhen of a ref with a selector checks every matching object. If one Pod is not running,
+// everything that reads the Pods waits.
 func TestWalkRefReadiness(t *testing.T) {
 	class := nodesClass(t)
 	class.Spec.Resources[1].ReadyWhen = []string{"${each.status.phase == 'Running'}"}

@@ -25,7 +25,8 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/controllers"
 )
 
-// fakeClient is a fake client of the objects, with Cluster and MachinePool status as subresources.
+// fakeClient returns a fake client with the objects. The status of Clusters and MachinePools is a
+// subresource.
 func fakeClient(t *testing.T, funcs *interceptor.Funcs, objs ...client.Object) client.WithWatch {
 	t.Helper()
 	s := runtime.NewScheme()
@@ -45,7 +46,7 @@ func fakeClient(t *testing.T, funcs *interceptor.Funcs, objs ...client.Object) c
 	return b.Build()
 }
 
-// bareCluster is a Cluster c of the namespace ns without images, pools or files.
+// bareCluster returns the Cluster c in the namespace ns, without images, pools or files.
 func bareCluster(paused bool) *v1.Cluster {
 	return &v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "ns", Generation: 1}, Spec: v1.ClusterSpec{Paused: paused}}
 }
@@ -60,8 +61,9 @@ func reconcileCluster(t *testing.T, c client.Client, reader client.Reader) ctrl.
 	return res
 }
 
-// TestAClusterPausedInFlightIsNotWritten creates no store when the Cluster, read again past the
-// cache right before the write, is paused, though the cached copy is not.
+// TestAClusterPausedInFlightIsNotWritten: the cached Cluster is not paused, but the current one is.
+// The controller must notice when it reads the Cluster again right before the write, and create no
+// store.
 func TestAClusterPausedInFlightIsNotWritten(t *testing.T) {
 	c := fakeClient(t, nil, bareCluster(false))
 	reader := fakeClient(t, nil, bareCluster(true))
@@ -73,8 +75,8 @@ func TestAClusterPausedInFlightIsNotWritten(t *testing.T) {
 	}
 }
 
-// TestAWriteConflictRequeues retries a store that another writer created meanwhile with a
-// requeue, not an error.
+// TestAWriteConflictRequeues: if another writer has created the store in the meantime, the
+// reconcile is requeued and does not return an error.
 func TestAWriteConflictRequeues(t *testing.T) {
 	created := 0
 	c := fakeClient(t, &interceptor.Funcs{Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
@@ -86,8 +88,8 @@ func TestAWriteConflictRequeues(t *testing.T) {
 	}
 }
 
-// TestAResolveWaitsForEveryImage keeps the request to resolve the images again while an image
-// cannot be read, and says nothing was resolved.
+// TestAResolveWaitsForEveryImage: while an image cannot be read, the annotation that asks to
+// resolve the images stays, and no event says that they were resolved.
 func TestAResolveWaitsForEveryImage(t *testing.T) {
 	down := ocitest.RegistryWith(t, func(w http.ResponseWriter, _ *http.Request) bool {
 		w.WriteHeader(http.StatusInternalServerError)

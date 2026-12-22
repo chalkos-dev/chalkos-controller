@@ -19,7 +19,7 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/ops"
 )
 
-// condition checks a condition of conditions.
+// condition checks a condition in conditions.
 func condition(conditions []metav1.Condition, typ string, status metav1.ConditionStatus, reason string) error {
 	c := meta.FindStatusCondition(conditions, typ)
 	if c == nil || c.Status != status || c.Reason != reason {
@@ -28,7 +28,7 @@ func condition(conditions []metav1.Condition, typ string, status metav1.Conditio
 	return nil
 }
 
-// machine reads the Machine of ns and checks it with check.
+// machine reads the Machine name in ns and runs check on it.
 func machine(t *testing.T, ns, name string, check func(m *v1.Machine) error) error {
 	var m v1.Machine
 	if err := get(t, ns, name, &m); err != nil {
@@ -40,9 +40,9 @@ func machine(t *testing.T, ns, name string, check func(m *v1.Machine) error) err
 	return nil
 }
 
-// TestObserveAnInstalledNode reads an installed node into its Machine: the image it runs, its
-// certificate's expiry and renewal time, and UpToDate unknown while the node reports no running
-// config. The Machine holds the remove finalizer from the moment its status says Installed.
+// TestObserveAnInstalledNode: the Machine's status shows the node's image and its certificate's
+// expiry and renewal time. UpToDate is unknown because the node reports no running config. The
+// Machine must have the remove finalizer as soon as its status says Installed.
 func TestObserveAnInstalledNode(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
@@ -62,7 +62,7 @@ func TestObserveAnInstalledNode(t *testing.T) {
 			if err := condition(m.Status.Conditions, v1.ConditionInstalled, metav1.ConditionTrue, controllers.ReasonInstalled); err != nil {
 				return err
 			}
-			// The finalizer goes on before the status says Installed.
+			// The finalizer must be added before the status says Installed.
 			if !controllerutil.ContainsFinalizer(m, controllers.FinalizerRemove) {
 				t.Fatalf("Installed without the remove finalizer: %v", m.Finalizers)
 			}
@@ -74,9 +74,9 @@ func TestObserveAnInstalledNode(t *testing.T) {
 	})
 }
 
-// TestObserveNodesNotInstalledOrUnreachable makes a Machine whose node waits in maintenance mode
-// Maintenance, one whose node does not answer or is another node not ready, and one without an
-// address pending.
+// TestObserveNodesNotInstalledOrUnreachable: a Machine is in the phase Maintenance if its node
+// waits in maintenance mode, not ready if the node does not answer or is another node, and pending
+// if it has no address.
 func TestObserveNodesNotInstalledOrUnreachable(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
@@ -108,7 +108,7 @@ func TestObserveNodesNotInstalledOrUnreachable(t *testing.T) {
 			if m.Status.Phase != v1.MachineMaintenance {
 				return fmt.Errorf("phase %s", m.Status.Phase)
 			}
-			// The controller tries to install it, and cannot read the pool's image.
+			// The controller tries to install the node but cannot read the pool's image.
 			return condition(m.Status.Conditions, v1.ConditionInstalled, metav1.ConditionFalse, node.ReasonImageUnreadable)
 		}); err != nil {
 			return err
@@ -121,24 +121,25 @@ func TestObserveNodesNotInstalledOrUnreachable(t *testing.T) {
 		}); err != nil {
 			return err
 		}
-		// The node accepts the connection and never answers: the read ends with the call timeout.
+		// The node accepts the connection but never answers, so the read ends with the call
+		// timeout.
 		return machine(t, ns, "n5", func(m *v1.Machine) error {
 			return condition(m.Status.Conditions, v1.ConditionReady, metav1.ConditionFalse, controllers.ReasonUnreachable)
 		})
 	})
 }
 
-// TestUpToDateComparesTheRunningConfig makes a Machine whose node runs its desired config up to
-// date and one whose node runs another config drift; once the first node is gone, its phase turns
-// Unreachable and its UpToDate unknown, its status keeps what the controller last read, and once
-// it answers again it runs.
+// TestUpToDateComparesTheRunningConfig: a Machine is up to date if its node runs the desired
+// config, and drifts if it runs another one. When the node disappears, the phase becomes
+// Unreachable and UpToDate unknown, and the rest of the status stays. When it answers again, the
+// Machine is Running.
 func TestUpToDateComparesTheRunningConfig(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
 	want := version(t, secretDoc("a"), secretDoc("c"))
 	n1 := nodetest.Running(t, secrets, "n1", want)
 	n2 := nodetest.Running(t, secrets, "n2", "v0")
-	// The cluster is paused, so no run delivers n2's desired config.
+	// The cluster is paused so that no run delivers n2's desired config.
 	c := withStore(clusterObj("c"), "site-secrets")
 	c.Spec.Paused = true
 	create(t, ns,
@@ -170,7 +171,7 @@ func TestUpToDateComparesTheRunningConfig(t *testing.T) {
 			return condition(m.Status.Conditions, v1.ConditionUpToDate, metav1.ConditionUnknown, controllers.ReasonNotObserved)
 		})
 	})
-	// A successful read sets the phase it observes again.
+	// A successful read must set the phase again.
 	update(t, ns, "p", &v1.MachinePool{}, func(p *v1.MachinePool) {
 		p.Spec.Machines["n1"] = v1.MachineSettings{Address: n1.Addr}
 	})
@@ -184,15 +185,15 @@ func TestUpToDateComparesTheRunningConfig(t *testing.T) {
 	})
 }
 
-// TestDesiredRootHashFromThePoolsImage reads the root hash of each pool's image into its
-// Machines' status, and a node that runs another image is not up to date.
+// TestDesiredRootHashFromThePoolsImage: the Machines' status shows the root hash of their pool's
+// image. A node that runs another image is not up to date.
 func TestDesiredRootHashFromThePoolsImage(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
 	tag, _ := nodetest.Image(t, otherRootHash)
-	// A node that runs a config: one without compares nothing (NotObserved).
+	// The node must run a config, because nothing is compared without one (NotObserved).
 	n := nodetest.Running(t, secrets, "n1", "sha256:running")
-	// The cluster is paused, so no run upgrades n1.
+	// The cluster is paused so that no run upgrades n1.
 	installCluster(t, ns, tag, secrets, v1.MachineSettings{Address: n.Addr}, true)
 	eventually(t, func() error {
 		return machine(t, ns, "n1", func(m *v1.Machine) error {
@@ -204,7 +205,7 @@ func TestDesiredRootHashFromThePoolsImage(t *testing.T) {
 	})
 }
 
-// TestNoSecretsStore makes a Machine not ready while the cluster's secrets store is missing.
+// TestNoSecretsStore: a Machine is not ready while the cluster's secrets store is missing.
 func TestNoSecretsStore(t *testing.T) {
 	ns := namespace(t)
 	n := nodetest.Installed(t, nodetest.Secrets(t, "c"), "n1")
@@ -219,7 +220,7 @@ func TestNoSecretsStore(t *testing.T) {
 	})
 }
 
-// finalized checks that the Machine name of ns carries the remove finalizer.
+// finalized checks that the Machine name in ns has the remove finalizer.
 func finalized(t *testing.T, ns, name string) func() error {
 	return func() error {
 		return machine(t, ns, name, func(m *v1.Machine) error {
@@ -231,17 +232,18 @@ func finalized(t *testing.T, ns, name string) func() error {
 	}
 }
 
-// TestDeletingAMachineRetiresItsName gives an installed Machine the remove finalizer. Deleting it
-// creates the remove Operation, which retires the name, and the Machine goes once it succeeded.
+// TestDeletingAMachineRetiresItsName: an installed Machine has the remove finalizer. Deleting it
+// creates the remove Operation, which retires the name. The Machine is gone once the Operation has
+// succeeded.
 func TestDeletingAMachineRetiresItsName(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
 	tag, _ := nodetest.Image(t, nodetest.RootHash)
-	// Both nodes run the config and the image they are given: no run starts.
+	// Both nodes already run their desired config and image, so no run starts.
 	n1 := nodetest.Delivered(t, secrets, "n1", version(t, restingDocs(tag)), tag, restingDocs(tag))
 	w3 := nodetest.Delivered(t, secrets, "w3", version(t, restingDocs(tag)), tag, restingDocs(tag))
 	installCluster(t, ns, tag, secrets, v1.MachineSettings{Address: n1.Addr}, false)
-	// A Machine of the pool written by hand: the pool does not list it.
+	// A hand-written Machine of the pool. The pool does not list it.
 	create(t, ns, machineOf("w3", "p", v1.MachineSettings{Address: w3.Addr}))
 	eventually(t, finalized(t, ns, "w3"))
 	atRest(t, ns)
@@ -267,8 +269,8 @@ func TestDeletingAMachineRetiresItsName(t *testing.T) {
 	}
 }
 
-// TestADeletedMachineItsPoolListsWaits leaves a deleted Machine whose pool still lists it inline,
-// and says so: the pool would give the name back as a node.
+// TestADeletedMachineItsPoolListsWaits: a deleted Machine waits, and says so, while its pool still
+// lists it inline. Otherwise the pool would create a node with the same name again.
 func TestADeletedMachineItsPoolListsWaits(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
@@ -292,11 +294,12 @@ func TestADeletedMachineItsPoolListsWaits(t *testing.T) {
 	}
 }
 
-// TestDeletingAPoolInTheForegroundRemovesItsMachines deletes a pool as the garbage collector does
-// in the foreground: the pool keeps its machines and waits, under a finalizer, while its Machines
-// are deleted. envtest runs no garbage collector, so the test holds the pool with a finalizer of
-// its own and deletes the Machine itself. The installed Machine removes its node though the pool
-// still lists it, and the pool does not create it again.
+// TestDeletingAPoolInTheForegroundRemovesItsMachines: with foreground deletion, the pool still
+// exists and lists its machines while its Machines are deleted. The installed Machine must be
+// removed anyway, and the pool must not create it again.
+//
+// envtest has no garbage collector. The test imitates it by holding the pool with a finalizer and
+// deleting the Machine itself.
 func TestDeletingAPoolInTheForegroundRemovesItsMachines(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
@@ -326,7 +329,7 @@ func TestDeletingAPoolInTheForegroundRemovesItsMachines(t *testing.T) {
 	if !storeOf(t, ns).IsRetired("n1") {
 		t.Fatal("n1 is not retired")
 	}
-	// The garbage collector deletes the pool once its Machines are gone.
+	// The garbage collector would delete the pool once its Machines are gone.
 	update(t, ns, "p", &v1.MachinePool{}, func(p *v1.MachinePool) { controllerutil.RemoveFinalizer(p, foreground) })
 	eventually(t, gone(&v1.MachinePool{}, "p"))
 	if err := get(t, ns, "n1", &v1.Machine{}); !apierrors.IsNotFound(err) {
@@ -334,10 +337,10 @@ func TestDeletingAPoolInTheForegroundRemovesItsMachines(t *testing.T) {
 	}
 }
 
-// TestDeletingAMachineReplacesAnEarlierMachinesRemove deletes a Machine whose name an earlier
-// Machine of another Cluster had: its Operation <machine>-remove succeeded and stays in the
-// history. It removed no node of this Machine, so the controller deletes it and creates this
-// Machine's, which retires the name in this Machine's cluster.
+// TestDeletingAMachineReplacesAnEarlierMachinesRemove: a finished Operation <machine>-remove is
+// left over from an earlier Machine with the same name in another Cluster. It did not remove this
+// Machine's node, so the controller deletes it and creates a new one, which retires the name in
+// this Machine's cluster.
 func TestDeletingAMachineReplacesAnEarlierMachinesRemove(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
@@ -345,7 +348,7 @@ func TestDeletingAMachineReplacesAnEarlierMachinesRemove(t *testing.T) {
 	n1 := nodetest.Delivered(t, secrets, "n1", version(t, restingDocs(tag)), tag, restingDocs(tag))
 	w3 := nodetest.Delivered(t, secrets, "w3", version(t, restingDocs(tag)), tag, restingDocs(tag))
 	installCluster(t, ns, tag, secrets, v1.MachineSettings{Address: n1.Addr}, false)
-	// The earlier Machine's Operation, of the cluster old, which the namespace no longer holds.
+	// Left over from an earlier Machine, whose cluster old is gone.
 	earlier := &v1.Operation{ObjectMeta: metav1.ObjectMeta{Name: "w3-remove",
 		Labels: map[string]string{controllers.LabelMachine: "w3", controllers.LabelMachineUID: "0b3e5d1e-0000-0000-0000-000000000000", ops.LabelCreatedBy: ops.CreatedBy}},
 		Spec: v1.OperationSpec{ClusterRef: v1.LocalRef{Name: "old"}, Remove: &v1.NameOperation{Name: "w3"}}}
@@ -375,9 +378,9 @@ func TestDeletingAMachineReplacesAnEarlierMachinesRemove(t *testing.T) {
 	}
 }
 
-// TestADeletedMachineLeavesAnotherOperationOfItsRemoveName finds its remove Operation's name
-// taken by an Operation that removes no earlier Machine, here a revoke someone created: the
-// controller deletes it not, says so, and removes the node once the name is free.
+// TestADeletedMachineLeavesAnotherOperationOfItsRemoveName: the name of the remove Operation is
+// taken by an unrelated Operation, here a revoke that a user created. The controller reports this
+// and does not delete that Operation. It removes the node once the name is free.
 func TestADeletedMachineLeavesAnotherOperationOfItsRemoveName(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")

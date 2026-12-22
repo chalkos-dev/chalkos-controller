@@ -325,8 +325,9 @@ _Appears in:_
 
 
 
-ExternalRef reads objects a graph does not make, in the Provision's namespace: one by its name,
-or every object a label selector matches, which the graph reads as a list.
+ExternalRef reads objects in the Provision's namespace that the graph does not create. It refers
+to one object by name, or to all objects that match a label selector. The graph sees the latter
+as a list.
 
 
 
@@ -344,7 +345,7 @@ _Appears in:_
 
 
 
-ExternalRefMetadata names an object or selects objects. Its values may hold ${} expressions.
+ExternalRefMetadata selects objects by name or by label. Its values may contain ${} expressions.
 
 
 
@@ -706,7 +707,7 @@ _Appears in:_
 
 _Underlying type:_ _string_
 
-MemberState is where a member of a Provision is.
+MemberState is the state of a member of a Provision.
 
 _Validation:_
 - Enum: [Pending Joining Running Removing]
@@ -717,9 +718,9 @@ _Appears in:_
 | Field | Description |
 | --- | --- |
 | `Pending` | MemberPending: its Machine does not exist yet.<br /> |
-| `Joining` | MemberJoining: its Machine exists and does not run yet.<br /> |
+| `Joining` | MemberJoining: its Machine exists but is not running yet.<br /> |
 | `Running` | MemberRunning: its Machine's phase is Running.<br /> |
-| `Removing` | MemberRemoving: the member left the graph; its Machine is removed, then its other objects.<br /> |
+| `Removing` | MemberRemoving: the member is not in the graph any more. Its Machine is removed first, then<br />its other objects.<br /> |
 
 
 #### NameOperation
@@ -993,8 +994,8 @@ _Appears in:_
 
 
 
-Provision asks a ProvisionClass for something: members of a MachinePool, as virtual
-machines, or objects of a Cluster, as a load balancer and its Endpoint.
+Provision uses a ProvisionClass to create something: members of a MachinePool, for example
+virtual machines, or objects for a Cluster, for example a load balancer and its Endpoint.
 
 
 
@@ -1013,9 +1014,9 @@ machines, or objects of a Cluster, as a load balancer and its Endpoint.
 
 
 
-ProvisionClass says how something is provisioned: the values a Provision may set, with
-defaults, and a resource graph in KRO's format that makes the infrastructure and the Machines
-and Endpoints that stand for it. A platform admin writes it.
+ProvisionClass describes how something is provisioned. It defines the values a Provision may set,
+with defaults, and a resource graph in KRO's format. The graph creates the infrastructure and the
+Machines and Endpoints that represent it. ProvisionClasses are written by a platform admin.
 
 
 
@@ -1034,8 +1035,8 @@ and Endpoints that stand for it. A platform admin writes it.
 
 
 
-ProvisionClassSpec is a ProvisionClass's spec: the values a Provision may set and the resource
-graph the controller renders for each Provision.
+ProvisionClassSpec defines the values a Provision may set and the resource graph the controller
+renders for each Provision.
 
 
 
@@ -1044,9 +1045,9 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `schema` _[JSON](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#json-v1-apiextensions-k8s-io)_ | Schema are the values a Provision may set, in KRO's SimpleSchema: a field name to a type and<br />its markers, such as "integer \| default=2 minimum=1", or to an object of such fields. The key<br />chalkos is reserved: under schema.spec.chalkos the graph reads what the controller passes<br />down, the cluster, the pool and the members. |  | Type: object <br />Optional: \{\} <br /> |
-| `types` _[JSON](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#json-v1-apiextensions-k8s-io)_ | Types are custom SimpleSchema types the schema names, such as<br />\{"Port": \{"name": "string", "port": "integer"\}\}. Names starting with chalkos are reserved. |  | Type: object <br />Optional: \{\} <br /> |
-| `resources` _[ProvisionResource](#provisionresource) array_ | Resources are the graph: the objects the class makes, as templates with $\{\} CEL<br />expressions, and the objects it reads, as externalRefs. Every object is in the<br />Provision's namespace. |  | MinItems: 1 <br /> |
+| `schema` _[JSON](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#json-v1-apiextensions-k8s-io)_ | Schema defines the values a Provision may set, in KRO's SimpleSchema. It maps a field name to<br />a type with markers, such as "integer \| default=2 minimum=1", or to an object of such fields.<br />The key chalkos is reserved: the controller passes the cluster, the pool and the members to<br />the graph under schema.spec.chalkos. |  | Type: object <br />Optional: \{\} <br /> |
+| `types` _[JSON](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#json-v1-apiextensions-k8s-io)_ | Types defines custom SimpleSchema types for use in the schema, such as \{"Port": \{"name":<br />"string", "port": "integer"\}\}. Names starting with chalkos are reserved. |  | Type: object <br />Optional: \{\} <br /> |
+| `resources` _[ProvisionResource](#provisionresource) array_ | Resources is the graph. It has the objects the class creates, as templates with $\{\} CEL<br />expressions, and the objects it only reads, as externalRefs. All objects are in the<br />Provision's namespace. |  | MinItems: 1 <br /> |
 
 
 #### ProvisionClassStatus
@@ -1062,16 +1063,16 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `observedGeneration` _integer_ | ObservedGeneration is the generation of the spec the status describes. |  | Optional: \{\} <br /> |
-| `outputs` _string array_ | Outputs are the kinds of fleet.chalkos.dev the graph makes, such as Machine and Endpoint,<br />in name order. |  | Optional: \{\} <br /> |
-| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#condition-v1-meta) array_ | Conditions are Ready, whether the graph compiles and keeps the controller's rules, and<br />Permitted, whether the controller may make and read every object it names. |  | Optional: \{\} <br /> |
+| `observedGeneration` _integer_ | ObservedGeneration is the generation of the spec that this status belongs to. |  | Optional: \{\} <br /> |
+| `outputs` _string array_ | Outputs lists the fleet.chalkos.dev kinds the graph creates, such as Machine and Endpoint,<br />sorted by name. |  | Optional: \{\} <br /> |
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#condition-v1-meta) array_ | Conditions has two entries. Ready tells whether the graph compiles and follows the<br />controller's rules. Permitted tells whether the controller has permission to create and read<br />every object in it. |  | Optional: \{\} <br /> |
 
 
 #### ProvisionMember
 
 
 
-ProvisionMember is a member of a Provision: a machine name the class's graph renders.
+ProvisionMember is a member of a Provision. The class's graph renders one Machine for it.
 
 
 
@@ -1080,17 +1081,17 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `name` _string_ | Name is the member's name, which its Machine takes. It is never reused. |  |  |
-| `state` _[MemberState](#memberstate)_ | State is where the member is. |  | Enum: [Pending Joining Running Removing] <br /> |
-| `replaces` _string_ | Replaces names the member this one replaces, which is removed once this one joined. |  | Optional: \{\} <br /> |
-| `replaceReason` _string_ | ReplaceReason is why the member is replaced. The controller records it once the member's<br />replacement surges, or when the class renders another address for its installed node; from<br />then on the replacement goes on, whether the request stands or not. |  | Optional: \{\} <br /> |
+| `name` _string_ | Name is the name of the member and of its Machine. It is never reused. |  |  |
+| `state` _[MemberState](#memberstate)_ | State is the current state of the member. |  | Enum: [Pending Joining Running Removing] <br /> |
+| `replaces` _string_ | Replaces is the name of the member that this one replaces. The old member is removed once<br />this one has joined. |  | Optional: \{\} <br /> |
+| `replaceReason` _string_ | ReplaceReason is why the member is replaced. The controller sets it when it adds the<br />replacement member, or when the class renders a different address for an installed node. From<br />then on the replacement completes even if the request is withdrawn. |  | Optional: \{\} <br /> |
 
 
 #### ProvisionObject
 
 
 
-ProvisionObject is an object the Provision's graph made, as the controller last applied it.
+ProvisionObject is an object created by the Provision's graph, as the controller last applied it.
 
 
 
@@ -1099,15 +1100,15 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | APIVersion is the version the controller last applied the object through. The object's<br />group, kind and name identify it: a class that moves it to another served version of its<br />kind names the same object. |  |  |
+| `apiVersion` _string_ | APIVersion is the version through which the controller last applied the object. It does not<br />identify the object, only group, kind and name do. A class can therefore switch to another<br />served version of the kind and keep the object. |  |  |
 | `kind` _string_ | Kind of the object. |  |  |
 | `name` _string_ | Name of the object, in the Provision's namespace. |  |  |
-| `uid` _[UID](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#uid-types-pkg)_ | UID is the object's uid, as the API server returned it when the controller applied the<br />object. The controller applies and deletes only the object of this uid; an object of the<br />name with another uid replaced the Provision's, and the controller leaves it alone. |  | Optional: \{\} <br /> |
+| `uid` _[UID](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#uid-types-pkg)_ | UID is the object's uid from when the controller applied it. The controller only applies and<br />deletes the object with this uid. If an object with the same name has another uid, it<br />replaced the Provision's object and the controller does not touch it. |  | Optional: \{\} <br /> |
 | `node` _string_ | Node is the id of the class resource that rendered the object. |  |  |
-| `wave` _integer_ | Wave is the resource's layer in the graph; removal goes from the highest wave down. |  |  |
+| `wave` _integer_ | Wave is the resource's layer in the graph. Objects are removed from the highest wave to the<br />lowest. |  |  |
 | `hash` _string_ | Hash is the SHA-256 of the object as the controller last applied it. |  | Optional: \{\} <br /> |
-| `generation` _integer_ | Generation is the object's generation after the controller applied it; another one means<br />someone changed it, and the controller applies it again. |  | Optional: \{\} <br /> |
-| `removing` _boolean_ | Removing is set once the object left the graph and the controller removes it. |  | Optional: \{\} <br /> |
+| `generation` _integer_ | Generation is the object's generation after the controller applied it. If the object has<br />another one, someone changed it and the controller applies it again. |  | Optional: \{\} <br /> |
+| `removing` _boolean_ | Removing is set when the object is not in the graph any more and the controller is removing<br />it. |  | Optional: \{\} <br /> |
 
 
 #### ProvisionResource
@@ -1123,12 +1124,12 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `id` _string_ | ID names the resource in the graph's expressions, as $\{vms.status\}. |  | Pattern: `^[a-z][a-zA-Z0-9]*$` <br /> |
-| `template` _[JSON](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#json-v1-apiextensions-k8s-io)_ | Template is an object the class makes. It names no namespace: the controller puts it in<br />the Provision's. |  | Type: object <br />Optional: \{\} <br /> |
-| `externalRef` _[ExternalRef](#externalref)_ | ExternalRef reads objects the class does not make, in the Provision's namespace. |  | Optional: \{\} <br /> |
-| `readyWhen` _string array_ | ReadyWhen are CEL expressions, each $\{…\}, that must all be true before the resources that<br />read this one are rendered. |  | Optional: \{\} <br /> |
-| `includeWhen` _string array_ | IncludeWhen are CEL expressions, each $\{…\}, that must all be true for the resource to be<br />made; a resource that stops being included is removed. |  | Optional: \{\} <br /> |
-| `forEach` _object array_ | ForEach makes one object per element: each entry binds one variable to a $\{…\} expression<br />of a list, and several entries make their cartesian product. |  | items:MaxProperties: 1 <br />items:MinProperties: 1 <br />Optional: \{\} <br /> |
+| `id` _string_ | ID is the resource's name in the graph's expressions, for example vms in $\{vms.status\}. |  | Pattern: `^[a-z][a-zA-Z0-9]*$` <br /> |
+| `template` _[JSON](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#json-v1-apiextensions-k8s-io)_ | Template is an object the class creates. It must not set a namespace, because the controller<br />creates it in the Provision's namespace. |  | Type: object <br />Optional: \{\} <br /> |
+| `externalRef` _[ExternalRef](#externalref)_ | ExternalRef reads objects in the Provision's namespace that the class does not create. |  | Optional: \{\} <br /> |
+| `readyWhen` _string array_ | ReadyWhen is a list of CEL expressions, each written as $\{…\}. Resources that read this one<br />are only rendered once all of them are true. |  | Optional: \{\} <br /> |
+| `includeWhen` _string array_ | IncludeWhen is a list of CEL expressions, each written as $\{…\}. The resource is only<br />created if all of them are true, and it is removed when that changes. |  | Optional: \{\} <br /> |
+| `forEach` _object array_ | ForEach creates one object per element of a list. Each entry binds one variable to a $\{…\}<br />expression that returns a list. Several entries are combined into their cartesian product. |  | items:MaxProperties: 1 <br />items:MinProperties: 1 <br />Optional: \{\} <br /> |
 
 
 #### ProvisionSpec
@@ -1145,10 +1146,10 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `classRef` _[LocalRef](#localref)_ | ClassRef names the ProvisionClass. |  |  |
-| `poolRef` _[LocalRef](#localref)_ | PoolRef names the MachinePool the Machines join; it gives the cluster too. |  | Optional: \{\} <br /> |
-| `clusterRef` _[LocalRef](#localref)_ | ClusterRef names the Cluster of a Provision whose class makes no Machines, such as a load<br />balancer's. |  | Optional: \{\} <br /> |
-| `replicas` _integer_ | Replicas is how many members the Provision keeps; kubectl scale sets it. A Provision of a<br />pool needs it, and one of a cluster has none. |  | Minimum: 0 <br />Optional: \{\} <br /> |
-| `values` _[JSON](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#json-v1-apiextensions-k8s-io)_ | Values are the class's values for this Provision; the class's defaults fill in the rest. |  | Type: object <br />Optional: \{\} <br /> |
+| `poolRef` _[LocalRef](#localref)_ | PoolRef names the MachinePool the Machines join. The pool also determines the cluster. |  | Optional: \{\} <br /> |
+| `clusterRef` _[LocalRef](#localref)_ | ClusterRef names the Cluster of a Provision whose class creates no Machines, such as a load<br />balancer. |  | Optional: \{\} <br /> |
+| `replicas` _integer_ | Replicas is the number of members the Provision keeps. kubectl scale sets it. It is required<br />with a poolRef and not allowed with a clusterRef. |  | Minimum: 0 <br />Optional: \{\} <br /> |
+| `values` _[JSON](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#json-v1-apiextensions-k8s-io)_ | Values sets the class's values for this Provision. Values that are left out use the class's<br />defaults. |  | Type: object <br />Optional: \{\} <br /> |
 | `paused` _boolean_ | Paused stops the controller from changing the Provision's members and objects. |  | Optional: \{\} <br /> |
 
 
@@ -1165,12 +1166,12 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `observedGeneration` _integer_ | ObservedGeneration is the generation of the spec the status describes. |  | Optional: \{\} <br /> |
-| `replicas` _integer_ | Replicas is how many members are not being removed; kubectl scale reads it. |  | Optional: \{\} <br /> |
-| `readyReplicas` _integer_ | ReadyReplicas is how many members are Running. |  | Optional: \{\} <br /> |
-| `members` _[ProvisionMember](#provisionmember) array_ | Members are the Provision's members, oldest first. |  | Optional: \{\} <br /> |
-| `inventory` _[ProvisionObject](#provisionobject) array_ | Inventory are the objects the graph made, which removal and deletion work from without<br />evaluating the graph. |  | Optional: \{\} <br /> |
-| `pending` _string array_ | Pending are the class resources the last evaluation could not render yet, because a value<br />they read is not there yet; their objects stay as they are. |  | Optional: \{\} <br /> |
+| `observedGeneration` _integer_ | ObservedGeneration is the generation of the spec that this status belongs to. |  | Optional: \{\} <br /> |
+| `replicas` _integer_ | Replicas is the number of members, without those being removed. kubectl scale reads it. |  | Optional: \{\} <br /> |
+| `readyReplicas` _integer_ | ReadyReplicas is the number of members in the state Running. |  | Optional: \{\} <br /> |
+| `members` _[ProvisionMember](#provisionmember) array_ | Members lists the Provision's members, oldest first. |  | Optional: \{\} <br /> |
+| `inventory` _[ProvisionObject](#provisionobject) array_ | Inventory lists the objects created by the graph. The controller uses it to remove objects<br />without evaluating the graph. |  | Optional: \{\} <br /> |
+| `pending` _string array_ | Pending lists the class resources that could not be rendered in the last evaluation, because<br />a value they read is not available yet. Their existing objects are not changed. |  | Optional: \{\} <br /> |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#condition-v1-meta) array_ | Conditions are the Provision's conditions, such as Ready. |  | Optional: \{\} <br /> |
 
 

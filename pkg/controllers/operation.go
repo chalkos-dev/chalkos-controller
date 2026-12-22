@@ -42,32 +42,31 @@ import (
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=operations/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;create;update
 
-// OutputSecretType is the type of the Secrets an Operation writes its outputs to.
+// OutputSecretType is the type of the Secrets that Operations write their outputs to.
 const OutputSecretType corev1.SecretType = "fleet.chalkos.dev/operation-output"
 
-// currentMessage is the message of a Stale condition that is False.
+// currentMessage is the message of the Stale condition when it is False.
 const currentMessage = "the outputs were made from the materials as the cluster holds them now"
 
-// OpRunner executes the Operations' jobs the OperationReconciler starts: it takes the cluster's
-// Lease and keeps it while the job runs, builds the job's environment as the Runner does, runs it
-// with ops.Execute, and writes the outcome into the Operation's status, its trail into the log,
-// and its start and end into Events.
+// OpRunner runs the jobs that the OperationReconciler starts. It holds the cluster's Lease while a
+// job runs, builds the job's environment and runs it with ops.Execute. The outcome goes to the
+// Operation's status, the trail to the log, and the start and end are recorded as Events.
 type OpRunner struct {
 	Client client.Client
-	// Reader reads past the cache: the manager's API reader.
+	// Reader is the manager's API reader, which bypasses the cache.
 	Reader   client.Reader
 	Recorder events.EventRecorder
-	// Executor names the controller, as controller/<pod>; a job's executor adds /<operation>.
+	// Executor is the controller's name, controller/<pod>. Jobs append /<operation> to it.
 	Executor string
-	// LeaseDuration is how long the Lease holds after a renewal; Poll the time between two looks
-	// at nodes a rotation waits for; Timeout how long it waits for one node.
+	// LeaseDuration is how long the Lease is valid after each renewal. Poll is how often to check
+	// nodes that a rotation waits for, and Timeout is how long to wait for one node.
 	LeaseDuration, Poll, Timeout time.Duration
 	// Overdue is how long a disruption may stay approved before the controller warns.
 	Overdue time.Duration
 }
 
-// Execute runs the job of the Operation key. A Lease another executor holds fails with an
-// *enginekube.HeldError before anything changes; every other outcome goes into the Operation's
+// Execute runs the job of the Operation key. If another executor holds the Lease, it returns an
+// *enginekube.HeldError and changes nothing. Every other outcome is written to the Operation's
 // status.
 func (x *OpRunner) Execute(ctx context.Context, key client.ObjectKey, job ops.Job) error {
 	log := ctrl.LoggerFrom(ctx).WithValues("operation", key.String())
@@ -77,7 +76,7 @@ func (x *OpRunner) Execute(ctx context.Context, key client.ObjectKey, job ops.Jo
 		return client.IgnoreNotFound(err)
 	}
 	if string(op.UID) != job.UID {
-		// The Operation the job was started for is gone, and another of the name took its place.
+		// The Operation of this job was deleted, and another one has taken its name.
 		return nil
 	}
 	var c v1.Cluster
@@ -122,12 +121,11 @@ func (x *OpRunner) Execute(ctx context.Context, key client.ObjectKey, job ops.Jo
 	return x.ended(ctx, &op, out, err, ce.redact)
 }
 
-// env is the job's environment on the cluster c.
+// env returns the job's environment for the cluster c.
 func (x *OpRunner) env(ctx context.Context, op *v1.Operation, c *v1.Cluster, ce *clusterEnv, executor string, lease *enginekube.Lease, log logr.Logger) *ops.Env {
 	secrets := ce.store.Secrets
 	key := client.ObjectKeyFromObject(op)
-	// The token goes into the cluster's run record, whose target stays the one its last run was
-	// planned from.
+	// Taking a token writes the cluster's run record. Keep the target of the last run in it.
 	target := ""
 	if c.Status.Run != nil {
 		target = c.Status.Run.Target
@@ -165,9 +163,12 @@ func (x *OpRunner) env(ctx context.Context, op *v1.Operation, c *v1.Cluster, ce 
 	}
 }
 
-// ended writes where the job left the Operation: Succeeded or Paused from its outcome; Failed for
-// a refusal; Paused to be tried again after any other error. It records as Events the guards of a
-// rotation that hold its finish now and those that held it when the job started, op's, and passed.
+// ended writes the end of the job to the Operation's status. Without an error, the phase comes from
+// the outcome. After an *ops.Refused it is Failed, and after any other error it is Paused until the
+// retry.
+//
+// For a rotation, it also records Events for finish guards that are new, overdue or have passed
+// since the job started. op is the Operation from the start of the job.
 func (x *OpRunner) ended(ctx context.Context, op *v1.Operation, out ops.Outcome, err error, redact func(string) string) error {
 	ctx = context.WithoutCancel(ctx)
 	now := metav1.Now()
@@ -207,14 +208,19 @@ func (x *OpRunner) ended(ctx context.Context, op *v1.Operation, out ops.Outcome,
 	return serr
 }
 
-// publish writes what the job's outcome records while the job still holds the Lease: into the
-// Operation's status, its material versions among them, so a rotation that takes the Lease next
-// finds the outputs the job issued; and, for a disrupt Operation that succeeded, into its Machine,
-// so a disrupt Operation that takes the Lease next approves after the end of this one. A refresh
-// that succeeded passes refreshed, its refresh time, which the same write records with the retry
-// record cleared, so the new versions never stand beside the old refresh time. The end follows
-// once the Lease is free. It reports whether the writes went through; if not, the job keeps the
-// Lease until the end is written, and the Machine reconciler ends the Machine's condition after it.
+// publish writes the job's outcome while the job still holds the Lease, so that whoever takes the
+// Lease next sees it:
+//
+//   - The outcome goes to the Operation's status, including its material versions. The next rotation
+//     then knows about the outputs of this job.
+//   - When a disrupt Operation succeeds, its Machine is updated too. The next disrupt Operation's
+//     approval then comes after the end of this one.
+//   - A successful refresh passes its time as refreshed. The same write clears the retry record, so
+//     that new versions never appear with the old refresh time.
+//
+// The end of the Operation is written after the Lease has been released. publish reports whether
+// its writes succeeded. If not, the job keeps the Lease until the end is written, and the Machine
+// reconciler later ends the Machine's condition.
 func (x *OpRunner) publish(ctx context.Context, op *v1.Operation, out ops.Outcome, jobErr error, refreshed *metav1.Time, redact func(string) string, log logr.Logger) bool {
 	ctx = context.WithoutCancel(ctx)
 	err := setOperationStatus(ctx, x.Client, op, func(o *v1.Operation) {
@@ -232,10 +238,10 @@ func (x *OpRunner) publish(ctx context.Context, op *v1.Operation, out ops.Outcom
 	return err == nil
 }
 
-// refresh runs a succeeded run Operation's operation again for its stale outputs. Stale is
-// Refreshing while it runs. On success the status takes the new versions, expiry and refresh time,
-// and Stale turns Current; a failure leaves Stale RefreshFailed with a retry record, and an
-// operation the cluster's images can no longer run NotRefreshable. The phase stays Succeeded.
+// refresh runs a succeeded run Operation again because its outputs are stale. The phase stays
+// Succeeded; the condition Stale tells the progress: Refreshing while it runs, then Current with
+// the new versions, expiry and refresh time. After a failure it is RefreshFailed with a time to
+// retry, or NotRefreshable if the cluster's images do not offer the operation any more.
 func (x *OpRunner) refresh(ctx context.Context, op *v1.Operation, env *ops.Env, job ops.Job, free func(), redact func(string) string) error {
 	if err := setOperationStatus(ctx, x.Client, op, func(o *v1.Operation) {
 		setStale(o, metav1.ConditionTrue, ops.ReasonRefreshing, "the controller runs "+o.Spec.Run.Operation+" again under the cluster's Lease")
@@ -263,7 +269,8 @@ func (x *OpRunner) refresh(ctx context.Context, op *v1.Operation, env *ops.Env, 
 		}
 	})
 	if apierrors.IsNotFound(serr) {
-		// Deleted while it ran: a Secret written meanwhile carries the owner reference and goes.
+		// The Operation was deleted while the job ran. Any Secret written since has an owner
+		// reference to it and is garbage collected.
 		return nil
 	}
 	switch {
@@ -277,8 +284,8 @@ func (x *OpRunner) refresh(ctx context.Context, op *v1.Operation, env *ops.Env, 
 	return serr
 }
 
-// outcomeInto writes the outcome's fields into o's status, redacted. Material versions make the
-// Stale condition Current.
+// outcomeInto writes the redacted outcome to o's status. If it has material versions, the Stale
+// condition becomes Current.
 func outcomeInto(o *v1.Operation, out ops.Outcome, redact func(string) string) {
 	if out.Fence != "" {
 		o.Status.Fence = out.Fence
@@ -312,8 +319,8 @@ func outcomeInto(o *v1.Operation, out ops.Outcome, redact func(string) string) {
 	}
 }
 
-// setCondition sets o's Progressing condition at its generation: True while it is Pending or
-// Running.
+// setCondition sets o's Progressing condition for its current generation. It is True while o is
+// Pending or Running.
 func setCondition(o *v1.Operation, reason, msg string) {
 	status := metav1.ConditionFalse
 	if o.Status.Phase == v1.OperationRunning || o.Status.Phase == v1.OperationPending {
@@ -325,7 +332,7 @@ func setCondition(o *v1.Operation, reason, msg string) {
 	o.Status.Operation = ops.Describe(o.Spec)
 }
 
-// setStale sets o's Stale condition; it reports whether its status or reason changed.
+// setStale sets o's Stale condition and reports whether its status or reason changed.
 func setStale(o *v1.Operation, status metav1.ConditionStatus, reason, msg string) bool {
 	before := meta.FindStatusCondition(o.Status.Conditions, v1.ConditionStale)
 	changed := before == nil || before.Status != status || before.Reason != reason
@@ -334,10 +341,9 @@ func setStale(o *v1.Operation, status metav1.ConditionStatus, reason, msg string
 	return changed
 }
 
-// setOperationStatus changes the status of the Operation op, again after a conflict. It writes
-// to op alone: an Operation of the name that replaced op since counts as op gone, NotFound, so a
-// job of a deleted Operation never writes into its successor. The write's resourceVersion keeps a
-// replacement between read and write out too.
+// setOperationStatus changes the status of the Operation op and retries after a conflict. If op was
+// deleted, it returns NotFound, even when another Operation has taken the name, so a job never
+// writes into the wrong Operation.
 func setOperationStatus(ctx context.Context, c client.Client, op *v1.Operation, change func(*v1.Operation)) error {
 	key := client.ObjectKeyFromObject(op)
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
@@ -354,9 +360,8 @@ func setOperationStatus(ctx context.Context, c client.Client, op *v1.Operation, 
 	})
 }
 
-// writeSecret writes data under k into the Secret name of op's namespace, which op owns: it
-// creates it, or updates one op owns already. A Secret of the name that op does not own is left
-// alone.
+// writeSecret writes data under the key k of the Secret name, which it creates if needed. It fails
+// for a Secret that op does not own.
 func (x *OpRunner) writeSecret(ctx context.Context, op *v1.Operation, name, k string, data []byte) error {
 	sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: op.Namespace, Name: name}}
 	err := x.Reader.Get(ctx, client.ObjectKeyFromObject(sec), sec)
@@ -379,9 +384,9 @@ func (x *OpRunner) writeSecret(ctx context.Context, op *v1.Operation, name, k st
 	return x.Client.Update(ctx, sec)
 }
 
-// operationOutputs are the run Operations of one cluster that record material versions, as the
-// rotation driver's Outputs: the finish waits while one of them is stale. It reads past the cache,
-// so a refresh that just ended counts.
+// operationOutputs lists the run Operations of a cluster that record material versions, for the
+// rotation driver: a rotation does not finish while one of them is stale. It bypasses the cache to
+// see a refresh that just ended.
 type operationOutputs struct {
 	reader             client.Reader
 	namespace, cluster string
@@ -406,7 +411,8 @@ func (o operationOutputs) Derived(ctx context.Context, materials []string) ([]ro
 	return out, nil
 }
 
-// issuedBy says which value each material issues from, as "ca issued by sha256:c07a9f1342be".
+// issuedBy describes which value of each material issues now, for example "ca issued by
+// sha256:c07a9f1342be".
 func issuedBy(vs []v1.MaterialVersion) string {
 	parts := make([]string, 0, len(vs))
 	for _, v := range vs {
@@ -415,8 +421,8 @@ func issuedBy(vs []v1.MaterialVersion) string {
 	return strings.Join(parts, ", ")
 }
 
-// guardChanges are the guards of after that before did not list, those after marks overdue that
-// before did not, and those before listed that after does not.
+// guardChanges compares the guards of a rotation. It returns those that are new in after, those
+// that have become overdue, and those that have passed because after does not list them any more.
 func guardChanges(before, after *v1.OperationRotation) (waiting, overdue, passed []string) {
 	of := func(r *v1.OperationRotation) map[string]v1.RotationGuard {
 		m := map[string]v1.RotationGuard{}
@@ -445,22 +451,26 @@ func guardChanges(before, after *v1.OperationRotation) (waiting, overdue, passed
 	return waiting, overdue, passed
 }
 
-// OperationReconciler decides about each Operation with ops.Decide and starts its job in the
-// operation manager, writing the phase and the Progressing condition that say why it stands where
-// it does. A run Operation that recorded material versions gets a Stale condition that follows
-// the cluster's store, and is run again once its outputs went stale. It deletes the controller's
-// own Operations History after they finished. It reconciles an Operation when it or another
-// Operation of its cluster changes, when its Cluster changes, as when a run ends and frees the
-// Lease or the store changes the cluster's trust, and when its job ends.
+// OperationReconciler decides about each Operation with ops.Decide and starts its job. It explains
+// the current state in the phase and the Progressing condition.
+//
+// A run Operation with recorded material versions also gets a Stale condition, and is run again
+// when its outputs become stale. Operations that the controller created itself are deleted History
+// after they finished.
+//
+// An Operation is reconciled when it, another Operation of its cluster or the Cluster changes, and
+// when its job ends. The Cluster changes, for example, when a run ends and frees the Lease, or when
+// the store's trust changes.
 type OperationReconciler struct {
 	Client client.Client
-	// SecretReader reads the cluster's store past the cache: the manager's API reader.
+	// SecretReader is the manager's API reader, which bypasses the cache. It reads the cluster's
+	// store.
 	SecretReader client.Reader
 	Recorder     events.EventRecorder
 	Ops          *runs.Manager[ops.Job]
-	// RetryAfter is how long a failed attempt waits; LeaseRetry how soon an Operation whose Lease
-	// another executor held is tried again; Retry how soon a store that could not be read is read
-	// again; History how long the controller keeps its own Operations once they finished.
+	// RetryAfter is how long to wait after a failed attempt. LeaseRetry is how soon to try again
+	// when another executor held the Lease. Retry is how soon to read a store again that could not
+	// be read. History is how long the controller keeps its own Operations after they finished.
 	RetryAfter, LeaseRetry, Retry, History time.Duration
 
 	ended chan event.GenericEvent
@@ -477,7 +487,7 @@ func (r *OperationReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Complete(r)
 }
 
-// ofCluster maps an Operation or a Cluster to the Operations of the cluster.
+// ofCluster returns requests for all Operations of a Cluster, or of the cluster of an Operation.
 func (r *OperationReconciler) ofCluster(ctx context.Context, o client.Object) []reconcile.Request {
 	cluster := o.GetName()
 	if op, ok := o.(*v1.Operation); ok {
@@ -497,8 +507,9 @@ func (r *OperationReconciler) ofCluster(ctx context.Context, o client.Object) []
 	return out
 }
 
-// JobEnded reconciles the Operation of a job that ended at once: the operation manager's Ended.
-// A full queue drops it, and the next change of the Operation's cluster reconciles it.
+// JobEnded is the operation manager's Ended callback. It reconciles the Operation immediately after
+// its job has ended. If the queue is full, the event is dropped and the Operation is reconciled at
+// the next change in its cluster.
 func (r *OperationReconciler) JobEnded(key client.ObjectKey, _ ops.Job, _ error) {
 	select {
 	case r.ended <- event.GenericEvent{Object: &v1.Operation{ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name}}}:
@@ -506,7 +517,7 @@ func (r *OperationReconciler) JobEnded(key client.ObjectKey, _ ops.Job, _ error)
 	}
 }
 
-// Reconcile decides about the Operation and acts.
+// Reconcile handles one Operation: it decides what to do about it with ops.Decide and does it.
 func (r *OperationReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var op v1.Operation
 	if err := r.Client.Get(ctx, req.NamespacedName, &op); err != nil {
@@ -517,8 +528,8 @@ func (r *OperationReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	if gone, after := ops.Expired(s.Op, r.History, now); gone {
 		return ctrl.Result{}, client.IgnoreNotFound(r.Client.Delete(ctx, &op, client.Preconditions{UID: &op.UID}))
 	} else if s.Op.Ended() && (op.Spec.Run == nil || op.Status.Phase != v1.OperationSucceeded || len(op.Status.Materials) == 0) {
-		// An ended run Operation that recorded versions is not done with: its Stale condition
-		// follows the store, and it may want a refresh.
+		// Continue only for a succeeded run Operation with recorded versions. Its Stale condition
+		// still follows the store, and it may need a refresh.
 		return ctrl.Result{RequeueAfter: after}, nil
 	}
 	var c v1.Cluster
@@ -585,7 +596,7 @@ func (r *OperationReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 			result.RequeueAfter = startRetry
 			break
 		}
-		// The job writes Refreshing itself.
+		// The job sets the reason Refreshing itself.
 		d.Stale = ""
 	case ops.Wait:
 		result.RequeueAfter = d.After
@@ -597,10 +608,9 @@ func (r *OperationReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	return result, r.decided(ctx, &op, d)
 }
 
-// stale sets the Stale condition of an ended run Operation from the versions the cluster's store
-// gives its materials now, and s.Op.Stale with it. A change of the store changes the Cluster's
-// status.trust, whose watch brings the reconcile. A store it cannot read is read again after
-// Retry.
+// stale updates the Stale condition of a succeeded run Operation, and s.Op.Stale, by comparing its
+// recorded versions with the store. When the store changes, so does the Cluster's status.trust,
+// which triggers a reconcile. If the store cannot be read, it is read again after Retry.
 func (r *OperationReconciler) stale(ctx context.Context, op *v1.Operation, c *v1.Cluster, s *ops.State) (ctrl.Result, error) {
 	st, err := secretsourcekube.LoadStore(ctx, r.SecretReader, c)
 	if err != nil {
@@ -611,7 +621,7 @@ func (r *OperationReconciler) stale(ctx context.Context, op *v1.Operation, c *v1
 		return ctrl.Result{}, nil
 	}
 	if s.Op.Stale == ops.ReasonRefreshing {
-		// A refresh that no job runs any more, as after a restart, is queued again.
+		// No job is running, so a restart interrupted the refresh. Queue it again.
 		s.Op.Stale = ops.ReasonMaterialsChanged
 	}
 	rot := ""
@@ -633,8 +643,8 @@ func (r *OperationReconciler) stale(ctx context.Context, op *v1.Operation, c *v1
 	return ctrl.Result{}, nil
 }
 
-// decided writes the decision's Stale condition, then, for an Operation that has not ended, its
-// phase and Progressing condition; an End also ends the Operation.
+// decided writes the decision to the Operation's status: the Stale condition and, if the Operation
+// has not ended, its phase and Progressing condition. The action End also ends the Operation.
 func (r *OperationReconciler) decided(ctx context.Context, op *v1.Operation, d ops.Decision) error {
 	return client.IgnoreNotFound(setOperationStatus(ctx, r.Client, op, func(o *v1.Operation) {
 		if d.Stale != "" {
@@ -643,7 +653,7 @@ func (r *OperationReconciler) decided(ctx context.Context, op *v1.Operation, d o
 		if ops.OpOf(o).Ended() || d.Phase == "" {
 			return
 		}
-		// A job that started meanwhile writes Running itself.
+		// A job that has started in the meantime writes Running itself.
 		if o.Status.Phase == v1.OperationRunning && d.Action == ops.Start {
 			return
 		}

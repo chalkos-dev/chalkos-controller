@@ -24,7 +24,8 @@ func begun(o ops.Op, phase string) ops.Op {
 	return o
 }
 
-// atGuards is o paused at the applied refresh with the guards, asked a little before at.
+// atGuards returns o paused at the guards in the applied refresh phase. The guards were asked
+// shortly before at.
 func atGuards(o ops.Op, guards ...v1.RotationGuard) ops.Op {
 	o = begun(o, "refresh")
 	asked := metav1.NewTime(at.Add(-10 * time.Second))
@@ -79,9 +80,9 @@ func TestDecide(t *testing.T) {
 	}
 }
 
-// At its guards a rotation waits until the earliest Until of a Time guard, and GuardRequeue after
-// the guards were last asked for any other; finishNow passes the overridable ones at once, and an
-// Outputs guard whose outputs were all refreshed since passes too.
+// A rotation at its guards waits until the earliest Until of a Time guard, or GuardRequeue after
+// other guards were last asked. finishNow skips the overridable guards at once. An Outputs guard
+// also passes once all its outputs have been refreshed.
 func TestDecideGuards(t *testing.T) {
 	until := metav1.NewTime(at.Add(time.Hour))
 	clientCerts := v1.RotationGuard{Kind: v1.GuardTime, Name: "clientCertificates", Reason: "old client certificates", Until: &until, Overridable: true}
@@ -121,9 +122,9 @@ func TestDecideGuards(t *testing.T) {
 	}
 }
 
-// A run Operation that succeeded and whose outputs went stale is refreshed once no older
-// Operation wants the Lease, after a failed refresh's wait, again after a restart cut its refresh
-// short, and never while it cannot be.
+// A succeeded run Operation with stale outputs is refreshed once no older Operation wants the
+// Lease. After a failed refresh it waits first. A refresh interrupted by a restart starts again. An
+// Operation that cannot be refreshed is never tried.
 func TestDecideRefresh(t *testing.T) {
 	stale := func(reason string) ops.Op { return staleRun("alice-kubeconfig", -600, reason) }
 	failed := stale(ops.ReasonRefreshFailed)
@@ -153,7 +154,7 @@ func TestDecideRefresh(t *testing.T) {
 	}
 }
 
-// A run Operation whose outputs went stale is not refreshed while its cluster is paused.
+// A run Operation with stale outputs is not refreshed while its cluster is paused.
 func TestNoRefreshWhilePaused(t *testing.T) {
 	for _, reason := range []string{ops.ReasonMaterialsChanged, ops.ReasonRefreshing} {
 		d := ops.Decide(ops.State{Op: staleRun("alice-kubeconfig", -600, reason), Now: at, Paused: true})

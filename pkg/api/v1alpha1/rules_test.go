@@ -8,8 +8,8 @@ import (
 	"cel.dev/cel-go/cel"
 )
 
-// markerRule is the rule of the XValidation marker the pattern finds in the file, as the CRD
-// carries it; the pattern matches the marker's rule and what follows it up to the field or type.
+// markerRule returns the CEL rule of an XValidation marker in the file. pattern must match the rule
+// and everything after it up to the field or type.
 func markerRule(t *testing.T, file, pattern string) string {
 	t.Helper()
 	src, err := os.ReadFile(file)
@@ -23,8 +23,8 @@ func markerRule(t *testing.T, file, pattern string) string {
 	return string(m[1])
 }
 
-// evalRule evaluates a CEL rule as the API server does, with self and, for a transition rule,
-// oldSelf, each an object of the JSON its field holds.
+// evalRule evaluates a CEL rule like the API server does. vars contains self and, for a transition
+// rule, oldSelf, as decoded JSON objects.
 func evalRule(t *testing.T, rule string, vars map[string]any) bool {
 	t.Helper()
 	opts := []cel.EnvOption{cel.OptionalTypes()}
@@ -50,7 +50,8 @@ func evalRule(t *testing.T, rule string, vars map[string]any) bool {
 	return out.Value() == true
 }
 
-// A Provision names exactly one of poolRef and clusterRef, and replicas exactly with a poolRef.
+// A Provision must set exactly one of poolRef and clusterRef, and must set replicas if and only if
+// it has a poolRef.
 func TestProvisionRules(t *testing.T) {
 	one := markerRule(t, "provision_types.go", `,message="a Provision names exactly one of poolRef and clusterRef"`)
 	replicas := markerRule(t, "provision_types.go", `,message="replicas needs a poolRef`)
@@ -81,7 +82,7 @@ func TestProvisionRules(t *testing.T) {
 	}
 }
 
-// A Provision's poolRef and clusterRef cannot change, appear or go.
+// A Provision's poolRef and clusterRef cannot be changed, added or removed.
 func TestProvisionRefsAreImmutable(t *testing.T) {
 	rule := markerRule(t, "provision_types.go", `,message="poolRef and clusterRef are immutable"`)
 	a := map[string]any{"poolRef": map[string]any{"name": "a"}}
@@ -99,7 +100,8 @@ func TestProvisionRefsAreImmutable(t *testing.T) {
 	}
 }
 
-// A class resource has exactly one of template and externalRef, and an externalRef no forEach.
+// A class resource must have exactly one of template and externalRef. An externalRef cannot be
+// combined with forEach.
 func TestProvisionResourceRules(t *testing.T) {
 	one := markerRule(t, "provision_types.go", `,message="a resource has exactly one of template and externalRef"`)
 	each := markerRule(t, "provision_types.go", `,message="an externalRef takes no forEach"`)
@@ -126,7 +128,7 @@ func TestProvisionResourceRules(t *testing.T) {
 	}
 }
 
-// An externalRef names exactly one of metadata.name and metadata.selector.
+// An externalRef must set exactly one of metadata.name and metadata.selector.
 func TestExternalRefRule(t *testing.T) {
 	rule := markerRule(t, "provision_types.go", `,message="an externalRef names exactly one of metadata.name and metadata.selector"`)
 	for _, c := range []struct {

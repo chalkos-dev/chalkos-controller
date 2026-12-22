@@ -15,11 +15,11 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/node/nodetest"
 )
 
-// digestOf is the digest of a reference by digest, repository@sha256:….
+// digestOf returns the digest of a reference in the form repository@sha256:….
 func digestOf(ref string) string { return ref[strings.LastIndex(ref, "@")+1:] }
 
-// pinnedTo checks the Cluster c's pin of img and its ImagesPinned condition, and the root hash
-// its Machine n1 should run.
+// pinnedTo checks the Cluster c's pin of img, its ImagesPinned condition, and the desired root hash
+// of its Machine n1.
 func pinnedTo(t *testing.T, ns, tag, digest, reason, rootHash string) func() error {
 	return func() error {
 		var c v1.Cluster
@@ -44,9 +44,9 @@ func pinnedTo(t *testing.T, ns, tag, digest, reason, rootHash string) func() err
 	}
 }
 
-// The controller pins the tag of an image to the digest it names first, and the nodes' image
-// stays that one when the tag moves: the Cluster says the tag moved, and once the operator asks
-// it to resolve the tag again, the new digest is pinned and the nodes get its image.
+// A tag is pinned to its first digest. When the tag moves, the Cluster reports it, but the nodes
+// keep their image. Once the operator asks to resolve the tag again, the new digest is pinned and
+// the nodes get the new image.
 func TestATagIsPinnedUntilResolvedAgain(t *testing.T) {
 	ns := namespace(t)
 	tag := ocitest.Registry(t) + "/lab/test-metal:v1"
@@ -56,7 +56,7 @@ func TestATagIsPinnedUntilResolvedAgain(t *testing.T) {
 
 	second := digestOf(nodetest.Push(t, tag, otherRootHash))
 	eventually(t, pinnedTo(t, ns, tag, first, controllers.ReasonTagMoved, nodetest.RootHash))
-	// The message names both digests by their first 12 hex characters.
+	// The message shows the first 12 hex characters of both digests.
 	var cl v1.Cluster
 	if err := get(t, ns, "c", &cl); err != nil {
 		t.Fatal(err)

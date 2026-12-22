@@ -1,2 +1,2 @@
-# The version of chalkos-controller, which release-please sets on a release.
+# Set by release-please.
 "0.8.1" # x-release-please-version

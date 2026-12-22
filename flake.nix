@@ -1,9 +1,8 @@
 {
   description = "chalkos-controller: a Kubernetes controller that manages chalkos clusters";
 
-  # chalkos pinned to a release or a commit of its main branch, and its nixpkgs: the controller
-  # builds with chalkos's Go toolchain, and its docs with chalkos's theme. go.mod requires the same
-  # version, and the two move together.
+  # The controller uses chalkos's nixpkgs, Go toolchain and docs theme. Keep this version equal to
+  # the one in go.mod.
   inputs.chalkos.url = "github:chalkos-dev/chalkos/v0.38.0";
   inputs.nixpkgs.follows = "chalkos/nixpkgs";
 
@@ -16,8 +15,7 @@
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system}.extend chalkos.overlays.default;
-      # The controller, whose sbom is the CycloneDX SBOM of its binary, built by chalkos's
-      # nix/sbom.nix as chalkos builds chalkctl's.
+      # chalkos's nix/sbom.nix builds the SBOM of the binary.
       chalkos-controller = (pkgs.callPackage ./nix/packages/chalkos-controller.nix { }).overrideAttrs (
         final: old: {
           passthru = old.passthru // {
@@ -27,7 +25,7 @@
       );
       sbom = import "${chalkos}/nix/sbom.nix" {
         inherit pkgs;
-        # Only the SBOMs of images need bombon.
+        # bombon is only needed for the SBOMs of images.
         bombon = null;
       };
       # The container image and install.yaml, the release's manifests with the image pinned.
@@ -74,8 +72,7 @@
           program = pkgs.lib.getExe generate;
           meta.description = "Regenerate the CRDs, the RBAC and the API reference";
         };
-        # nix run .#govulncheck: chalkos's govulncheck, with the Go release chalkos's go.mod names,
-        # which go.mod here follows; it checks the Go code of the working directory.
+        # chalkos's govulncheck, run on the Go code of the working directory.
         govulncheck = chalkos.apps.${system}.govulncheck;
         # nix run .#kubevirt-example -- up | down: examples/kubevirt/run.sh.
         kubevirt-example = {
@@ -91,9 +88,7 @@
         };
       };
 
-      # nix flake check: the Go tests, the lint, the strict docs build, the image, install.yaml,
-      # the Helm chart, the KubeVirt example's kustomizations and script, the SBOM, and the e2e
-      # script.
+      # What nix flake check runs.
       checks.${system} = {
         inherit
           chart

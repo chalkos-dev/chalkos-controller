@@ -1,6 +1,6 @@
-// Package runs runs config delivery, upgrades and bring-up on a cluster's installed nodes for the
-// controller, through chalkos's SDK, as chalkctl config apply and chalkctl upgrade run them:
-// Decide says when to run what. It knows nothing of Kubernetes objects.
+// Package runs delivers config to a cluster's installed nodes, upgrades them and brings the cluster
+// up. It uses the chalkos SDK in the same way as chalkctl config apply and chalkctl upgrade. Decide
+// says what to run and when. The package does not use Kubernetes objects.
 package runs
 
 import (
@@ -19,33 +19,33 @@ import (
 // ExecutorPrefix starts the executor name of every run the controller starts.
 const ExecutorPrefix = "controller/"
 
-// Member is what Decide reads of a node of the cluster.
+// Member is the part of a cluster's node that Decide uses.
 type Member struct {
 	Name string
-	// Locked leaves the node out of runs over the cluster.
+	// Locked excludes the node from runs.
 	Locked bool
-	// Reached is set when the controller's last read of the node succeeded.
+	// Reached is true if the controller's last read of the node succeeded.
 	Reached bool
-	// Config and DesiredConfig are the version of the config the node runs and of the one it
-	// should run; Image and DesiredImage the root hashes. Empty is unknown.
+	// Config is the config version the node runs, and DesiredConfig the one it should run. Image
+	// and DesiredImage are the same for the image's root hash. Empty means unknown.
 	Config, DesiredConfig string
 	Image, DesiredImage   string
-	// Observed is when the controller last read the config and image the node runs; zero is
-	// never. A drift read before the last run ended may predate the run, so it starts nothing
-	// after a run that succeeded.
+	// Observed is when the controller last read the node's config and image, or zero if it never
+	// did. A drift that was read before the last run ended may be outdated, so after a successful
+	// run it does not start another one.
 	Observed time.Time
-	// RenewAt is from when the node's certificate is due for renewal; zero is unknown, never due.
+	// RenewAt is when the node's certificate becomes due for renewal. Zero means unknown, and the
+	// certificate is then never due.
 	RenewAt time.Time
-	// Unjoined is set when the controller's last read found the node holding no materials, as a
-	// node installed after the cluster's bootstrap until it joins.
+	// Unjoined is true if the node had no materials when the controller last read it. This is the
+	// case for a node that was installed after the cluster's bootstrap and has not joined yet.
 	Unjoined bool
-	// Unreported is set on an installed node the controller provisioned as a replacement whose
-	// Joined condition is not True yet, though it holds materials: a bring-up waits for its
-	// joined and reports it.
+	// Unreported is true for an installed replacement node that has materials but whose Joined
+	// condition is not True yet. A bring-up waits until the node has joined and reports it.
 	Unreported bool
 }
 
-// eligible reports whether a run over the cluster changes the node.
+// eligible reports whether a run may change the node.
 func (m Member) eligible() bool { return m.Reached && !m.Locked }
 
 func (m Member) imageDrift() bool {
@@ -54,8 +54,8 @@ func (m Member) imageDrift() bool {
 
 func (m Member) configDrift() bool { return m.DesiredConfig != "" && m.Config != m.DesiredConfig }
 
-// TargetOf is the digest of what the members should run: each one's desired image, desired config
-// and lock. A run planned from one target is stale once the cluster's target is another.
+// TargetOf returns a digest of each member's desired image, desired config and lock. A run is
+// outdated if the cluster's target has changed since the run was planned.
 func TargetOf(members []Member) string {
 	lines := make([]string, 0, len(members))
 	for _, m := range members {
@@ -66,7 +66,7 @@ func TargetOf(members []Member) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-// The kinds of maintenance jobs, which change no node's image or config and save no run record.
+// Kinds of maintenance jobs. They change no image or config and save no run record.
 const (
 	// KindRenew renews the node certificates of Job.Nodes.
 	KindRenew engine.Kind = "renew"
@@ -74,93 +74,97 @@ const (
 	KindRevocations engine.Kind = "revocations"
 )
 
-// Job is a run of a cluster's nodes the controller executes.
+// Job is a run that the controller executes on a cluster's nodes.
 type Job struct {
-	// Kind is engine.KindUpgrade, engine.KindDeliver or a maintenance job's kind; empty brings
-	// the cluster up and runs nothing else.
+	// Kind is engine.KindUpgrade, engine.KindDeliver or the kind of a maintenance job. If it is
+	// empty, the job only brings the cluster up.
 	Kind engine.Kind
-	// Nodes are the nodes the run changes: the unlocked ones the controller reaches, in name
-	// order. All are every node of the cluster, whose fences the run raises.
+	// Nodes are the nodes the run changes, sorted by name: those that the controller reaches and
+	// that are not locked. All is every node of the cluster. The run raises the fence on all of
+	// them.
 	Nodes, All []string
-	// Target is the cluster's target the job was planned from.
+	// Target is the cluster's target when the job was planned.
 	Target string
-	// Resume is the unfinished run the job resumes; nil starts a new one.
+	// Resume is the unfinished run to resume, or nil to start a new one.
 	Resume *engine.Record
-	// Generation is the Cluster's metadata.generation the job was decided from.
+	// Generation is the Cluster's metadata.generation when the job was decided.
 	Generation int64
-	// Await are the Unreported nodes among Nodes, whose joined the job's bring-up waits for.
+	// Await are the Unreported nodes in Nodes. The job's bring-up waits until they have joined.
 	Await []string
 }
 
-// State is what Decide decides from.
+// State is the input of Decide.
 type State struct {
-	// Paused is set when the Cluster is paused.
+	// Paused is true if the Cluster is paused.
 	Paused bool
-	// Queued names an Operation of the cluster that waits for its Lease or holds it; "" for none.
-	// Operations go first.
+	// Queued is the name of an Operation that has the cluster's Lease or waits for it, or "" if
+	// there is none. Operations go before runs.
 	Queued  string
 	Members []Member
-	// BringUp is set while the cluster's images declare a bootstrap the secrets store does not
-	// record, or one that it records and a node that holds no materials has not joined.
+	// BringUp is true if the cluster's images declare a bootstrap and either the secrets store has
+	// no record of it, or a node without materials still has to join.
 	BringUp bool
-	// Renews is set when the controller renews the cluster's node certificates: its flavor does
-	// not renew them itself.
+	// Renews is true if the controller renews the cluster's node certificates, because the flavor
+	// does not do it.
 	Renews bool
-	// Pending are the names whose revocation the cluster's secrets store records pending.
+	// Pending are the names whose revocation is still pending in the cluster's secrets store.
 	Pending []string
 	// Maintained is when the last maintenance job of each kind ended without an error.
 	Maintained map[engine.Kind]time.Time
-	// Target is the cluster's target, TargetOf its members.
+	// Target is the cluster's current target, from TargetOf.
 	Target string
-	// Last is the record of the cluster's last run, LastTarget the target it was planned from.
+	// Last is the record of the cluster's last run. LastTarget is the target that run was planned
+	// from.
 	Last       *engine.Record
 	LastTarget string
-	// Abandoned is the ID of a run the operator marked abandoned, which Decide treats as over.
+	// Abandoned is the ID of a run that the operator marked as abandoned. Decide ignores that run.
 	Abandoned string
-	// Active is the job that runs on the cluster now; nil without one.
+	// Active is the job that runs on the cluster now, or nil.
 	Active *Job
-	// Attempt is the controller's last start or resume of a run of the cluster that failed
-	// before the engine saved a record of it; nil without one.
+	// Attempt is set if the controller's last start or resume of a run failed before the engine
+	// saved a record.
 	Attempt *Attempt
-	// Generation is the Cluster's metadata.generation, which a change of its spec raises.
+	// Generation is the Cluster's metadata.generation. It goes up when the spec changes.
 	Generation int64
-	// Now is the time of the decision, and RetryAfter how long a failed, paused or fenced run, or
-	// a failed attempt, waits before it is tried again.
+	// Now is the time of the decision. RetryAfter is how long to wait after a failed attempt, or
+	// before a failed, paused or fenced run is resumed.
 	Now        time.Time
 	RetryAfter time.Duration
 }
 
-// Attempt is a start or resume of a run that failed before the engine saved a record of it, such
-// as one the engine refused for the cluster's health, a resume refused because a node of the run
-// is not reached, or a plan that could not read the registry. The caller sets it from the error of
-// the last job it started; a record updated after At, or a change of the Cluster's spec,
-// supersedes it.
+// Attempt is a start or resume of a run that failed before the engine saved a record. For example,
+// the engine refused because of the cluster's health, a node of the resumed run could not be
+// reached, or the plan could not read the registry.
+//
+// The caller sets it from the error of the last job it started. It no longer counts once a record
+// was updated after At or the Cluster's spec has changed.
 type Attempt struct {
-	// At is when the job ended, and Err its error.
+	// At is when the job ended. Err is its error.
 	At  time.Time
 	Err string
-	// Generation is the Job's: the Cluster's metadata.generation it was decided from.
+	// Generation is the Cluster's metadata.generation when the job was decided.
 	Generation int64
-	// Degraded is set when the engine refused to start the run because the cluster's health was
-	// not OK.
+	// Degraded is true if the engine refused to start the run because the cluster's health was not
+	// OK.
 	Degraded bool
 }
 
-// Action is what Decide asks of the controller.
+// Action is what the controller should do.
 type Action string
 
 const (
-	// Nothing changes: the cluster is up to date, paused, or a job runs as it should.
+	// Nothing means there is nothing to do, for example because the cluster is up to date or
+	// paused, or because a job is already running.
 	Nothing Action = "Nothing"
 	// Start starts the decision's Job.
 	Start Action = "Start"
-	// Stop asks the job that runs to stop at its next safe point.
+	// Stop asks the running job to stop at its next safe point.
 	Stop Action = "Stop"
-	// Wait looks again after the decision's After.
+	// Wait decides again after the decision's After.
 	Wait Action = "Wait"
 )
 
-// The reasons of decisions, which the Cluster's Progressing condition carries.
+// Reasons for decisions. They appear in the Cluster's Progressing condition.
 const (
 	ReasonUpToDate    = "UpToDate"
 	ReasonPaused      = "Paused"
@@ -173,13 +177,13 @@ const (
 	ReasonRetryWait   = "RetryWait"
 	ReasonRolledBack  = "RolledBack"
 	ReasonForeignRun  = "ForeignRun"
-	// ReasonNotResumable is an unfinished run of the controller whose record names no orchestration
-	// policy, as an older controller saved it.
+	// ReasonNotResumable means an older controller left an unfinished run whose record has no
+	// orchestration policy.
 	ReasonNotResumable = "NotResumable"
 	ReasonTrialWait    = "TrialWait"
-	// ReasonDegraded is a run that waits for its cluster's health, which is not OK.
+	// ReasonDegraded means a run waits because the cluster's health is not OK.
 	ReasonDegraded = "Degraded"
-	// ReasonOperationQueued is a cluster whose run waits for an Operation.
+	// ReasonOperationQueued means a run waits for an Operation.
 	ReasonOperationQueued = "OperationQueued"
 	// ReasonPendingRevocations and ReasonCertificatesDue start maintenance jobs.
 	ReasonPendingRevocations = "PendingRevocations"
@@ -189,42 +193,55 @@ const (
 // Decision is what the controller does about a cluster.
 type Decision struct {
 	Action Action
-	// Job is the job to start, for Start.
+	// Job is the job to start. It is only used with Start.
 	Job Job
-	// Reason and Message say why, for the Cluster's Progressing condition.
+	// Reason and Message explain the decision in the Cluster's Progressing condition.
 	Reason, Message string
-	// After is how long to wait, for Wait.
+	// After is how long to wait. It is only used with Wait.
 	After time.Duration
 }
 
-// Decide decides what the controller does about a cluster, one run at a time:
+// Decide decides what the controller does about a cluster. There is only one run at a time.
 //
-//   - An Operation that waits for the cluster's Lease goes first: a run that goes on stops at its
-//     next safe point, and none starts.
-//   - A job that runs is asked to stop, at its next safe point, once the cluster is paused or its
-//     target is not the one it was planned from; otherwise it goes on.
+// Reasons to stop or not to start:
+//
+//   - An Operation that waits for the cluster's Lease goes first. A running job stops at its next safe
+//     point, and no new one starts.
+//   - A running job also stops at its next safe point if the cluster is paused or its target has
+//     changed. Otherwise it continues.
 //   - Nothing starts on a paused cluster.
-//   - An unfinished run another executor left, such as chalkctl, is neither resumed nor replaced
-//     until the operator finishes it or marks it abandoned.
-//   - The controller's own unfinished run of the cluster's target is resumed, a failed, paused or
-//     fenced one once RetryAfter passed since it ended. It is taken as done instead once its nodes
-//     run what they should, as after the operator changed them with chalkctl.
-//   - One of the cluster's target whose record names no orchestration policy, which the engine does
-//     not resume, waits until the operator marks it abandoned.
-//   - Its unfinished run of another target is not resumed, but a new run waits for the trials it
-//     left open to end, as the nodes roll them back by themselves.
-//   - A delivery whose trial rolled back is not tried again until the target changes, and a run
-//     that succeeded starts no other of its target until each drifting node was read after it.
-//   - A run that failed to start, with no record newer, is not tried again until RetryAfter
-//     passed or the Cluster's spec changed, as when the operator allows a disruption the run
-//     was refused for.
-//   - Otherwise a node that runs another image than its pool's starts an upgrade, else a node
-//     that runs another config than its desired one starts a delivery, else a cluster to bring up
-//     starts a bring-up alone. Only the unlocked nodes the controller reaches count, and only they
-//     are changed.
-//   - With nothing of that to do, the cluster's pending revocations run, at most once per
-//     RetryAfter, else the due node certificates of the nodes it reaches are renewed, when Renews
-//     holds, each node read after the last renewal ended.
+//
+// After an unfinished run:
+//
+//   - A run left by another executor, such as chalkctl, blocks the cluster until the operator finishes
+//     it or marks it as abandoned.
+//   - The controller resumes its own run if the target is still the same. A failed, paused or fenced
+//     run first waits for RetryAfter. If the nodes already run what they should, for example because
+//     the operator changed them with chalkctl, the run counts as done.
+//   - The engine cannot resume a record without an orchestration policy. Such a run waits until the
+//     operator marks it as abandoned.
+//   - If the target has changed, the run is not resumed. A new run waits until the open trials of the
+//     old one end, because the nodes roll them back by themselves.
+//
+// After a run that ended or did not start:
+//
+//   - If the trial of a delivery was rolled back, nothing is tried until the target changes.
+//   - After a successful run, no other run for the same target starts until every drifting node has
+//     been read again.
+//   - If a run failed to start and there is no newer record, it is tried again after RetryAfter, or
+//     once the Cluster's spec changes. The operator may, for example, have allowed a disruption.
+//
+// Otherwise the first of these that applies is started:
+//
+//  1. An upgrade, if a node runs a different image than its pool.
+//  2. A delivery, if a node runs a different config than its desired one.
+//  3. A bring-up, if BringUp is true.
+//  4. The pending revocations, at most once per RetryAfter.
+//  5. A renewal of the node certificates that are due, if Renews is true. Each node must have been
+//     read after the last renewal ended.
+//
+// Upgrades, deliveries and renewals only consider and change nodes that the controller reaches and
+// that are not locked.
 func Decide(s State) Decision {
 	d := decide(s)
 	d.Job.Generation = s.Generation
@@ -236,7 +253,7 @@ func Decide(s State) Decision {
 	return d
 }
 
-// decide is Decide, but for a failed attempt.
+// decide implements Decide, except for the wait after a failed attempt.
 func decide(s State) Decision {
 	if s.Queued != "" {
 		if s.Active != nil {
@@ -349,8 +366,8 @@ func decide(s State) Decision {
 	return Decision{Action: Nothing, Reason: ReasonUpToDate, Message: "every node the controller reaches runs its desired image and config" + note}
 }
 
-// due are the nodes the controller reaches and that are not locked whose node certificate is due,
-// each read after the last renewal ended, in name order.
+// due returns the nodes whose certificate is due for renewal, sorted by name. It leaves out nodes
+// that are locked, not reached, or not read since the last renewal ended.
 func due(s State) []string {
 	var out []string
 	for _, m := range s.Members {
@@ -362,7 +379,7 @@ func due(s State) []string {
 	return out
 }
 
-// notResumable says why the controller does not resume the run l and what to do about it.
+// notResumable says why the controller cannot resume the run l, and what the operator can do.
 func notResumable(l *engine.Record) string {
 	var held []string
 	for _, stage := range l.Plan {
@@ -380,8 +397,9 @@ func notResumable(l *engine.Record) string {
 	return fmt.Sprintf("run %s is unfinished (%s) and cannot be resumed, as an older controller recorded it without its orchestration policy; %sthe controller starts no run until it is marked abandoned", l.ID, l.State, first)
 }
 
-// retryWait waits before the failed, paused or fenced run l is resumed, at now+wait; a run paused
-// for its cluster's health says so. The message names the time, which stays true until then.
+// retryWait returns the decision to wait until now+wait before the failed, paused or fenced run l
+// is resumed. If the run paused because of the cluster's health, the reason says so. The message
+// has the time of the retry, not the remaining wait, so it stays correct while waiting.
 func retryWait(l *engine.Record, now time.Time, wait time.Duration) Decision {
 	at := retryAt(now, wait)
 	if l.State == engine.Paused && l.Reason == engine.PausedDegraded {
@@ -396,8 +414,8 @@ func retryWait(l *engine.Record, now time.Time, wait time.Duration) Decision {
 		Message: fmt.Sprintf("run %s %s; the controller resumes it at %s", l.ID, strings.ToLower(string(l.State)), at)}
 }
 
-// attemptWait waits before the failed attempt a is tried again, at now+wait; one the cluster's
-// health refused says so.
+// attemptWait returns the decision to wait until now+wait before the failed attempt a is tried
+// again. If the engine refused because of the cluster's health, the reason says so.
 func attemptWait(a *Attempt, now time.Time, wait time.Duration) Decision {
 	reason, what := ReasonRetryWait, "the run failed to start"
 	if a.Degraded {
@@ -407,21 +425,24 @@ func attemptWait(a *Attempt, now time.Time, wait time.Duration) Decision {
 		Message: fmt.Sprintf("%s: %s; the controller tries again at %s, or once the Cluster's spec changes", what, a.Err, retryAt(now, wait))}
 }
 
-// retryAt is the time now+wait, to the second in UTC, as a message names when the controller
-// tries again.
+// retryAt returns now+wait for a message, in UTC and rounded to the second.
 func retryAt(now time.Time, wait time.Duration) string {
 	return now.Add(wait).UTC().Round(time.Second).Format(time.RFC3339)
 }
 
-// done reports whether the unfinished run l of the cluster's target has nothing left to do: no
-// node the controller reaches drifts, each was read after the run ended, no trial of the run is
-// open, and the cluster is not to be brought up. nodes is the nodes the controller reaches, and
-// drift those of them that drift.
+// done reports whether the unfinished run l has nothing left to do. That is the case if:
+//
+//   - no node that the controller reaches drifts, and each was read after the run ended
+//   - no trial of the run is open
+//   - the cluster does not need a bring-up
+//
+// nodes are the nodes that the controller reaches and that are not locked. drift are those of them
+// that drift.
 func done(s State, l *engine.Record, nodes, drift []string) bool {
 	return len(drift) == 0 && !s.BringUp && !trialsEnd(l).After(s.Now) && len(readBefore(s.Members, nodes, l.Updated)) == 0
 }
 
-// readBefore is the nodes, of names, the controller last read before since.
+// readBefore returns the nodes in names that the controller has not read after since.
 func readBefore(members []Member, names []string, since time.Time) []string {
 	var unread []string
 	for _, m := range members {
@@ -433,8 +454,8 @@ func readBefore(members []Member, names []string, since time.Time) []string {
 	return unread
 }
 
-// trialsEnd is the latest deadline of the trials the run l left open on its nodes; zero without
-// one.
+// trialsEnd returns the latest deadline of the trials that the run l left open on its nodes, or
+// zero if there are none.
 func trialsEnd(l *engine.Record) time.Time {
 	var end time.Time
 	for _, st := range l.Plan {

@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Sets the pins that follow from the chalkos-k8s release Renovate moves in the KubeVirt example's
-# cluster.yaml, the image of its Cluster: each Provision's bootDisk to that release's boot disk,
-# and the e2e's startImage and startDisk to the release before it, the image's highest release tag
-# below the example's, which the upgrade path starts the cluster on. Each by the digest a pull of
-# its tag resolves.
+# Updates the values that depend on the chalkos-k8s release in the KubeVirt example's cluster.yaml,
+# which Renovate updates:
 #
-# The KubeVirt guide includes cluster.yaml and names the same release: the script sets the release
-# the guide names to the example's, and the chalkctl it installs to the chalkos release that
-# chalkos-k8s pins at that tag.
+# - bootDisk of each Provision: the boot disk of that release.
+# - startImage and startDisk of the e2e test: the release before it, from which the upgrade path
+#   starts. That is the highest release tag below the example's.
+# - The KubeVirt guide, which includes cluster.yaml: the chalkos-k8s release it mentions, and the
+#   chalkctl it installs, which is the chalkos release that chalkos-k8s pins at that tag.
+#
+# Images are pinned to the digest that their tag currently has in the registry.
 set -euo pipefail
 cluster=examples/kubevirt/cluster/cluster.yaml
 test=test/e2e/e2e_test.go
@@ -20,12 +21,12 @@ if [ -z "${target:-}" ]; then
   exit 1
 fi
 
-# token NAME prints a pull token for the repository's image NAME.
+# token NAME prints a pull token for the image NAME.
 token() {
   curl -fsS "https://ghcr.io/token?scope=repository:$repository/$1:pull" | jq -r .token
 }
 
-# digest NAME TAG prints the digest of the manifest NAME:TAG names, as a pull resolves it.
+# digest NAME TAG prints the manifest digest that a pull of NAME:TAG would use.
 digest() {
   curl -fsSI -H "Authorization: Bearer $(token "$1")" \
     -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json' \

@@ -1,7 +1,6 @@
-# The Helm chart as a release publishes it: charts/chalkos-controller with the image pinned by the
-# digest of install.yaml, which crane digest --tarball computes from the image archive, packaged as
-# chalkos-controller-<version>.tgz. Chart.yaml must name the version of version.nix already, as
-# release-please sets both. digest holds the image's digest, for the release workflow.
+# Packages the Helm chart with the image pinned by the digest install.yaml uses. The version in
+# Chart.yaml must already match version.nix; release-please updates both. The release workflow reads
+# the attribute digest.
 {
   lib,
   runCommand,

@@ -18,20 +18,22 @@ import (
 	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
 )
 
-// Chalkos is what the controller passes a class under schema.spec.chalkos.
+// Chalkos is what the controller passes to a class in schema.spec.chalkos.
 type Chalkos struct {
 	// Cluster is the Provision's cluster.
 	Cluster string `json:"cluster"`
-	// Pool is the pool the members join; empty for a Provision of a cluster.
+	// Pool is the pool the members join. It is empty for a Provision that belongs to a cluster.
 	Pool string `json:"pool"`
-	// Members are the members the graph renders: every member not being removed.
+	// Members are the members the graph renders: all members that are not being removed.
 	Members []Member `json:"members"`
 }
 
-// Instance is the Provision as the class's graph reads it under schema: its name and namespace,
-// and as spec the class's defaults overlaid with the Provision's values, checked against the
-// class's schema, plus chalkos. KRO leaves defaults to the CRD it generates, which a class does
-// not have, so the API server's defaulting and validation run here.
+// Instance returns the Provision as the class's graph sees it under schema. It has the Provision's
+// name and namespace. Its spec has the class's defaults overlaid with the Provision's values, plus
+// chalkos. The values are checked against the class's schema.
+//
+// KRO normally leaves defaulting and validation to the CRD it generates. A class has no CRD, so
+// Instance runs the API server's code for both.
 func Instance(class *api.ProvisionClass, p *api.Provision, c Chalkos) (*unstructured.Unstructured, error) {
 	spec, types, err := classSchema(class)
 	if err != nil {
@@ -48,8 +50,8 @@ func Instance(class *api.ProvisionClass, p *api.Provision, c Chalkos) (*unstruct
 	if err != nil {
 		return nil, fmt.Errorf("class %s: schema: %w", class.Name, err)
 	}
-	// ToOpenAPISpec leaves a map's additionalProperties with Allows false, which forbids every
-	// key; decoding it from JSON, as the API server does a CRD, sets Allows.
+	// ToOpenAPISpec returns maps with Allows false in additionalProperties, which forbids every
+	// key. Decoding the schema from JSON sets Allows, as it does when the API server reads a CRD.
 	raw, err := json.Marshal(props)
 	if err != nil {
 		return nil, fmt.Errorf("class %s: schema: %w", class.Name, err)

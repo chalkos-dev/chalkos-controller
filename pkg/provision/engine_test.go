@@ -17,7 +17,7 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/provision"
 )
 
-// engine is an Engine whose compiler knows KRO's test schemas, ConfigMap and Pod among them.
+// engine returns an Engine whose compiler knows KRO's test schemas, including ConfigMap and Pod.
 func engine(t *testing.T) *provision.Engine {
 	t.Helper()
 	res, disco := testk8s.NewFakeResolver()
@@ -33,8 +33,8 @@ func js(t *testing.T, v any) *apiextensionsv1.JSON {
 	return &apiextensionsv1.JSON{Raw: raw}
 }
 
-// nodesClass makes a ConfigMap per member and one with each member's address, which it reads
-// from the Pod labelled with the member's name.
+// nodesClass creates a ConfigMap per member, and one ConfigMap with the address of every member. It
+// reads the addresses from the Pods labelled with the members' names.
 func nodesClass(t *testing.T) *api.ProvisionClass {
 	return &api.ProvisionClass{ObjectMeta: metav1.ObjectMeta{Name: "nodes"}, Spec: api.ProvisionClassSpec{
 		Schema: js(t, map[string]any{"size": "string | default=small", "zone": "string | required=true"}),
@@ -73,7 +73,7 @@ func TestCheck(t *testing.T) {
 	}
 }
 
-// A class may not declare the reserved key chalkos, nor types starting with it.
+// A class must not declare the reserved key chalkos or types that start with it.
 func TestCheckRefusesReservedKeys(t *testing.T) {
 	c := nodesClass(t)
 	c.Spec.Schema = js(t, map[string]any{"chalkos": "string"})
@@ -87,7 +87,8 @@ func TestCheckRefusesReservedKeys(t *testing.T) {
 	}
 }
 
-// A template that names a namespace is refused: every object is in the Provision's namespace.
+// A template that sets a namespace is refused, because every object is in the Provision's
+// namespace.
 func TestCheckRefusesNamespaces(t *testing.T) {
 	c := nodesClass(t)
 	c.Spec.Resources[0].Template = js(t, map[string]any{"apiVersion": "v1", "kind": "ConfigMap",

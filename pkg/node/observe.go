@@ -1,5 +1,5 @@
-// Package node reaches a cluster's nodes for the controller through chalkos's SDK. It knows nothing
-// of Kubernetes objects; the reconcilers write what it returns.
+// Package node connects the controller to a cluster's nodes through the chalkos SDK. It does not
+// use Kubernetes objects. The reconcilers write its results to the API.
 package node
 
 import (
@@ -16,29 +16,30 @@ import (
 	"github.com/chalkos-dev/chalkos/pkg/sdk"
 )
 
-// ClientName is the name the controller's admin certificates carry, which chalkd's logs show.
+// ClientName is the name in the controller's admin certificates. It appears in chalkd's logs.
 const ClientName = "chalkos-controller"
 
 // Observation is what an installed node reports.
 type Observation struct {
-	// RootHash is the image the node runs; StagedRootHash the image it boots next, if any.
+	// RootHash is the root hash of the image the node runs. StagedRootHash is that of the image it
+	// boots next, or empty.
 	RootHash, StagedRootHash string
 	// CertificateNotAfter is when the node's certificate expires.
 	CertificateNotAfter time.Time
-	// CertificateRenewAt is from when the node's certificate is due for renewal.
+	// CertificateRenewAt is when the node's certificate becomes due for renewal.
 	CertificateRenewAt time.Time
-	// TrustGeneration is the generation of the trust the node holds.
+	// TrustGeneration is the generation of the node's trust.
 	TrustGeneration uint64
-	// Running and Staged are the versions of the config the node runs and has staged.
+	// Running and Staged are the versions of the node's running and staged config.
 	Running, Staged string
-	// Materials is set when the node holds managed materials: it joined its cluster, or the
-	// bootstrap ran on it. A node installed after the bootstrap holds none until it joins.
+	// Materials is true if the node has managed materials, because it joined its cluster or
+	// bootstrapped it. A node installed after the bootstrap has none until it joins.
 	Materials bool
 }
 
-// Observe reads the installed node name at addr, verified by the cluster CAs of s, the cluster's
-// secrets, presenting cert, as sdk.DialInstalled does: a node in maintenance mode fails with
-// sdk.ErrNotInstalled, one installed under another name with sdk.ErrOtherNode.
+// Observe reads the installed node called name at addr. It presents cert and verifies the node with
+// the cluster CAs in s. Like sdk.DialInstalled, it returns sdk.ErrNotInstalled for a node in
+// maintenance mode and sdk.ErrOtherNode for a node installed under another name.
 func Observe(ctx context.Context, addr string, s clustersecrets.Secrets, name string, cert *tls.Certificate) (Observation, error) {
 	conn, info, err := sdk.DialInstalled(ctx, addr, s, name, cert)
 	if err != nil {
@@ -65,10 +66,12 @@ func Observe(ctx context.Context, addr string, s clustersecrets.Secrets, name st
 	return o, nil
 }
 
-// UnknownCertificate reports whether Observe's error is a node that presents a certificate the
-// cluster CAs did not issue, without saying it waits in maintenance mode: a node in maintenance
-// mode whose image carries a Bootstrap CA refuses the call that would say so, and so does a node
-// of another cluster. It returns that certificate, when the error holds it.
+// UnknownCertificate reports whether Observe failed because the cluster CAs did not issue the
+// node's certificate, and the node did not say that it is in maintenance mode. It returns that
+// certificate if the error has it.
+//
+// There are two possible causes. The node may be in maintenance mode with a Bootstrap CA in its
+// image, and refuse the call that would say so. Or it belongs to another cluster.
 func UnknownCertificate(err error) (*x509.Certificate, bool) {
 	e, ok := errors.AsType[x509.UnknownAuthorityError](err)
 	if !ok || errors.Is(err, sdk.ErrNotInstalled) {

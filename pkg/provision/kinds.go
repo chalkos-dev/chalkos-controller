@@ -19,16 +19,18 @@ var (
 	secretGK    = schema.GroupKind{Kind: "Secret"}
 )
 
-// removedFirst reports whether objects of the kind are removed before any other: a Machine's
-// finalizer runs its cluster's remove phase, which needs the machine's infrastructure.
+// removedFirst reports whether objects of the kind are removed before all others. This applies to
+// Machines: their finalizer runs the cluster's remove phase, which still needs the machine's
+// infrastructure.
 func removedFirst(gk schema.GroupKind) bool { return gk == machineGK }
 
-// recreated reports whether an object of the kind is made again once someone deleted it. A
-// Machine is not: its name is retired when it goes, and Members replaces its member.
+// recreated reports whether an object of the kind is created again after someone deleted it. A
+// Machine is not, because its name is retired when it is deleted. Members adds a new member for it.
 func recreated(gk schema.GroupKind) bool { return gk != machineGK }
 
-// held says why an object that left the graph must stay, or "" when it may go. An Endpoint
-// stays while its cluster exists, whose nodes' config holds it.
+// held returns why an object that left the graph must stay, or "" if it can be removed. An Endpoint
+// stays while its cluster exists and is not being deleted, because the config of the cluster's
+// nodes uses it.
 func held(ctx context.Context, r client.Reader, live *unstructured.Unstructured) (string, error) {
 	if live.GroupVersionKind().GroupKind() != endpointGK {
 		return "", nil

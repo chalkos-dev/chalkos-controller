@@ -1,14 +1,14 @@
-// Package v1alpha1 holds the fleet.chalkos.dev/v1alpha1 kinds that only the chalkos controller
-// reads: ProvisionClass and Provision. The kinds a cluster's config is built from, such as
-// Cluster, Machine and Endpoint, are in github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1, which
-// chalkctl reads too; a manager's scheme registers both packages.
+// Package v1alpha1 contains the fleet.chalkos.dev/v1alpha1 kinds that only the chalkos controller
+// reads: ProvisionClass and Provision. The kinds that describe a cluster, such as Cluster, Machine
+// and Endpoint, are also read by chalkctl. They are in
+// github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1. A manager's scheme registers both packages.
 //
 // +kubebuilder:object:generate=true
 // +groupName=fleet.chalkos.dev
 package v1alpha1
 
-// The deepcopy methods in zz_generated.deepcopy.go, the CRDs and the API reference are generated
-// from this package by nix run .#generate.
+// nix run .#generate creates the deepcopy methods in zz_generated.deepcopy.go, the CRDs and the API
+// reference from this package.
 
 import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"

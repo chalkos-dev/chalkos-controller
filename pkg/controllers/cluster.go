@@ -47,42 +47,42 @@ import (
 
 // Reasons of the conditions the Cluster reconciler sets.
 const (
-	// ReasonBuilt: the cluster's objects build it, and each of its nodes a config.
+	// ReasonBuilt: the cluster and the config of each of its nodes could be built.
 	ReasonBuilt = "Built"
-	// ReasonBuildFailed: the cluster's objects do not build it.
+	// ReasonBuildFailed: the cluster could not be built from its objects.
 	ReasonBuildFailed = "BuildFailed"
-	// ReasonNotInCluster: a Machine that names the cluster is no node of it, as when its pool no
-	// longer lists it.
+	// ReasonNotInCluster: the Machine names the cluster but is not one of its nodes, for example
+	// because its pool does not list it.
 	ReasonNotInCluster = "NotInCluster"
-	// ReasonNodeConfigFailed: of some nodes of the cluster no config builds.
+	// ReasonNodeConfigFailed: the config of some of the cluster's nodes could not be built.
 	ReasonNodeConfigFailed = "NodeConfigFailed"
-	// ReasonNotObserved: a Machine's desired config version is known, and the controller has not
-	// read the config its node runs.
+	// ReasonNotObserved: the Machine's desired config version is known, but the controller has not
+	// read which config the node runs.
 	ReasonNotObserved = "NotObserved"
-	// ReasonSecretSources: a Secret source of a Machine's config does not resolve, so its desired
-	// version is unknown: the source names a provider other than kubernetes://, or a Secret or
-	// key the namespace lacks.
+	// ReasonSecretSources: a Secret source in the Machine's config cannot be resolved, so its
+	// desired version is unknown. Either the source uses a provider other than kubernetes://, or
+	// the Secret or key does not exist in the namespace.
 	ReasonSecretSources = "SecretSources"
 	// ReasonLeaseHeld: another executor, such as chalkctl --here, holds the cluster's Lease.
 	ReasonLeaseHeld = "LeaseHeld"
-	// ReasonDesiredUnknown: the desired image or config of a node is not known, as while its
-	// pool's image or a Secret source does not answer, so the controller neither starts nor
-	// stops a run.
+	// ReasonDesiredUnknown: the desired image or config of a node is unknown, for example because
+	// the registry or a Secret source does not answer. Until it is known, the controller neither
+	// starts nor stops a run.
 	ReasonDesiredUnknown = "DesiredUnknown"
 )
 
-// startRetry is how soon the Cluster reconciler tries again a start the run manager refused, as
-// one before the manager runs.
+// startRetry is how soon the Cluster reconciler tries again after the run manager refused to start
+// a job, for example because it was not running yet.
 const startRetry = 10 * time.Second
 
-// AnnotationAbandonRun on a Cluster names the ID of an unfinished run, as one chalkctl left, that
-// the operator abandons: the controller treats it as over and starts a new run in its place.
+// AnnotationAbandonRun on a Cluster is the ID of an unfinished run, for example one left behind by
+// chalkctl, that the operator wants to abandon. The controller treats that run as finished and
+// starts a new one.
 const AnnotationAbandonRun = "fleet.chalkos.dev/abandon-run"
 
-// readRetry is how soon the Cluster reconciler tries again when a Secret source does not
-// resolve or a pool's image cannot be read. The Cluster reconciler watches neither Secrets nor
-// registries, so a Secret created later reaches the desired version this way, and an image that
-// answers later the desired root hash.
+// readRetry is how soon the Cluster reconciler tries again after it could not resolve a Secret
+// source or read a pool's image. It watches neither Secrets nor registries, so this retry is how it
+// notices that they have become available.
 const readRetry = time.Minute
 
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=clusters,verbs=get;list;watch;patch
@@ -93,56 +93,70 @@ const readRetry = time.Minute
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;create;update
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
-// ClusterReconciler builds a Cluster from the objects that name it and writes what it gives: the
-// images pinned to digests in the Cluster's status.images, which the controller reads the images
-// by; the cluster's secrets store, which it creates as <cluster>-secrets for a Cluster without
-// spec.secrets and keeps in step with the materials its images declare, as chalkctl secrets sync
-// does; the trust the store records in status.trust; the members in status.members, each with
-// the Provision that made its Machine; and each member's desired config version and the root hash
-// of its pool's image in its Machine's status. The objects include the Endpoint objects that name
-// the Cluster, whose documents every node gets. A Cluster that does not build is not ready, and
-// the UpToDate condition of its Machines unknown.
-// With Runs, it decides the cluster's runs with runs.Decide, starts and stops them, and says why
-// in the Progressing and Initialized conditions.
-// A paused Cluster with the release annotation is neither pinned nor built: its Released
-// condition says whether every Machine let go.
+// ClusterReconciler builds a Cluster from the objects that refer to it, including Endpoints, whose
+// documents go to every node. It then writes:
+//
+//   - status.images: the images pinned to digests, which the controller uses to read them.
+//   - The cluster's secrets store. For a Cluster without spec.secrets it creates <cluster>-secrets. It
+//     adds the materials the images declare, like chalkctl secrets sync.
+//   - status.trust: the trust recorded in the store.
+//   - status.members: the members, each with the Provision that created its Machine.
+//   - In each Machine's status, the desired config version and the root hash of its pool's image.
+//
+// If a Cluster cannot be built, it is not ready and UpToDate is unknown on its Machines.
+//
+// If Runs is set, the reconciler also decides about the cluster's runs with runs.Decide, starts and
+// stops them, and explains why in the Progressing and Initialized conditions.
+//
+// A paused Cluster with the release annotation is neither pinned nor built. Its Released condition
+// tells whether all its Machines have been let go.
 type ClusterReconciler struct {
 	Client client.Client
-	// SecretReader reads the Secrets that kubernetes://<secret>/<key> sources name, one Get each,
-	// the secrets store, and the Cluster right before a write of its store and to read its run
-	// record: the manager's API reader, past the cache, so the controller neither lists nor
-	// watches the namespace's Secrets, and decides from the record a job that just ended saved.
+	// SecretReader is the manager's API reader, which bypasses the cache. Reading Secrets through
+	// it means the controller needs no permission to list or watch them. It is also used to read
+	// the Cluster before writing the secrets store or deciding about a run, when a cached copy may
+	// be out of date.
 	SecretReader client.Reader
-	// Recorder records a store created or synced, a tag that moved and images resolved again.
+	// Recorder records events: a store created or synced, a moved tag, and images that were
+	// resolved again.
 	Recorder events.EventRecorder
-	// Concurrency is how many Clusters it works on at once, so that a registry that does not
-	// answer holds up one worker, not every cluster.
+	// Concurrency is how many Clusters are processed at once. With more than one, a registry that
+	// does not answer does not block the other clusters.
 	Concurrency int
-	// Runs runs the clusters' jobs; nil starts none. Its Ended is JobEnded.
+	// Runs runs the clusters' jobs. If it is nil, no runs are started. Its Ended callback must be
+	// JobEnded.
 	Runs *runs.Manager[runs.Job]
-	// Observations are when the Machine reconciler last read each node.
+	// Observations records when the Machine reconciler last read each node.
 	Observations *Observations
-	// Retry is how soon it tries again a secrets store or an image it could not read, or a store
-	// it could not sync in full; RetryAfter how long a failed run, or one that failed to start,
-	// waits before it is tried again; LeaseRetry how soon a cluster whose Lease another executor
-	// held is tried again; Resync how often a cluster is looked at again without a change, for a
-	// node that changed by itself or a tag that moved.
+	// Retry is how soon to try again after a secrets store or image could not be read, or a store
+	// could not be synced completely.
+	//
+	// RetryAfter is how long to wait after a run failed or failed to start.
+	//
+	// LeaseRetry is how soon to try again when another executor held the cluster's Lease.
+	//
+	// Resync is how often to check a cluster without a change, to notice nodes that changed on
+	// their own and tags that moved.
 	Retry, RetryAfter, LeaseRetry, Resync time.Duration
 
 	ended chan event.GenericEvent
-	// read is when the reconciler last read the tags of each Cluster's images.
+	// read stores when the tags of each Cluster's images were last read.
 	read sync.Map
-	// maintained is when each Cluster's last maintenance job of each kind ended without an
-	// error, a map[engine.Kind]time.Time by its key. It lives in memory: after a restart, the
-	// pending revocations run again at once.
+	// maintained stores, by Cluster, when the last successful maintenance job of each kind ended,
+	// as a map[engine.Kind]time.Time. It is only kept in memory, so pending revocations run again
+	// immediately after a restart.
 	maintained sync.Map
 }
 
-// SetupWithManager registers the reconciler. It runs for a Cluster when its spec or annotations
-// change; when a MachinePool or Machine that names it changes, a Machine whose node the
-// controller read anew, or a Machine's finalizers; when any MachineConfig of its namespace
-// changes, since its files may name it; when an Operation of it is created or deleted, or starts or stops wanting its Lease, so a
-// new Operation stops a run at once; and when its job ended.
+// SetupWithManager registers the reconciler. A Cluster is reconciled when one of these changes:
+//
+//   - its spec or annotations,
+//   - a MachinePool, Machine or Endpoint that refers to it, including a Machine's finalizers and what
+//     the controller last read from its node,
+//   - any MachineConfig in its namespace, because the Cluster may use it,
+//   - an Operation of the cluster is created or deleted, or starts or stops wanting its Lease, so that
+//     a new Operation stops a run immediately,
+//   - its job has ended.
 func (r *ClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	r.ended = make(chan event.GenericEvent, 64)
 	return ctrl.NewControllerManagedBy(mgr).Named("cluster").
@@ -151,18 +165,19 @@ func (r *ClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&v1.MachinePool{}, handler.EnqueueRequestsFromMapFunc(clusterOf), specChanged).
 		Watches(&v1.Machine{}, handler.EnqueueRequestsFromMapFunc(clusterOf),
 			builder.WithPredicates(predicate.Or[client.Object](machinePredicate, observedPredicate, finalizersChanged))).
-		// An Endpoint object is a document of its cluster's nodes, such as a load balancer's address.
+		// An Endpoint, such as a load balancer's address, is part of the config of the cluster's
+		// nodes.
 		Watches(&v1.Endpoint{}, handler.EnqueueRequestsFromMapFunc(clusterOf), specChanged).
-		// A MachineConfig has no status, so each change is one of its documents.
+		// A MachineConfig has no status, so every change of it affects the documents.
 		Watches(&v1.MachineConfig{}, inNamespace(r.Client, func() client.ObjectList { return &v1.ClusterList{} })).
 		Watches(&v1.Operation{}, handler.EnqueueRequestsFromMapFunc(clusterOf), builder.WithPredicates(wantsChanged)).
 		WatchesRawSource(source.Channel(r.ended, &handler.EnqueueRequestForObject{})).
 		Complete(r)
 }
 
-// JobEnded reconciles the cluster of a job that ended at once: the run manager's Ended. A full
-// queue drops it, and the cluster's resync reconciles it later. It notes when a maintenance job
-// ended without an error.
+// JobEnded is the run manager's Ended callback. It reconciles the cluster immediately after its job
+// has ended, and records when a maintenance job ended successfully. If the queue is full, the event
+// is dropped and the cluster is reconciled at its next resync.
 func (r *ClusterReconciler) JobEnded(key client.ObjectKey, job runs.Job, err error) {
 	if err == nil && (job.Kind == runs.KindRenew || job.Kind == runs.KindRevocations) {
 		m := maps.Clone(r.maintainedOf(key))
@@ -178,29 +193,29 @@ func (r *ClusterReconciler) JobEnded(key client.ObjectKey, job runs.Job, err err
 	}
 }
 
-// maintainedOf is when the cluster key's last maintenance job of each kind ended without an
-// error.
+// maintainedOf returns when the last successful maintenance job of each kind ended for the cluster
+// key.
 func (r *ClusterReconciler) maintainedOf(key client.ObjectKey) map[engine.Kind]time.Time {
 	m, _ := r.maintained.Load(key)
 	at, _ := m.(map[engine.Kind]time.Time)
 	return at
 }
 
-// observedPredicate passes a change of what the controller read of a Machine's node: the config
-// and image it runs, the image its pool gives it, and whether the controller reaches it.
+// observedPredicate triggers when a Machine's running or desired config or image changes, or when
+// the controller starts or stops reaching its node.
 var observedPredicate = predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool {
 	o, n := e.ObjectOld.(*v1.Machine), e.ObjectNew.(*v1.Machine)
 	return runningConfig(o) != runningConfig(n) || rootHashes(o) != rootHashes(n) || reached(o) != reached(n)
 }}
 
-// finalizersChanged passes a change of a Machine's finalizers: a released Cluster is Released once
-// no Machine of it holds the remove finalizer.
+// finalizersChanged triggers when a Machine's finalizers change. A released Cluster becomes
+// Released once none of its Machines has the remove finalizer.
 var finalizersChanged = predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool {
 	return !slices.Equal(e.ObjectOld.GetFinalizers(), e.ObjectNew.GetFinalizers())
 }}
 
-// wantsChanged passes an Operation created or deleted, and a change of whether it wants its
-// cluster's Lease.
+// wantsChanged triggers when an Operation is created or deleted, or when it starts or stops wanting
+// its cluster's Lease.
 var wantsChanged = predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool {
 	return ops.Wants(ops.OpOf(e.ObjectOld.(*v1.Operation))) != ops.Wants(ops.OpOf(e.ObjectNew.(*v1.Operation)))
 }}
@@ -219,8 +234,8 @@ func rootHashes(m *v1.Machine) string {
 	return m.Status.OS.RootHash + " " + m.Status.OS.DesiredRootHash
 }
 
-// Reconcile pins the Cluster's images, builds it, keeps its secrets store and writes its status
-// and the desired versions of its Machines, then decides its runs.
+// Reconcile pins the Cluster's images, builds it and updates its secrets store. It then writes the
+// status of the Cluster and its Machines, and decides about runs.
 func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var cluster v1.Cluster
 	if err := r.Client.Get(ctx, req.NamespacedName, &cluster); err != nil {
@@ -245,9 +260,9 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		cond.ObservedGeneration = cluster.Generation
 		meta.SetStatusCondition(&cluster.Status.Conditions, *cond)
 		if stop {
-			// A job the cluster ran when it was paused goes on to its end; the controller starts
-			// none until the annotation goes. chalkctl cluster export waits until no job runs
-			// before it asks for the release.
+			// A job that was already running when the cluster was paused finishes. No new one
+			// starts until the annotation is removed. chalkctl cluster export waits until no job
+			// runs before it sets the annotation.
 			return ctrl.Result{}, patchStatus(ctx, r.Client, &cluster, client.MergeFrom(before), before.Status, cluster.Status)
 		}
 	} else if meta.RemoveStatusCondition(&cluster.Status.Conditions, v1.ConditionReleased) {
@@ -263,9 +278,9 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	_, resolve := cluster.Annotations[AnnotationResolveImages]
 	objs.Cluster = cluster
 	images := r.pin(ctx, &cluster, objs, resolve)
-	// The Cluster as this reconcile pinned it.
+	// Build from the Cluster with the images that were just pinned.
 	objs.Cluster = *cluster.DeepCopy()
-	// The Machines that name the cluster, members or not.
+	// All Machines that refer to the cluster, including those that are not members.
 	machines := map[string]*v1.Machine{}
 	for i, m := range objs.Machines {
 		machines[m.Name] = &objs.Machines[i]
@@ -280,8 +295,8 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		return ctrl.Result{}, err
 	}
 	r.trust(ctx, &cluster, st)
-	// The Cluster reconciler watches neither Secrets nor registries: it reads them again after a
-	// while, and each tag again after Resync, to tell whether it moved.
+	// Secrets and registries are not watched. Come back later to read them again, and to check
+	// after Resync whether a tag has moved.
 	var result ctrl.Result
 	switch {
 	case st.unread || images.Reason == ReasonImagesUnread:
@@ -320,10 +335,11 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			reason, msg = ReasonNodeConfigFailed, err.Error()
 		} else {
 			version, reason, msg = desired(nc, secrets)
-			// The cluster reads each image once, so the nodes of a pool share one read.
+			// The cluster caches each image it reads, so the nodes of a pool share one read.
 			md, err := nc.Resolve()
 			if err != nil {
-				// The registry may answer later; the Machine keeps the root hash it has.
+				// The registry may answer later. Until then the Machine keeps its current root
+				// hash.
 				ctrl.LoggerFrom(ctx).Info("the image of a node's pool cannot be read", "node", name, "error", err.Error())
 				result.RequeueAfter = sooner(result.RequeueAfter, readRetry)
 			}
@@ -349,14 +365,15 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			}
 			read := r.Observations.Of(m, rm.Config, rm.Image)
 			rm.Observed, rm.Unjoined = read.At, read.Unjoined
-			// A replacement whose report a stopped bring-up lost holds materials but never gets
-			// Joined from the normal path, and its old member would stay.
+			// If a bring-up was stopped before it reported that a replacement had joined, the node
+			// has materials but its Machine never gets the Joined condition. The old member would
+			// then never be removed.
 			rm.Unreported = !rm.Unjoined && replacing[name] && m.Labels[api.LabelProvision] != "" && ranInstalled(m) &&
 				!meta.IsStatusConditionTrue(m.Status.Conditions, api.ConditionJoined)
 		}
 		runMembers = append(runMembers, rm)
-		// A Machine of the pool's inline machines that the MachinePool reconciler has not created
-		// yet gets its status once it has.
+		// The Machine may not exist yet if the MachinePool reconciler has still to create it. It
+		// gets its status afterwards.
 		if m, ok := machines[name]; ok {
 			delete(machines, name)
 			if err := r.machineStatus(ctx, m, &version, rootHash, reason, msg); err != nil {
@@ -364,7 +381,8 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			}
 		}
 	}
-	// Left are Machines that are no node of the cluster, such as one its pool no longer lists.
+	// Machines that are not nodes of the cluster, for example because their pool does not list
+	// them.
 	for _, m := range machines {
 		if err := r.machineStatus(ctx, m, nil, "", ReasonNotInCluster, fmt.Sprintf("the machine is no node of cluster %s", cluster.Name)); err != nil {
 			return ctrl.Result{}, err
@@ -382,11 +400,12 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	}
 	switch {
 	case len(failed) > 0:
-		// A cluster whose nodes' config does not build runs nothing; Ready says why.
+		// Do not run anything while a node's config cannot be built. The Ready condition explains
+		// why.
 		return result, r.runConditions(ctx, &cluster, metav1.Condition{Type: v1.ConditionProgressing, Status: metav1.ConditionFalse,
 			Reason: ReasonNodeConfigFailed, Message: "the config of some nodes does not build"})
 	case len(unpinned) > 0:
-		// The reconcile that reads the images again pins them.
+		// The images are pinned by a later reconcile, when they are read again.
 		return result, r.runConditions(ctx, &cluster, metav1.Condition{Type: v1.ConditionProgressing, Status: metav1.ConditionFalse,
 			Reason: ReasonImagesNotPinned, Message: fmt.Sprintf("the images %s are pinned to no digest yet; the %s condition says why", strings.Join(unpinned, ", "), ConditionImagesPinned)})
 	}
@@ -401,11 +420,15 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	return result, nil
 }
 
-// pin pins c's images as pinImages does, reading each tag as digestOf does for objs, and returns
-// the ImagesPinned condition. It reads the tags of the images again once Resync passed since it
-// last did, when an image is pinned to no digest or to another reference than its spec gives, and
-// when resolve is set; otherwise it keeps the pins and the condition c has, so a reconcile reads
-// no registry for them.
+// pin updates the pins of c's images with pinImages and returns the ImagesPinned condition. To
+// avoid asking the registry in every reconcile, it only does so if
+//
+// - Resync has passed since the last time,
+// - an image is not pinned, or its reference in the spec has changed,
+// - or resolve is set.
+//
+// Otherwise it returns the condition that c already has. objs is used to find the registries, see
+// digestOf.
 func (r *ClusterReconciler) pin(ctx context.Context, c *v1.Cluster, objs kube.Objects, resolve bool) metav1.Condition {
 	key := client.ObjectKeyFromObject(c)
 	now := time.Now()
@@ -423,7 +446,7 @@ func (r *ClusterReconciler) pin(ctx context.Context, c *v1.Cluster, objs kube.Ob
 	return pinImages(ctx, c, resolve, now, func(ref string) (string, error) { return digestOf(ctx, r.SecretReader, objs, ref) })
 }
 
-// sooner is the sooner of two requeue intervals, of which zero is none.
+// sooner returns the shorter of two requeue intervals. Zero means no interval.
 func sooner(a, b time.Duration) time.Duration {
 	if a == 0 || (b > 0 && b < a) {
 		return b
@@ -431,8 +454,8 @@ func sooner(a, b time.Duration) time.Duration {
 	return a
 }
 
-// trust writes into c's status.trust the trust the secrets store records, as st read it. A store
-// it did not read keeps the trust c has.
+// trust copies the trust recorded in the secrets store to c's status.trust. If the store could not
+// be read, status.trust is not changed.
 func (r *ClusterReconciler) trust(ctx context.Context, c *v1.Cluster, st stored) {
 	if st.secrets == nil {
 		return
@@ -445,13 +468,13 @@ func (r *ClusterReconciler) trust(ctx context.Context, c *v1.Cluster, st stored)
 	c.Status.Trust = t
 }
 
-// decide decides what the controller does about the cluster's runs, does it, and writes the
-// Progressing and Initialized conditions. It returns how soon to look at the cluster again.
+// decide starts or stops the cluster's runs as runs.Decide says, and writes the Progressing and
+// Initialized conditions. It returns how soon to look at the cluster again.
 func (r *ClusterReconciler) decide(ctx context.Context, c *v1.Cluster, dc *deliver.Cluster, members []runs.Member) (time.Duration, error) {
 	key := client.ObjectKeyFromObject(c)
 	s := runs.State{Paused: c.Spec.Paused, Members: members, Target: runs.TargetOf(members),
 		Abandoned: c.Annotations[AnnotationAbandonRun], Now: time.Now(), RetryAfter: r.RetryAfter, Maintained: r.maintainedOf(key)}
-	// The record past the cache: the one a job that just ended saved last.
+	// Bypass the cache, which may not have the record of a job that just ended.
 	var now v1.Cluster
 	if err := (runrecord.Reader{Reader: r.SecretReader}).Get(ctx, key, &now); err != nil {
 		return 0, client.IgnoreNotFound(err)
@@ -489,9 +512,9 @@ func (r *ClusterReconciler) decide(ctx context.Context, c *v1.Cluster, dc *deliv
 		}
 		s.Renews = (&runsetup.Setup{Cluster: dc, Secrets: secrets}).Renews()
 	}
-	// An unknown desired value changes the target, which would stop a run that is not stale, or
-	// start one for a node whose image or config may not drift at all. A queued Operation stops
-	// the run all the same.
+	// An unknown desired value would change the run's target. That could stop a run that is still
+	// valid, or start one for a node that has not drifted. A queued Operation must still stop the
+	// run.
 	if unknown := desiredUnknown(members); len(unknown) > 0 && s.Queued == "" {
 		p := metav1.Condition{Type: v1.ConditionProgressing, Status: metav1.ConditionFalse, Reason: ReasonDesiredUnknown,
 			Message: fmt.Sprintf("the desired image or config of %s is not known yet; the controller decides once it is", strs.And(unknown))}
@@ -531,7 +554,7 @@ func (r *ClusterReconciler) decide(ctx context.Context, c *v1.Cluster, dc *deliv
 	return after, r.runConditions(ctx, c, p, initialized)
 }
 
-// desiredUnknown are the members whose desired image or config is not known.
+// desiredUnknown returns the names of the members whose desired image or config is unknown.
 func desiredUnknown(members []runs.Member) []string {
 	var unknown []string
 	for _, m := range members {
@@ -542,8 +565,8 @@ func desiredUnknown(members []runs.Member) []string {
 	return unknown
 }
 
-// attemptOf is the attempt of the job that ended at with err, when it failed before the engine
-// saved a record of its run; nil otherwise.
+// attemptOf returns the attempt of a job that failed with err before the engine saved a record of
+// its run, or nil for any other job. at is when the job ended.
 func attemptOf(at time.Time, err error) *runs.Attempt {
 	var failed *notStarted
 	if !errors.As(err, &failed) {
@@ -552,11 +575,12 @@ func attemptOf(at time.Time, err error) *runs.Attempt {
 	return &runs.Attempt{At: at, Err: failed.Error(), Generation: failed.generation, Degraded: errors.Is(err, engine.ErrDegraded)}
 }
 
-// bringUp reports whether the cluster's images declare a bootstrap the secrets store does not
-// record, or one it records while a member the controller reaches holds no materials, as a node
-// installed after the bootstrap does until it joins; and the Initialized condition that says
-// whether the store records the bootstrap. It returns the store's secrets too; nil when it could
-// not read them.
+// bringUp reports whether the cluster needs a bring-up. That is the case if its images declare a
+// bootstrap and either the secrets store does not record one, or a member still has to join. An
+// example of the latter is a node that was installed after the bootstrap.
+//
+// It also returns the store's secrets, or nil if they could not be read, and the Initialized
+// condition, which tells whether the store records the bootstrap.
 func (r *ClusterReconciler) bringUp(ctx context.Context, c *v1.Cluster, dc *deliver.Cluster, members []runs.Member) (bool, *clustersecrets.Secrets, metav1.Condition) {
 	cond := func(status metav1.ConditionStatus, reason, msg string) metav1.Condition {
 		return metav1.Condition{Type: v1.ConditionInitialized, Status: status, Reason: reason, Message: msg}
@@ -572,7 +596,7 @@ func (r *ClusterReconciler) bringUp(ctx context.Context, c *v1.Cluster, dc *deli
 		if !joins {
 			return false, secrets, bootstrapped
 		}
-		// Only a bootstrap declares joins; a node of images without one holds no materials.
+		// Joins are part of a bootstrap. Without one, it is normal that a node has no materials.
 		b, err := dc.Bundle()
 		return err == nil && b != nil && b.Descriptor != nil && b.Descriptor.Bootstrap != nil, secrets, bootstrapped
 	}
@@ -586,8 +610,8 @@ func (r *ClusterReconciler) bringUp(ctx context.Context, c *v1.Cluster, dc *deli
 	return true, secrets, cond(metav1.ConditionFalse, "NotBootstrapped", "the cluster's images declare a bootstrap, which the secrets store does not record yet")
 }
 
-// replacements are the members the Provisions of the namespace provision as replacements of
-// another member.
+// replacements returns the names of the members in the namespace that replace another member of
+// their Provision.
 func replacements(ctx context.Context, c client.Client, ns string) (map[string]bool, error) {
 	var l api.ProvisionList
 	if err := c.List(ctx, &l, client.InNamespace(ns)); err != nil {
@@ -604,7 +628,7 @@ func replacements(ctx context.Context, c client.Client, ns string) (map[string]b
 	return out, nil
 }
 
-// runConditions sets the conditions of the Cluster at its generation and patches its status.
+// runConditions sets conditions on the Cluster for its current generation and patches its status.
 func (r *ClusterReconciler) runConditions(ctx context.Context, c *v1.Cluster, conds ...metav1.Condition) error {
 	before := c.DeepCopy()
 	for _, cd := range conds {
@@ -614,10 +638,10 @@ func (r *ClusterReconciler) runConditions(ctx context.Context, c *v1.Cluster, co
 	return patchStatus(ctx, r.Client, c, client.MergeFrom(before), before.Status, c.Status)
 }
 
-// desired is the version of the config nc the controller would deliver to its node, as chalkctl
-// computes it: the hash of its documents, their Secret sources resolved by secrets, with every
-// Secret value replaced by the hash of that value. Without a version, reason and msg say why; with
-// one, reason is ReasonNotObserved.
+// desired returns the version of the config that the controller would deliver to the node. Like in
+// chalkctl, this is the hash of its documents after resolving their Secret sources, with every
+// Secret value replaced by its hash. If there is no version, reason and msg explain why. Otherwise
+// reason is ReasonNotObserved.
 func desired(nc *fleet.NodeConfig, secrets secretsource.Resolver) (version, reason, msg string) {
 	nc, _, err := secretsource.Resolve(nc, secrets, false)
 	if err != nil {
@@ -630,11 +654,13 @@ func desired(nc *fleet.NodeConfig, secrets secretsource.Resolver) (version, reas
 	return e.Version, ReasonNotObserved, ""
 }
 
-// machineStatus writes the Machine's desired config version, without version keeping the one it
-// has, the root hash of its pool's image, without rootHash keeping the one it has, and its
-// UpToDate condition: compared with what the node runs when the version is known, unknown for
-// the reason otherwise. m is the Machine the version was computed from; when the
-// Machine changed since, the reconcile its change starts writes the status instead.
+// machineStatus writes the desired config version, the desired root hash and the UpToDate condition
+// to the Machine's status. A nil version or an empty rootHash keeps the current value. If the
+// desired version is known, UpToDate compares it with what the node runs. Otherwise it is unknown
+// with the given reason.
+//
+// m is the Machine the version was computed from. If the Machine has changed since, nothing is
+// written, because that change triggers another reconcile.
 func (r *ClusterReconciler) machineStatus(ctx context.Context, m *v1.Machine, version *string, rootHash, reason, msg string) error {
 	return setMachineStatus(ctx, r.Client, client.ObjectKeyFromObject(m), func(now *v1.Machine) {
 		if now.Generation != m.Generation {
@@ -653,19 +679,21 @@ func (r *ClusterReconciler) machineStatus(ctx context.Context, m *v1.Machine, ve
 			now.Status.OS.DesiredRootHash = rootHash
 		}
 		now.Status.ObservedGeneration = now.Generation
-		// With the reason NotObserved, setMachineStatus compares the images and versions.
+		// If the reason is NotObserved, setMachineStatus replaces this with a comparison of images
+		// and versions.
 		condition(now, v1.ConditionUpToDate, metav1.ConditionUnknown, reason, msg)
 	})
 }
 
-// readyCondition is a Cluster's Ready condition.
+// readyCondition returns a Cluster's Ready condition.
 func readyCondition(status metav1.ConditionStatus, reason, msg string) metav1.Condition {
 	return metav1.Condition{Type: v1.ConditionReady, Status: status, Reason: reason, Message: msg}
 }
 
-// clusterStatus writes c's members and conditions at its generation, with the images and trust
-// the reconcile set in c already, over its status before. It records a tag that moved anew, and
-// once the images are resolved again on request, removes AnnotationResolveImages.
+// clusterStatus writes c's status, including the images and trust that the reconcile already set in
+// c, together with members and conds. before is the Cluster before the reconcile. It records an
+// event when a tag has moved, and removes AnnotationResolveImages once the images have been
+// resolved.
 func (r *ClusterReconciler) clusterStatus(ctx context.Context, before, c *v1.Cluster, members []v1.ClusterMember, conds ...metav1.Condition) error {
 	c.Status.ObservedGeneration = c.Generation
 	c.Status.Members = members
@@ -680,14 +708,14 @@ func (r *ClusterReconciler) clusterStatus(ctx context.Context, before, c *v1.Clu
 	if err := patchStatus(ctx, r.Client, c, client.MergeFrom(before), before.Status, c.Status); err != nil {
 		return err
 	}
-	// A resolve that could not read every image is asked for again by the annotation it keeps.
+	// Keep the annotation if an image could not be read, so that the next reconcile tries again.
 	if _, resolve := c.Annotations[AnnotationResolveImages]; resolve && images.Reason != ReasonImagesUnread {
 		return r.resolved(ctx, c)
 	}
 	return nil
 }
 
-// patchStatus patches the status of obj, unless it is the status before.
+// patchStatus patches the status of obj if after differs from before.
 func patchStatus(ctx context.Context, c client.Client, obj client.Object, patch client.Patch, before, after any) error {
 	if equality.Semantic.DeepEqual(before, after) {
 		return nil

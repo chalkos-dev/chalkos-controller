@@ -17,8 +17,8 @@ func renewJob(r v1.RenewOperation) ops.Job {
 	return ops.Job{Name: "op", UID: "uid-op", Spec: v1.OperationSpec{ClusterRef: v1.LocalRef{Name: "lab"}, Renew: &r}}
 }
 
-// A renewal of every node issues each a certificate of the cluster's node issuer under a token of
-// the cluster; a resumed one leaves out the nodes it renewed already.
+// A renewal of every node takes a token of the cluster and gives each node a certificate from its
+// node issuer. A resumed renewal skips the nodes that are already renewed.
 func TestRenewEveryNode(t *testing.T) {
 	testwait.Bubble(t, func(t *testing.T) {
 		l := newLab(t)
@@ -40,7 +40,7 @@ func TestRenewEveryNode(t *testing.T) {
 	})
 }
 
-// A renewal of a node the cluster does not have is refused before any token is taken.
+// A renewal of a node that is not in the cluster is refused before a token is taken.
 func TestRenewRefusesAnUnknownNode(t *testing.T) {
 	testwait.Bubble(t, func(t *testing.T) {
 		l := newLab(t)

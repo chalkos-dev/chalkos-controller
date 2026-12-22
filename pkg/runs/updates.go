@@ -9,9 +9,9 @@ import (
 	"github.com/chalkos-dev/chalkos/pkg/sdk/engine"
 )
 
-// Updates is where each node of the record's run stands, for its Machine's status.update: its
-// record in the last stage of the plan that took it past Pending, else its first. A record
-// without a run, as one of a token alone, has none.
+// Updates returns each node's progress in the run, for its Machine's status.update. That is the
+// node's record in the last stage in which it got past Pending, or in its first stage. A record
+// that only holds a token has no nodes.
 func Updates(rec *engine.Record) map[string]v1.MachineUpdate {
 	out := map[string]v1.MachineUpdate{}
 	if rec == nil || rec.ID == "" {

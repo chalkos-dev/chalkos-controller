@@ -28,8 +28,8 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
 )
 
-// versionFront delivers a config version alone, which simulated nodes take as their config, as
-// the engine's own tests do; the SDK's front ends need a real chalkd, which the envtest has.
+// versionFront delivers only a config version, which is all the simulated nodes need. The SDK's
+// front ends need a real chalkd, which envtest does not have.
 type versionFront struct{ version string }
 
 func (versionFront) BeforeStage(context.Context, *client.Conn, string) error { return nil }
@@ -47,8 +47,8 @@ func (f versionFront) Delivery(_ context.Context, _ *client.Conn, _ string, try 
 func (versionFront) Applied(string, *nodev1.ApplyConfigResponse)         {}
 func (versionFront) Finish(_ context.Context, _ string, err error) error { return err }
 
-// lab is a job's environment over simulated nodes n1 and n2 of the cluster lab, which run config
-// v0 and get v1, one at a time, with a store in memory and a Lease that holds until lapse is set.
+// lab is a job's environment for the simulated nodes n1 and n2 of the cluster lab. They run config
+// v0 and get v1, one at a time. The store is in memory, and the Lease is valid until lapse is set.
 type lab struct {
 	env   runs.Env
 	sim   *simnode.Cluster
@@ -84,7 +84,7 @@ func deliveryJob() runs.Job {
 	return runs.Job{Kind: engine.KindDeliver, Nodes: []string{"n1", "n2"}, All: []string{"n1", "n2"}, Target: "sha256:t"}
 }
 
-// whenFirstApplied calls f once, when the first node takes a delivery.
+// whenFirstApplied calls f once, when the first node gets a delivery.
 func (l *lab) whenFirstApplied(f func()) {
 	var once atomic.Bool
 	l.sim.OnEvent = func(e simnode.Event) {
@@ -99,8 +99,8 @@ func versions(l *lab) []string {
 	return []string{l.sim.Nodes["n1"].Version, l.sim.Nodes["n2"].Version}
 }
 
-// A delivery takes every node to the config, one at a time, under a token over every node, and
-// its record says so.
+// A delivery gives every node the new config, one at a time, with a token over every node. The
+// record shows this.
 func TestExecuteDelivers(t *testing.T) {
 	testwait.Bubble(t, func(t *testing.T) {
 		l := newLab(t)
@@ -122,8 +122,8 @@ func TestExecuteDelivers(t *testing.T) {
 	})
 }
 
-// A run whose Lease lapsed sends nothing more: the node after the one it delivered to keeps its
-// config, and the run fails naming the Lease.
+// After its Lease has lapsed, a run sends nothing more. The next node keeps its config, and the
+// run's error mentions the Lease.
 func TestExecuteStopsSendingOnceTheLeaseLapses(t *testing.T) {
 	testwait.Bubble(t, func(t *testing.T) {
 		l := newLab(t)
@@ -138,8 +138,9 @@ func TestExecuteStopsSendingOnceTheLeaseLapses(t *testing.T) {
 	})
 }
 
-// A run asked to stop stops at its next safe point, and a resume of its record, as after a
-// controller restart, delivers to the rest under the next token with the same ID.
+// A run that is asked to stop does so at its next safe point. Resuming its record, for example
+// after a controller restart, delivers to the other nodes. The run keeps its ID and gets the next
+// token.
 func TestExecuteStopsAtASafePointAndResumes(t *testing.T) {
 	testwait.Bubble(t, func(t *testing.T) {
 		l := newLab(t)
@@ -169,7 +170,7 @@ func TestExecuteStopsAtASafePointAndResumes(t *testing.T) {
 	})
 }
 
-// A renewal job takes a token over every node and gives the job's nodes a new node certificate.
+// A renewal job takes a token over every node and gives the job's nodes new node certificates.
 func TestExecuteRenews(t *testing.T) {
 	testwait.Bubble(t, func(t *testing.T) {
 		l := newLab(t)
@@ -187,7 +188,7 @@ func TestExecuteRenews(t *testing.T) {
 	})
 }
 
-// A job of pending revocations takes a token and runs nothing else.
+// A job for pending revocations takes a token and only runs the revocations.
 func TestExecuteRunsPendingRevocations(t *testing.T) {
 	testwait.Bubble(t, func(t *testing.T) {
 		l := newLab(t)
@@ -203,10 +204,9 @@ func TestExecuteRunsPendingRevocations(t *testing.T) {
 	})
 }
 
-// upgradeLab is a job's environment over simulated nodes n1 and n2 of the cluster lab, whose pool
-// names an image in a registry of another root hash than the one they run, and whose config is
-// the documents docs and a Registry that lets the image's registry serve plain HTTP. It returns
-// the image's reference by digest.
+// upgradeLab returns a job's environment for the simulated nodes n1 and n2 of the cluster lab, and
+// the image's reference by digest. The pool's image is in a registry and has a different root hash
+// than the nodes run. The config is docs, plus a Registry that allows plain HTTP to that registry.
 func upgradeLab(t *testing.T, docs string, secrets *clustersecrets.Secrets) (runs.Env, string) {
 	t.Helper()
 	tag, digest := nodetest.Image(t, otherRootHash)
@@ -241,9 +241,9 @@ var (
 	upgradeJob    = runs.Job{Kind: engine.KindUpgrade, Nodes: []string{"n1", "n2"}, All: []string{"n1", "n2"}}
 )
 
-// An upgrade plans each node onto its pool's image in the registry, which the node pulls, and
-// delivers the cluster documents' config with it; the encrypted volume the config adds gets the
-// node's recovery key from the secrets store as its fallback.
+// An upgrade plans the image of its pool for each node, which the node pulls from the registry, and
+// delivers the config from the cluster's documents with it. The config adds an encrypted volume,
+// whose fallback is the node's recovery key from the secrets store.
 func TestPlanUpgradeFromThePoolsImage(t *testing.T) {
 	secrets := nodetest.Secrets(t, "lab")
 	env, digest := upgradeLab(t, nodetest.SystemDisk+"---\n"+nodetest.Network, &secrets)
@@ -263,8 +263,8 @@ func TestPlanUpgradeFromThePoolsImage(t *testing.T) {
 	if p.Record.Kind != engine.KindUpgrade || p.Resume {
 		t.Errorf("record %+v", p.Record)
 	}
-	// The nodes pull the image by digest, as an install does. The record names the image by its
-	// root hash and tag.
+	// The nodes pull the image by digest, like an install does. The record has the image's root
+	// hash and tag.
 	if images := p.Record.Inputs.Images; len(images) != 1 {
 		t.Errorf("image inputs %+v", images)
 	}
@@ -275,8 +275,8 @@ func TestPlanUpgradeFromThePoolsImage(t *testing.T) {
 	}
 }
 
-// A config that adds an encrypted volume whose fallback is a password is refused: the controller
-// has nobody to ask for it.
+// A config that adds an encrypted volume with a password as its fallback is refused, because the
+// controller has nobody to ask for the password.
 func TestPlanRefusesAPasswordFallback(t *testing.T) {
 	secrets := nodetest.Secrets(t, "lab")
 	disk := strings.Replace(nodetest.SystemDisk, "spec: {", "spec: {encryption: {fallback: password}, ", 1)

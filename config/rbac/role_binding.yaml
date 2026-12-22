@@ -1,5 +1,5 @@
-# Grants the controller's ServiceAccount the generated ClusterRole, role.yaml, which covers the
-# Leases of leader election and of the clusters' runs too.
+# Binds the generated ClusterRole in role.yaml to the controller's ServiceAccount. The role also
+# covers the Leases for leader election and for the clusters' runs.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:

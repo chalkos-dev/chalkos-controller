@@ -3,9 +3,9 @@
 #
 #   dco.sh BASE HEAD
 #
-# A commit passes when a Signed-off-by trailer names its author exactly, as "Name <email>".
-# Renovate's commits pass without one, and so do merge commits, which a squash merge leaves out of
-# main. The check lists every commit that fails and how to sign them off.
+# A commit passes if it has a Signed-off-by trailer with exactly its author's "Name <email>".
+# Renovate's commits are exempt. So are merge commits, because a squash merge does not bring them to
+# main. The script lists every failing commit and explains how to sign them off.
 set -euo pipefail
 
 base=$1 head=$2

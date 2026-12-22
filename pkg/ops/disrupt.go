@@ -20,23 +20,24 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/runrecord"
 )
 
-// DisruptionOp is where a DisruptionStore reads and writes the Operation's status.disruption.
+// DisruptionOp gives a DisruptionStore access to the Operation's status.disruption.
 type DisruptionOp interface {
-	// Disruption reads status.disruption past any cache; nil without one.
+	// Disruption reads status.disruption without a cache. It returns nil if there is none.
 	Disruption(ctx context.Context) (*v1.OperationDisruption, error)
-	// UpdateDisruption changes status.disruption with change, on the status as it reads it anew
-	// for each attempt; change's error ends it with nothing written.
+	// UpdateDisruption changes status.disruption with change. Each attempt reads the status again
+	// first. If change returns an error, nothing is written.
 	UpdateDisruption(ctx context.Context, change func(*v1.OperationDisruption) error) error
 }
 
-// DisruptionStore is an engine.Store on an Operation's status.disruption.record, with the
-// optimistic versions of the cluster's RunStore in status.disruption.version. Each fence it saves
-// goes into the cluster's record as well: the cluster's record keeps the last token any executor
-// took, which its next run takes a token above.
+// DisruptionStore is an engine.Store that keeps its record in an Operation's
+// status.disruption.record. Like the cluster's RunStore, it uses optimistic versions, here in
+// status.disruption.version. It also copies every fence it saves to the cluster's record. That
+// record must have the last token any executor took, because the cluster's next run takes a higher
+// one.
 type DisruptionStore struct {
 	Op      DisruptionOp
 	Cluster engine.Store
-	// OnTrail hears each trail entry; nil drops them.
+	// OnTrail is called with each trail entry. It may be nil.
 	OnTrail func(engine.TrailEntry)
 }
 
@@ -51,7 +52,7 @@ func (s *DisruptionStore) Load(ctx context.Context) (*engine.Record, string, err
 	return disruptionRecord(d)
 }
 
-// disruptionRecord is the record d holds and its version; nil and "" without one.
+// disruptionRecord returns the record in d and its version, or nil and "" if there is none.
 func disruptionRecord(d *v1.OperationDisruption) (*engine.Record, string, error) {
 	if d == nil || d.Record == nil {
 		return nil, "", nil
@@ -67,8 +68,8 @@ func disruptionRecord(d *v1.OperationDisruption) (*engine.Record, string, error)
 	return &rec, strconv.FormatInt(d.Version, 10), nil
 }
 
-// Save writes rec into status.disruption unless the record there moved on from version, an
-// error that wraps engine.ErrConflict then, and raises the cluster's record to its fence.
+// Save writes rec to status.disruption and raises the fence in the cluster's record. If the stored
+// record is no longer at version, it returns an error that wraps engine.ErrConflict.
 func (s *DisruptionStore) Save(ctx context.Context, rec *engine.Record, version string) (string, error) {
 	raw, err := json.Marshal(rec)
 	if err != nil {
@@ -95,8 +96,8 @@ func (s *DisruptionStore) Save(ctx context.Context, rec *engine.Record, version 
 	return strconv.FormatInt(saved, 10), nil
 }
 
-// raise saves f as the cluster's record's fence when it is newer, again once after another
-// writer's conflict.
+// raise saves f as the fence of the cluster's record if it is newer. After a conflict with another
+// writer it tries once more.
 func (s *DisruptionStore) raise(ctx context.Context, f engine.RecordFence) error {
 	if f.Generation == 0 {
 		return nil
@@ -127,7 +128,7 @@ func (s *DisruptionStore) raise(ctx context.Context, f engine.RecordFence) error
 	return nil
 }
 
-// Trail hands the entry to OnTrail.
+// Trail passes the entry to OnTrail.
 func (s *DisruptionStore) Trail(_ context.Context, e engine.TrailEntry) error {
 	if s.OnTrail != nil {
 		s.OnTrail(e)
@@ -135,21 +136,24 @@ func (s *DisruptionStore) Trail(_ context.Context, e engine.TrailEntry) error {
 	return nil
 }
 
-// The reasons a disrupt Operation succeeds with: the node was handed over, came back and was
-// released; or the request cleared before that, and the node was released at once.
+// Reasons why a disrupt Operation succeeds. Either the node was handed over, came back and was
+// released, or the request cleared before the handover.
 const (
 	ReasonDone      = "Done"
 	ReasonCancelled = "Cancelled"
 )
 
-// Disrupt holds the Operation's node for an interruption in place, as its Machine's disrupt
-// request asks, and releases it once the request cleared and the node is back. A Machine that
-// carries no request when the Operation first starts is refused: the request is what the
-// infrastructure clears, so a hand-made Operation would approve nothing. A retry without the
-// request is cancelled, unless an earlier attempt left the node held, which the resumed run
-// releases. A run the Operation's status records unfinished is resumed, so a restart neither holds
-// the node twice nor forgets that it was handed over, also when it stopped between showing the
-// approval on the Machine and stamping it.
+// Disrupt holds the Operation's node for an interruption in place, as the disrupt request on its
+// Machine asks. It releases the node once the request has cleared and the node is back.
+//
+// If the Machine has no request when the Operation first starts, Disrupt refuses. The
+// infrastructure ends a disruption by clearing the request, so an Operation made by hand has
+// nothing to approve. If the request is gone on a retry, the Operation is cancelled, unless an
+// earlier attempt left the node held. In that case the run resumes and releases the node.
+//
+// Disrupt resumes an unfinished run from the Operation's status. After a restart, the node is not
+// held twice and a handover is not forgotten. This also works if the controller stopped after it
+// showed the approval on the Machine but before it recorded it in the Operation.
 func Disrupt(ctx context.Context, env *Env, job Job) (Outcome, error) {
 	d, name := env.Disruption, job.Spec.Disrupt.Name
 	if d == nil {
@@ -163,7 +167,7 @@ func Disrupt(ctx context.Context, env *Env, job Job) (Outcome, error) {
 		return Outcome{}, err
 	}
 	if rec != nil && !rec.Unfinished() {
-		// The run ended before the status said so.
+		// The run ended, but the Operation's status does not say so yet.
 		return disrupted(rec), nil
 	}
 	reason, err := d.Requested(ctx)
@@ -174,9 +178,9 @@ func Disrupt(ctx context.Context, env *Env, job Job) (Outcome, error) {
 	if err != nil {
 		return Outcome{}, err
 	}
-	// An attempt that held the node may have shown the approval on the Machine and stopped before
-	// it stamped status.disruption: the infrastructure may have acted on it and cleared the
-	// request since, so the resumed run waits for the node instead of releasing it at once.
+	// An earlier attempt may have shown the approval on the Machine and stopped before it recorded
+	// it in status.disruption. The infrastructure may have acted on it and cleared the request
+	// since then. The resumed run must therefore wait for the node before it releases it.
 	if approved.IsZero() && leftHeld(rec) {
 		if approved, err = d.Recover(ctx); err != nil {
 			return Outcome{}, err
@@ -217,10 +221,10 @@ func Disrupt(ctx context.Context, env *Env, job Job) (Outcome, error) {
 	return disrupted(end), nil
 }
 
-// planDisruption is the engine and the request of a disruption of the node, as runs.Plan sets
-// them up for a reboot: a resume of rec when it is unfinished. It allows disruption where the
-// node's rollout does, the Cluster's narrowed by its MachinePool's, as a run of the node would; a
-// resume keeps what rec recorded.
+// planDisruption returns the engine and the request for a disruption of the node, set up like
+// runs.Plan does for a reboot. If rec is unfinished, the request resumes it with the inputs rec
+// recorded. Otherwise the node's rollout decides whether disruption is allowed. That is the
+// Cluster's rollout, narrowed by the MachinePool's.
 func planDisruption(env *Env, name string, rec *engine.Record) (*engine.Engine, engine.Request, error) {
 	st := env.setup()
 	e := &engine.Engine{
@@ -253,8 +257,8 @@ func planDisruption(env *Env, name string, rec *engine.Record) (*engine.Engine, 
 	return e, req, nil
 }
 
-// DisruptionHint adds to the engine's refusal for a disruptive gate how a controller user allows
-// the disruption: a pool with a rollout of its own allows it only where it says so too.
+// DisruptionHint adds to the engine's error for a disruptive gate how to allow the disruption in
+// the controller. A pool with its own rollout must allow it too.
 func DisruptionHint(err error) error {
 	if _, ok := errors.AsType[*engine.DisruptionError](err); ok {
 		return fmt.Errorf("%w; set spec.rollout.allowDisruption on the Cluster, and on a MachinePool of the nodes that sets a rollout, to go ahead", err)
@@ -262,8 +266,8 @@ func DisruptionHint(err error) error {
 	return err
 }
 
-// leftHeld reports whether rec is a run that may have left its node held: one that was running
-// when its executor stopped, or one that ended with the node held or handed over.
+// leftHeld reports whether the unfinished run rec may have left its node held. That is the case if
+// it was running when its executor stopped, or if it stopped with the node held or handed over.
 func leftHeld(rec *engine.Record) bool {
 	if !rec.Unfinished() {
 		return false
@@ -281,7 +285,7 @@ func leftHeld(rec *engine.Record) bool {
 	return false
 }
 
-// disrupted is the outcome of the disruption run rec that succeeded.
+// disrupted returns the outcome of rec, a disruption run that succeeded.
 func disrupted(rec *engine.Record) Outcome {
 	out := Outcome{Phase: v1.OperationSucceeded, Reason: ReasonDone, Message: "the node came back and was released",
 		Fence: fenceOf(rec), Last: rec.Trail.Last}
@@ -291,7 +295,7 @@ func disrupted(rec *engine.Record) Outcome {
 	return out
 }
 
-// fenceOf is the token rec took, as prod/43; "" for none.
+// fenceOf returns the token of rec, for example prod/43, or "" if it has none.
 func fenceOf(rec *engine.Record) string {
 	if rec.Fence.Generation == 0 {
 		return ""
@@ -299,10 +303,12 @@ func fenceOf(rec *engine.Record) string {
 	return rec.Fence.String()
 }
 
-// handOver approves the disruption, unless it was approved before a resume, and waits until the
-// request cleared, warning once when it stays approved longer than env.Overdue; then it marks the
-// node returning. A request gone before approval hands over nothing. A disruption whose request
-// cleared before a resume returns at once, so the engine goes on to wait for the node.
+// handOver approves the disruption, waits until the request clears and then marks the node as
+// returning. It warns once if the disruption stays approved for longer than env.Overdue. If the
+// request is gone before the approval, it returns engine.ErrNotHandedOver.
+//
+// After a resume it does not approve again. If the request had already cleared before the resume,
+// it returns at once, and the engine goes on to wait for the node.
 func handOver(ctx context.Context, env *Env, node string) error {
 	d := env.Disruption
 	approved, returned, err := d.State(ctx)

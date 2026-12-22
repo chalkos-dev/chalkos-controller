@@ -17,11 +17,10 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/node"
 )
 
-// registryReader is who the controller reads c's images as: the default keychain, which reads the
-// pod's docker config, and the cluster CAs and an admin certificate of c's store, for the Registry
-// fields ca: cluster and clientCertificate: cluster. fleet calls it once, at the first read. A
-// store it cannot read leaves the keychain alone, so the ca: cluster sources fail and the next
-// reconcile reads again.
+// registryReader returns the credentials the controller reads c's images with: the pod's docker
+// config, and the cluster CAs and an admin certificate from c's store, for Registry documents with
+// ca: cluster or clientCertificate: cluster. fleet calls it at the first read. If the store cannot
+// be read, those registries fail and the next reconcile tries again.
 func registryReader(ctx context.Context, r client.Reader, c *v1.Cluster) func() (ociimage.Reader, error) {
 	return func() (ociimage.Reader, error) {
 		rd := ociimage.Reader{Keychain: authn.DefaultKeychain}

@@ -20,12 +20,11 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/ops"
 )
 
-// otherRootHash is the root hash of a pool's image that no test node runs.
+// otherRootHash is the root hash of an image that no test node runs.
 var otherRootHash = strings.Repeat("cd", 32)
 
-// installCluster creates in ns the cluster c whose pool p runs the image tag and lists n1 with
-// settings, whose secrets are secrets, which is paused when paused, and whose bootstrap clients
-// are clients.
+// installCluster creates the cluster c in ns with the pool p, which runs the image tag and lists n1
+// with settings.
 func installCluster(t *testing.T, ns, tag string, secrets clustersecrets.Secrets, settings v1.MachineSettings, paused bool, clients ...v1.BootstrapClient) {
 	t.Helper()
 	c := withStore(&v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "c"}, Spec: v1.ClusterSpec{
@@ -41,10 +40,10 @@ func installCluster(t *testing.T, ns, tag string, secrets clustersecrets.Secrets
 	)
 }
 
-// TestInstallFromMaintenance installs a node that waits in maintenance mode: the controller
-// records the fingerprint it trusted first and sends the pool's image by digest. The node does not
-// answer while it reboots, and once the installed node answers at the machine's address, the
-// Machine runs and its Installed event follows.
+// TestInstallFromMaintenance: the controller installs a node that waits in maintenance mode. It
+// records the fingerprint, which it trusts on first use, and sends the pool's image by digest. The
+// node does not answer while it reboots. Once it answers as an installed node, the Machine is
+// Running and gets an Installed event.
 func TestInstallFromMaintenance(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
@@ -97,8 +96,8 @@ func TestInstallFromMaintenance(t *testing.T) {
 	eventually(t, func() error { return event(t, ns, "n1", "Installed") })
 }
 
-// TestPresetFingerprint refuses a node whose certificate is not the one spec.fingerprint names,
-// sends it nothing, and installs it once the fingerprint is right.
+// TestPresetFingerprint: if a node's certificate does not match spec.fingerprint, nothing is sent
+// to it. Once the fingerprint is corrected, the node is installed.
 func TestPresetFingerprint(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
@@ -127,7 +126,7 @@ func TestPresetFingerprint(t *testing.T) {
 	})
 }
 
-// TestPausedClusterInstallsNothing leaves a node of a paused cluster in maintenance mode.
+// TestPausedClusterInstallsNothing: a node of a paused cluster stays in maintenance mode.
 func TestPausedClusterInstallsNothing(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
@@ -147,8 +146,8 @@ func TestPausedClusterInstallsNothing(t *testing.T) {
 	}
 }
 
-// TestAChangedFingerprintIsRecorded records the new fingerprint of a node that booted again in
-// maintenance mode, with a warning, and installs it all the same.
+// TestAChangedFingerprintIsRecorded: if a node in maintenance mode has rebooted and has a new
+// fingerprint, the controller records it with a warning and still installs the node.
 func TestAChangedFingerprintIsRecorded(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
@@ -181,10 +180,11 @@ func TestAChangedFingerprintIsRecorded(t *testing.T) {
 	})
 }
 
-// TestDeletingAMachineAfterItsInstallRetiresItsName deletes a Machine whose node got its install
-// and was never read as installed, as while it reboots: the install gave it a certificate of its
-// name, so the Machine holds the remove finalizer from the moment the install was sent and
-// waits for the name to be retired. The node never ran in the cluster, so no remove phase runs.
+// TestDeletingAMachineAfterItsInstallRetiresItsName: a Machine is deleted after its install was
+// sent, but before the node answered as installed, for example while it reboots. The install gave
+// the node a certificate for its name. The Machine therefore has the remove finalizer as soon as
+// the install is sent, and waits until the name is retired. No remove phase runs, because the node
+// never ran in the cluster.
 func TestDeletingAMachineAfterItsInstallRetiresItsName(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
@@ -192,7 +192,7 @@ func TestDeletingAMachineAfterItsInstallRetiresItsName(t *testing.T) {
 	n1 := nodetest.Delivered(t, secrets, "n1", version(t, restingDocs(tag)), tag, restingDocs(tag))
 	installCluster(t, ns, tag, secrets, v1.MachineSettings{Address: n1.Addr}, false)
 	maint, _ := nodetest.Maintenance(t, secrets)
-	// A Machine of the pool written by hand: the pool does not list it.
+	// A hand-written Machine of the pool. The pool does not list it.
 	create(t, ns, machineOf("w3", "p", v1.MachineSettings{Address: maint.Addr}))
 	eventually(t, func() error { return event(t, ns, "w3", "InstallSent") })
 	eventually(t, finalized(t, ns, "w3"))
@@ -228,9 +228,10 @@ func TestDeletingAMachineAfterItsInstallRetiresItsName(t *testing.T) {
 	}
 }
 
-// TestDeletingAMachineWhoseInstallStoppedLetsItGo deletes a Machine whose install was pinned and
-// stopped before it was sent, here at an image the controller cannot read: the node got nothing,
-// so the Machine holds no finalizer and goes at once, and its name stays issuable.
+// TestDeletingAMachineWhoseInstallStoppedLetsItGo: an install stopped after the fingerprint was
+// pinned but before anything was sent, here because the image cannot be read. The node received
+// nothing, so the Machine has no finalizer, disappears immediately when deleted, and its name is
+// not retired.
 func TestDeletingAMachineWhoseInstallStoppedLetsItGo(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
@@ -270,12 +271,13 @@ func TestDeletingAMachineWhoseInstallStoppedLetsItGo(t *testing.T) {
 	}
 }
 
-// TestHoldForRemovalBindsTheMachine puts the remove finalizer on the Machine the install was
-// prepared for alone: a Machine of the name that replaced it, or the Machine being deleted, stops
-// the install, and neither gets the finalizer.
+// TestHoldForRemovalBindsTheMachine: only the Machine the install was prepared for gets the remove
+// finalizer. If it was replaced by another of the same name or is being deleted, the install stops
+// and no finalizer is set.
 func TestHoldForRemovalBindsTheMachine(t *testing.T) {
 	ns := namespace(t)
-	// Machines without an address: the reconciler writes their status once and leaves them.
+	// These Machines have no address, so the reconciler writes their status once and does not touch
+	// them again.
 	read := func(name string) *v1.Machine {
 		t.Helper()
 		var m v1.Machine

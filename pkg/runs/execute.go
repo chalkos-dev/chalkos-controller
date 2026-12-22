@@ -20,43 +20,48 @@ import (
 	"github.com/chalkos-dev/chalkos/pkg/storage"
 )
 
-// Command is what a run's record names as the command that started it.
+// Command is the command recorded in the runs that the controller starts.
 const Command = "chalkos-controller"
 
-// Env is what a job runs with: the cluster's documents and nodes, its secrets store, the
-// store of its run record and its Lease. The controller builds one per job from the cluster's
-// namespace; tests build one of simulated nodes.
+// Env is what a job needs to run: the cluster's documents and nodes, its secrets store, its run
+// store and its Lease. The controller builds one per job from the cluster's namespace. Tests build
+// one from simulated nodes.
 type Env struct {
 	Cluster *deliver.Cluster
 	Nodes   flavor.Nodes
-	// Dial connects to an installed node anew, as the engine's Dial.
+	// Dial opens a new connection to an installed node, like the engine's Dial.
 	Dial func(ctx context.Context, node string) (*client.Conn, error)
-	// Secrets is the cluster's secrets store, nil without one: the run then brings nothing up,
-	// renews no certificate and runs no pending revocation. SecretsName names it in messages.
+	// Secrets is the content of the cluster's secrets store. If it is nil, the run does no
+	// bring-up, renews no certificate and runs no pending revocation. SecretsName is the store's
+	// name in messages.
 	Secrets     *clustersecrets.Secrets
 	SecretsName string
-	// UpdateSecrets reads the store again, has change change it and writes it, again after another
-	// writer's conflict, and returns what it wrote, or what it read when change reported no
-	// change. A bring-up with Secrets refuses to start without it, as the bootstrap must be
-	// recorded; without it, the pending revocations that succeed stay in the store.
+	// UpdateSecrets reads the store, applies change and writes the result. If change reports false,
+	// it writes nothing. After a conflict with another writer it starts again. It returns what it
+	// wrote or, without a write, what it read.
+	//
+	// A bring-up with Secrets refuses to start if UpdateSecrets is nil, because the bootstrap must
+	// be recorded. Pending revocations that succeed then also stay in the store.
 	UpdateSecrets func(ctx context.Context, change func(*clustersecrets.Secrets) (bool, error)) (clustersecrets.Secrets, error)
 	Store         engine.Store
 	Lease         engine.Lease
-	// Executor names the run on the nodes and in its record; it starts with ExecutorPrefix.
+	// Executor is the run's name on the nodes and in its record. It starts with ExecutorPrefix.
 	Executor string
-	// Rollout is the rollout of the job's nodes, as fleet.Cluster.RolloutOf gives it.
+	// Rollout is the rollout of the job's nodes, from fleet.Cluster.RolloutOf.
 	Rollout fleet.NodesRollout
-	// Poll is the time between two looks at a node waited for; the engine's default when zero.
+	// Poll is the time between two checks of a node the run waits for. Zero means the engine's
+	// default.
 	Poll time.Duration
-	// Say and Warn hear the run's lines; nil drops them.
+	// Say and Warn are called with the run's output lines. They may be nil.
 	Say, Warn func(format string, args ...any)
-	// Front, when set, is a delivery's front end in place of deliver.Front, as a test's.
+	// Front, if set, replaces deliver.Front as the front end of a delivery. Tests use it.
 	Front engine.FrontEnd
-	// OnJoined, when set, hears each node a bring-up found joined, and the node that bootstrapped
-	// the cluster.
+	// OnJoined is optional. A bring-up calls it for each node that has joined, including the node
+	// that bootstrapped the cluster.
 	OnJoined func(ctx context.Context, node string)
-	// Await are nodes that hold materials already, whose joined a bring-up waits for and reports
-	// through OnJoined, as a replacement whose report a stopped bring-up lost.
+	// Await are nodes that already have materials. A bring-up waits until they have joined and
+	// reports them through OnJoined. This covers a replacement whose report was lost when a
+	// bring-up stopped.
 	Await []string
 }
 
@@ -72,11 +77,11 @@ func (env Env) warn(format string, args ...any) {
 	}
 }
 
-// output is what the SDK's front ends say: lines and warnings, no diffs.
+// output passes the lines and warnings of the SDK's front ends to the job. Diffs are left out.
 func (env Env) output() deliver.Output { return deliver.Output{Say: env.say, Warn: env.warn} }
 
-// setup is the job's run setup, as chalkctl's: pending revocations that succeed leave the store
-// through UpdateSecrets.
+// setup returns the job's run setup, like chalkctl's. Pending revocations that succeed are removed
+// from the store through UpdateSecrets.
 func (env Env) setup() *runsetup.Setup {
 	st := &runsetup.Setup{
 		Nodes: env.Nodes, Cluster: env.Cluster, Secrets: env.Secrets, SecretsName: env.SecretsName,
@@ -96,8 +101,8 @@ func (env Env) setup() *runsetup.Setup {
 	return st
 }
 
-// update changes the secrets store through UpdateSecrets, after the run's context ended too, and
-// keeps what it wrote in Secrets, which the materials of the nodes that come later are cut from.
+// update changes the secrets store through UpdateSecrets, even if the run's context has ended. It
+// keeps the result in Secrets, because the materials of later nodes are made from it.
 func (env Env) update(ctx context.Context, change func(*clustersecrets.Secrets) (bool, error)) error {
 	s, err := env.UpdateSecrets(context.WithoutCancel(ctx), change)
 	if err != nil {
@@ -107,9 +112,9 @@ func (env Env) update(ctx context.Context, change func(*clustersecrets.Secrets) 
 	return nil
 }
 
-// fallback gives the secret a delivery enrolls as the fallback keyslot of a node's new encrypted
-// volumes, as chalkctl does: the node's recovery key, derived from the secrets store. A password
-// is refused, as the controller has nobody to ask for it.
+// fallback returns the secret for the fallback keyslot of a node's new encrypted volumes. Like in
+// chalkctl, this is the node's recovery key, which is derived from the secrets store. It refuses a
+// password, because the controller has nobody to ask for one.
 func (env Env) fallback(_ context.Context, node, fallback string) (string, error) {
 	switch fallback {
 	case storage.FallbackRecoveryKey:
@@ -125,13 +130,14 @@ func (env Env) fallback(_ context.Context, node, fallback string) (string, error
 	return "", fmt.Errorf("%s: the config adds an encrypted volume with the unknown fallback %q", node, fallback)
 }
 
-// BringUp brings the cluster up as chalkctl config apply does before it delivers: the bootstrap
-// unless the secrets store records it, and the joins of the nodes that have not joined, under a
-// token over every node of the cluster, which it reaches each time, initialized or not. A cluster
-// without a secrets store and one whose images declare no bootstrap are left alone; one whose
-// images' bundle cannot be read too, with a warning, as the run that follows names what is wrong
-// with each image. It calls no node once the Lease lapsed, nor with a secrets store but no
-// UpdateSecrets to record the bootstrap in.
+// BringUp brings the cluster up before a delivery, like chalkctl config apply: it bootstraps the
+// cluster unless the secrets store says that already happened, and lets the remaining nodes join.
+// It takes a token over all nodes, so it needs to reach every one of them.
+//
+// It does nothing for a cluster without a secrets store or a bootstrap. If the bundle of the images
+// cannot be read, it only warns, because the run that follows reports the exact problem. It does
+// not call any node after the Lease has lapsed, or when it could not record the bootstrap because
+// UpdateSecrets is missing.
 func BringUp(ctx context.Context, env Env) error {
 	if env.Lease != nil {
 		if err := env.Lease.Check(time.Now().Round(0)); err != nil {
@@ -159,8 +165,8 @@ func BringUp(ctx context.Context, env Env) error {
 	return err
 }
 
-// Planned is a job planned: its engine and the record Plan made, which Drive starts, or resumes
-// when Resume is set.
+// Planned is a planned job, with its engine and the record from Plan. Drive starts it, or resumes
+// it if Resume is true.
 type Planned struct {
 	Engine *engine.Engine
 	Record *engine.Record
@@ -168,15 +174,15 @@ type Planned struct {
 	close  func()
 }
 
-// Close releases what planning opened, as an upgrade's images.
+// Close releases what planning opened, for example the images of an upgrade.
 func (p *Planned) Close() {
 	if p.close != nil {
 		p.close()
 	}
 }
 
-// Plan plans the job's delivery or upgrade as chalkctl does: a new run with the job's nodes and
-// the rollout, or a resume with the inputs its record kept.
+// Plan plans the job's delivery or upgrade, like chalkctl. A new run uses the job's nodes and the
+// rollout. A resumed run uses the inputs from its record.
 func Plan(ctx context.Context, env Env, job Job) (*Planned, error) {
 	st := env.setup()
 	e := &engine.Engine{
@@ -208,7 +214,7 @@ func Plan(ctx context.Context, env Env, job Job) (*Planned, error) {
 	return nil, fmt.Errorf("the controller runs no %q run", job.Kind)
 }
 
-// resumed puts into req the inputs the run r recorded, as chalkctl's --resume takes them.
+// resumed copies the inputs recorded in the run r to req, like chalkctl's --resume.
 func resumed(req *engine.Request, r *engine.Record) error {
 	in := r.Inputs
 	req.Until, req.MaxUnavailable, req.Options = in.Until, max(in.MaxUnavailable, 1), in.Options
@@ -231,8 +237,8 @@ func resumed(req *engine.Request, r *engine.Record) error {
 	return nil
 }
 
-// planDelivery plans a delivery of the cluster documents' config to the job's nodes, as chalkctl
-// config apply without a node named: nodes that run it already are left alone.
+// planDelivery plans to deliver the config to the job's nodes, like chalkctl config apply without
+// node names. Nodes that already run it are skipped.
 func planDelivery(ctx context.Context, env Env, job Job, e *engine.Engine, req engine.Request) (*Planned, error) {
 	nodes := job.Nodes
 	if job.Resume != nil {
@@ -259,8 +265,8 @@ func planDelivery(ctx context.Context, env Env, job Job, e *engine.Engine, req e
 	return &Planned{Engine: e, Record: rec, Resume: job.Resume != nil}, nil
 }
 
-// planUpgrade plans an upgrade of the job's nodes to their pools' images, which they pull from
-// the registry, with the cluster documents' config, as chalkctl upgrade without --image.
+// planUpgrade plans an upgrade of the job's nodes, like chalkctl upgrade without --image. The nodes
+// pull their pools' images from the registry and get the config from the cluster's documents.
 func planUpgrade(ctx context.Context, env Env, job Job, e *engine.Engine, req engine.Request) (*Planned, error) {
 	u := &deliver.Upgrade{
 		Live:    &deliver.Front{Cluster: env.Cluster, Secrets: env.Secrets, Output: env.output(), Fallback: env.fallback},
@@ -278,7 +284,8 @@ func planUpgrade(ctx context.Context, env Env, job Job, e *engine.Engine, req en
 	req.Nodes, req.Observed, req.Images = nodes, observed, map[string]engine.Image{}
 	for _, name := range slices.Sorted(maps.Keys(images)) {
 		img := images[name]
-		// No node is drained or sent an image that declares a material the store lacks.
+		// Check this first, so no node is drained for or sent an image that declares a material
+		// missing from the store.
 		warnings, err := deliver.CheckDeclared(env.Cluster, env.Secrets, img.Label(), img.Contract())
 		for _, w := range warnings {
 			env.warn("%s", w)
@@ -305,8 +312,8 @@ func planUpgrade(ctx context.Context, env Env, job Job, e *engine.Engine, req en
 	return p, nil
 }
 
-// runPending runs the cluster's pending revocations under a token over every node, as a run
-// does after it took its own.
+// runPending runs the cluster's pending revocations with a token over every node. A run does the
+// same after it has taken its own token.
 func runPending(ctx context.Context, env Env, job Job) error {
 	st := env.setup()
 	ctx, _, err := st.Fence(ctx, env.Store, job.All, job.All)
@@ -317,8 +324,8 @@ func runPending(ctx context.Context, env Env, job Job) error {
 	return nil
 }
 
-// renew gives each of the job's nodes a new node certificate under a token above every node's
-// fence, as chalkctl node renew does; a node that fails leaves the others to go on.
+// renew gives each of the job's nodes a new node certificate, like chalkctl node renew. It uses a
+// token above the fence of every node. If one node fails, it continues with the others.
 func renew(ctx context.Context, env Env, job Job) error {
 	st := env.setup()
 	ctx, _, err := st.Fence(ctx, env.Store, job.All, nil)
@@ -336,9 +343,9 @@ func renew(ctx context.Context, env Env, job Job) error {
 	return errors.Join(errs...)
 }
 
-// Drive starts the planned run, or resumes it, under a new token over every node of the cluster,
-// runs the cluster's pending revocations under it, and runs it to its end. A Stopper ctx carries
-// stops it at its next safe point. It returns the run's record as it ended.
+// Drive starts or resumes the planned run and returns its final record. It takes a new token over
+// every node of the cluster and runs the pending revocations first. If ctx has a Stopper, that can
+// stop the run at its next safe point.
 func Drive(ctx context.Context, env Env, p *Planned) (*engine.Record, error) {
 	defer p.Close()
 	e := p.Engine
@@ -359,11 +366,12 @@ func Drive(ctx context.Context, env Env, p *Planned) (*engine.Record, error) {
 	return e.Record(), err
 }
 
-// Execute runs the job: the delivery or upgrade it names, and before a new delivery or for a job
-// of no kind the cluster's bring-up, as chalkctl config apply does. An upgrade and a resume do not
-// bring the cluster up, as chalkctl upgrade and config apply --resume do not: the bring-up reaches
-// every node, and a node that is down would fail them. A maintenance job runs alone, under a token
-// of its own. It returns the run's record as it ended; nil for a bring-up or maintenance alone.
+// Execute runs the job and returns the final run record, or nil if the job was only a bring-up or
+// maintenance.
+//
+// A new delivery, and a job without a kind, bring the cluster up first. Upgrades and resumes do
+// not, because the bring-up reaches every node and one that is down would fail them. A maintenance
+// job takes its own token.
 func Execute(ctx context.Context, env Env, job Job) (*engine.Record, error) {
 	switch job.Kind {
 	case KindRevocations:

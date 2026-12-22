@@ -8,8 +8,8 @@
 - name: release
   color: "0e8a16"
   description: Prepares a release
-# release-please finds its open release pull request by autorelease: pending, and marks it
-# autorelease: tagged once it has tagged the release.
+# release-please finds its open pull request by "autorelease: pending" and changes the label to
+# "autorelease: tagged" after the release.
 - name: "autorelease: pending"
   color: "ededed"
   description: The release pull request, which release-please tags once it is merged

@@ -12,7 +12,7 @@ import (
 	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
 )
 
-// liveObject is a live object of the kind with the uid, generation and labels.
+// liveObject returns a live object with the given kind, uid, generation and labels.
 func liveObject(gk schema.GroupKind, uid types.UID, generation int64, labels map[string]string) *unstructured.Unstructured {
 	u := &unstructured.Unstructured{}
 	u.SetGroupVersionKind(gk.WithVersion("v1"))
@@ -31,11 +31,12 @@ func deleting(u *unstructured.Unstructured) *unstructured.Unstructured {
 
 var (
 	workers = owner{provision: "workers", manager: "fleet.chalkos.dev/provision/workers"}
-	// labelled carries the Provision's label, as a copy of its object does.
+	// labelled is the Provision's label. A copy of one of its objects has it too.
 	labelled = map[string]string{api.LabelProvision: "workers"}
 )
 
-// ours is an object the Provision applied: it carries its label and its field manager's fields.
+// ours turns u into an object the Provision applied, with its label and fields of its field
+// manager.
 func ours(u *unstructured.Unstructured) *unstructured.Unstructured {
 	u.SetLabels(labelled)
 	u.SetManagedFields([]metav1.ManagedFieldsEntry{{Manager: workers.manager, Operation: metav1.ManagedFieldsOperationApply}})
@@ -46,7 +47,7 @@ func cm(uid types.UID, generation int64) *unstructured.Unstructured {
 	return liveObject(configMapGK, uid, generation, nil)
 }
 
-// copied is an object someone else made with the Provision's label.
+// copied turns u into an object that someone else created with the Provision's label.
 func copied(u *unstructured.Unstructured) *unstructured.Unstructured {
 	u.SetLabels(labelled)
 	return u
@@ -97,11 +98,13 @@ func TestDecideApply(t *testing.T) {
 	}
 }
 
-// Drift is a field the Provision applies that the live object lacks or holds otherwise, whether
-// or not the generation changed. Fields only the live object has, such as another manager's,
-// defaults and status, are not drift. The API server may drop a struct's empty field, such as
-// spec's here, but keeps every entry of a map, such as a label or a ConfigMap's data, whatever its
-// value: a missing entry is drift even when empty.
+// Drift means that a field the Provision applies is missing from the live object or has a different
+// value, whether or not the generation changed. Fields that only the live object has are not drift,
+// such as defaults, status and the fields of other managers.
+//
+// The API server may drop an empty field of a struct, here spec, but it keeps every entry of a map,
+// such as labels or a ConfigMap's data. A missing map entry is therefore drift even if its value is
+// empty.
 func TestDecideApplyDrift(t *testing.T) {
 	entry := &api.ProvisionObject{Kind: "ConfigMap", Name: "a", UID: "u1", Hash: "h1", Generation: 1}
 	labels := map[string]string{api.LabelProvision: "workers", "pool": "w", "blank": ""}

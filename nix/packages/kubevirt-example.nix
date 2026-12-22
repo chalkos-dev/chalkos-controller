@@ -1,6 +1,6 @@
-# nix run .#kubevirt-example -- up | down: examples/kubevirt/run.sh with the kind, kubectl and
-# cloud-provider-kind of the pinned nixpkgs. It runs the example's copy in the store, with
-# config/, which run.sh installs from when CONTROLLER_IMAGE_ARCHIVE is set.
+# nix run .#kubevirt-example -- up | down: examples/kubevirt/run.sh with kind, kubectl and
+# cloud-provider-kind from nixpkgs. config/ is included because run.sh installs from it when
+# CONTROLLER_IMAGE_ARCHIVE is set.
 {
   lib,
   writeShellApplication,

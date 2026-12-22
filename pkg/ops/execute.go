@@ -5,8 +5,8 @@ import (
 	"fmt"
 )
 
-// Execute runs the job's Operation and returns where it leaves it. A *Refused error fails the
-// Operation; any other error leaves it to be tried again, with the outcome so far.
+// Execute runs the job's Operation and returns its outcome so far, even on an error. A *Refused
+// error fails the Operation. Any other error means the job is tried again.
 func Execute(ctx context.Context, env *Env, job Job) (Outcome, error) {
 	switch KindOf(job.Spec) {
 	case KindRotate:

@@ -24,49 +24,51 @@ import (
 
 // The condition of a Cluster's secrets store and its reasons.
 const (
-	// ConditionSecretsReady is whether the cluster's secrets store holds the materials its images
-	// declare.
+	// ConditionSecretsReady tells whether the cluster's secrets store has the materials that its
+	// images declare.
 	ConditionSecretsReady = "SecretsReady"
-	// ReasonSecretsSynced: the store holds the materials the cluster's images declare.
+	// ReasonSecretsSynced: the store has the materials that the cluster's images declare.
 	ReasonSecretsSynced = "Synced"
-	// ReasonImagesUnread: an image of the cluster could not be read, so the store lacks what it
-	// declares; its cluster CA and node issuer are there.
+	// ReasonImagesUnread: an image of the cluster could not be read, so the materials it declares
+	// are missing from the store. The cluster CA and the node issuer are there.
 	ReasonImagesUnread = "ImagesUnread"
-	// ReasonSecretNotFound: the Secret spec.secrets.secretRef names does not exist.
+	// ReasonSecretNotFound: the Secret in spec.secrets.secretRef does not exist.
 	ReasonSecretNotFound = "SecretNotFound"
-	// ReasonSecretsInvalid: the store's Secret holds no secrets file of the cluster this chalkos
-	// reads.
+	// ReasonSecretsInvalid: the store's Secret does not contain a secrets file that belongs to this
+	// cluster and that this version of chalkos can read.
 	ReasonSecretsInvalid = "SecretsInvalid"
-	// ReasonSyncFailed: the cluster's images declare what the store cannot take.
+	// ReasonSyncFailed: the store cannot be synced with the materials that the cluster's images
+	// declare.
 	ReasonSyncFailed = "SyncFailed"
 	// ReasonPaused: the cluster is paused, so the controller changes nothing.
 	ReasonPaused = "Paused"
 )
 
-// errRetry is the error of secrets when the store or the Cluster changed while it ran: a write
-// conflict, or a Cluster paused or changed since the reconcile read it.
+// errRetry means that the store or the Cluster changed while secrets ran: there was a write
+// conflict, or the Cluster was paused or changed since the reconcile read it.
 var errRetry = errors.New("the secrets store or the Cluster changed meanwhile")
 
-// stored is the outcome of keeping a cluster's secrets store: its SecretsReady condition, and the
-// secrets and declarations its trust status is read from, nil when the store was not read.
+// stored is the result of ClusterReconciler.secrets: the SecretsReady condition, and the secrets
+// and declarations for the trust status. These are nil if the store was not read.
 type stored struct {
 	cond         metav1.Condition
 	secrets      *clustersecrets.Secrets
 	declarations *materials.Declarations
-	// unread is set when the store or an image could not be read, which the reconciler tries
-	// again after Retry.
+	// unread is set if the store or an image could not be read. The reconciler then tries again
+	// after Retry.
 	unread bool
 }
 
-// secrets keeps c's secrets store in step with fc, the built cluster, or only reads it when fc is
-// nil, as for a cluster that does not build. It creates <cluster>-secrets for a cluster without
-// spec.secrets, and adds the materials the cluster's images declare, as chalkctl secrets sync
-// does. Another error than errRetry is the API server's.
+// secrets syncs c's secrets store with the materials that its images declare, like chalkctl secrets
+// sync. If c has no spec.secrets, it creates the store <cluster>-secrets. fc is the built cluster,
+// or nil if it could not be built. In that case, and for a paused cluster, the store is only read.
+//
+// Errors other than errRetry come from the API server.
 func (r *ClusterReconciler) secrets(ctx context.Context, c *v1.Cluster, fc *fleet.Cluster) (stored, error) {
 	out := func(status metav1.ConditionStatus, reason, msg string) stored {
 		return stored{cond: metav1.Condition{Type: ConditionSecretsReady, Status: status, Reason: reason, Message: msg}}
 	}
-	// What the cluster's images declare, which the trust status reads too.
+	// The declarations of the cluster's images are also needed for the trust status.
 	var d *materials.Declarations
 	var unread *deliver.Unread
 	var declared error
@@ -103,7 +105,7 @@ func (r *ClusterReconciler) secrets(ctx context.Context, c *v1.Cluster, fc *flee
 	now := time.Now()
 	var next clustersecrets.Secrets
 	if missing {
-		// A new cluster's secrets, as chalkctl gen secrets makes them.
+		// Generate the secrets of a new cluster like chalkctl gen secrets.
 		if next, err = clustersecrets.Generate(c.Name, c.Spec.Flavor, now); err != nil {
 			return stored{}, err
 		}
@@ -156,9 +158,9 @@ func (r *ClusterReconciler) secrets(ctx context.Context, c *v1.Cluster, fc *flee
 	return o, nil
 }
 
-// unchanged reads c again past the cache, right before a write of its store, and returns errRetry
-// when it is gone, paused or changed since the reconcile read it: a cluster paused while its
-// reconcile waited in the queue keeps its store as it is.
+// unchanged checks that c has not changed since the reconcile read it, right before its store is
+// written. It reads c past the cache and returns errRetry if c is gone, paused or changed. This
+// way, a cluster that was paused while its reconcile waited in the queue keeps its store as it is.
 func (r *ClusterReconciler) unchanged(ctx context.Context, c *v1.Cluster) error {
 	var now v1.Cluster
 	switch err := r.SecretReader.Get(ctx, client.ObjectKeyFromObject(c), &now); {
@@ -172,7 +174,7 @@ func (r *ClusterReconciler) unchanged(ctx context.Context, c *v1.Cluster) error 
 	return nil
 }
 
-// unreadNote says which image of the cluster was not read and why.
+// unreadNote says which image of the cluster could not be read and why.
 func unreadNote(u deliver.Unread) string {
 	if u.Err != nil {
 		return fmt.Sprintf("the image %s cannot be read: %v", u.Image, u.Err)
@@ -180,7 +182,8 @@ func unreadNote(u deliver.Unread) string {
 	return fmt.Sprintf("the image %s is not built yet", u.Image)
 }
 
-// summary names each material a sync changed and what happened to it, never its value.
+// summary lists the materials that a sync changed and what happened to each. It never includes
+// values.
 func summary(changes []clustersecrets.Change) string {
 	var out []string
 	for _, c := range changes {
@@ -191,8 +194,8 @@ func summary(changes []clustersecrets.Change) string {
 	return strings.Join(out, ", ")
 }
 
-// resolved removes AnnotationResolveImages from c once its images are resolved again, and says
-// which digests they are pinned to.
+// resolved removes AnnotationResolveImages from c after its images have been resolved again, and
+// records the pinned digests in an event.
 func (r *ClusterReconciler) resolved(ctx context.Context, c *v1.Cluster) error {
 	var pins []string
 	for _, n := range slices.Sorted(maps.Keys(c.Status.Images)) {

@@ -1,6 +1,6 @@
-// Package ops runs the controller's Operations through chalkos's SDK: rotations, changes of the
-// revocation lists, node removal, certificate renewal and flavor operations, each on one cluster.
-// Decide says when an Operation runs. It knows no Kubernetes client.
+// Package ops runs the controller's Operations through the chalkos SDK: rotations, changes to the
+// revocation lists, node removal, certificate renewal and flavor operations. Each Operation belongs
+// to one cluster. Decide says when an Operation runs. The package does not use a Kubernetes client.
 package ops
 
 import (
@@ -29,14 +29,14 @@ const (
 	KindDisrupt  Kind = "disrupt"
 )
 
-// LabelCreatedBy marks the Operations the controller creates itself, with the value CreatedBy:
-// they are deleted once the history passed since they finished.
+// LabelCreatedBy marks Operations that the controller created itself. Its value is CreatedBy. The
+// controller deletes these Operations once the configured history has passed since they finished.
 const (
 	LabelCreatedBy = "fleet.chalkos.dev/created-by"
 	CreatedBy      = "chalkos-controller"
 )
 
-// KindOf is the kind of the spec; a revoke with retire is KindRetire.
+// KindOf returns the kind of the spec. A revoke with retire set is KindRetire.
 func KindOf(spec v1.OperationSpec) Kind {
 	switch {
 	case spec.Rotate != nil:
@@ -61,8 +61,9 @@ func KindOf(spec v1.OperationSpec) Kind {
 	return ""
 }
 
-// Subresource is the virtual subresource of operations that authorizes the spec's kind, as the
-// ValidatingAdmissionPolicy checks it: core.<kind>, or <flavor>.<operation> for a flavor's.
+// Subresource returns the virtual subresource of operations that authorises the spec's kind:
+// core.<kind>, or <flavor>.<operation> for a flavor operation. The ValidatingAdmissionPolicy checks
+// the same name.
 func Subresource(spec v1.OperationSpec) string {
 	if spec.Run != nil {
 		return strings.Replace(spec.Run.Operation, "/", ".", 1)
@@ -70,7 +71,7 @@ func Subresource(spec v1.OperationSpec) string {
 	return "core." + string(KindOf(spec))
 }
 
-// Target is a rotation's target as chalkctl rotate names it: <cluster>/<name>.
+// Target returns the rotation's target in chalkctl rotate's form: <cluster>/<name>.
 func Target(spec v1.OperationSpec) string { return spec.ClusterRef.Name + "/" + spec.Rotate.Target }
 
 // Describe says what the spec does, for status.operation.
@@ -100,33 +101,38 @@ func Describe(spec v1.OperationSpec) string {
 	return ""
 }
 
-// The reasons of the Operation's Progressing condition.
+// Reasons of the Operation's Progressing condition.
 const (
 	ReasonQueued       = "Queued"
 	ReasonLeaseHeld    = "LeaseHeld"
 	ReasonRotationRuns = "RotationRuns"
 	ReasonRunning      = "Running"
-	// ReasonGuard is a rotation whose finish waits at guards; ReasonGuardOverdue one of whose
-	// guards has held longer than its flavor expects.
+	// ReasonGuard means the finish of a rotation waits at guards. ReasonGuardOverdue means one of
+	// these guards has blocked for longer than its flavor expects.
 	ReasonGuard        = "Guard"
 	ReasonGuardOverdue = "GuardOverdue"
 	ReasonRetryWait    = "RetryWait"
 	ReasonSucceeded    = "Succeeded"
 	ReasonFailed       = "Failed"
-	// ReasonEnded is a rotation the store no longer records, which ended outside the Operation,
-	// as with chalkctl rotate --finish, or whose end the Operation's status missed.
+	// ReasonEnded means the rotation is no longer recorded in the store. It either ended outside
+	// the Operation, for example with chalkctl rotate --finish, or the Operation's status missed
+	// its end.
 	ReasonEnded = "Ended"
-	// ReasonClusterUnknown is an Operation whose clusterRef names no Cluster of the namespace.
+	// ReasonClusterUnknown means the Cluster in clusterRef does not exist in the namespace.
 	ReasonClusterUnknown = "ClusterUnknown"
-	// ReasonClusterPaused is an Operation whose cluster is paused: the controller starts no job of
-	// it until the cluster is unpaused; one that runs goes on.
+	// ReasonClusterPaused means the Operation's cluster is paused. The controller starts no job for
+	// it until the cluster is unpaused. A running job continues.
 	ReasonClusterPaused = "ClusterPaused"
 )
 
-// The reasons of a run Operation's Stale condition: False with ReasonCurrent, True with the
-// others. A refresh is queued while MaterialsChanged, holds the Lease while Refreshing, waits
-// --run-retry after RefreshFailed, and is not tried while NotRefreshable: the cluster's images
-// no longer declare the operation, its outputs or its derivesFrom.
+// Reasons of a run Operation's Stale condition. The condition is False with ReasonCurrent and True
+// with the others:
+//
+//   - MaterialsChanged: a refresh is queued.
+//   - Refreshing: the refresh has the Lease.
+//   - RefreshFailed: the next refresh waits for --run-retry.
+//   - NotRefreshable: there is no refresh, because the cluster's images no longer declare the
+//     operation, its outputs or its derivesFrom.
 const (
 	ReasonCurrent          = "Current"
 	ReasonMaterialsChanged = "MaterialsChanged"
@@ -135,22 +141,22 @@ const (
 	ReasonNotRefreshable   = "NotRefreshable"
 )
 
-// Op is what Decide, Queued and Expired read of an Operation.
+// Op is the part of an Operation that Decide, Queued and Expired use.
 type Op struct {
 	Name, UID string
 	Created   time.Time
 	Spec      v1.OperationSpec
 	Status    v1.OperationStatus
-	// Reason is the reason of its Progressing condition.
+	// Reason is the reason of the Progressing condition.
 	Reason string
-	// Stale is the reason of its Stale condition while it is True; empty while it is False or
-	// absent.
+	// Stale is the reason of the Stale condition if that is True, and empty otherwise.
 	Stale string
-	// ControllerMade is set for an Operation the controller created, as a Machine's removal.
+	// ControllerMade is true if the controller created the Operation, for example to remove a
+	// Machine.
 	ControllerMade bool
 }
 
-// OpOf is what Decide reads of o.
+// OpOf converts o to an Op.
 func OpOf(o *v1.Operation) Op {
 	op := Op{Name: o.Name, UID: string(o.UID), Created: o.CreationTimestamp.Time, Spec: o.Spec, Status: o.Status,
 		ControllerMade: o.Labels[LabelCreatedBy] == CreatedBy}
@@ -165,7 +171,7 @@ func OpOf(o *v1.Operation) Op {
 	return op
 }
 
-// before orders Operations: the older first, then by name.
+// before orders Operations by age, oldest first, and then by name.
 func (o Op) before(p Op) bool {
 	if !o.Created.Equal(p.Created) {
 		return o.Created.Before(p.Created)
@@ -178,10 +184,15 @@ func (o Op) Ended() bool {
 	return o.Status.Phase == v1.OperationSucceeded || o.Status.Phase == v1.OperationFailed
 }
 
-// Wants reports whether the Operation waits for its cluster's Lease or holds it: new, Pending in
-// the queue, for the Lease or for its paused cluster, Running, or a run Operation that succeeded whose stale outputs wait
-// for their refresh or are being refreshed. One at its guards, one waiting for a recorded
-// rotation, one waiting to retry and one that ended otherwise hold nothing back.
+// Wants reports whether the Operation has the cluster's Lease or is waiting for it. That is true if
+// it is:
+//
+//   - new or Running
+//   - Pending because of the queue, the Lease or a paused cluster
+//   - a succeeded run Operation whose stale outputs are being refreshed or wait for it
+//
+// Other Operations do not block the queue. Examples are a rotation at its guards or waiting for a
+// recorded rotation, and an Operation that waits to retry.
 func Wants(o Op) bool {
 	switch o.Status.Phase {
 	case "", v1.OperationRunning:
@@ -194,8 +205,8 @@ func Wants(o Op) bool {
 	return false
 }
 
-// Queued is the name of the oldest Operation of ops on the cluster that wants its Lease; "" for
-// none.
+// Queued returns the name of the oldest Operation of the cluster that wants its Lease, or "" if
+// there is none.
 func Queued(ops []Op, cluster string) string {
 	first := oldest(ops, func(o Op) bool { return o.Spec.ClusterRef.Name == cluster && Wants(o) })
 	if first == nil {
@@ -204,7 +215,7 @@ func Queued(ops []Op, cluster string) string {
 	return first.Name
 }
 
-// oldest is the oldest Operation of ops that keep holds for; nil for none.
+// oldest returns the oldest Operation in ops for which keep returns true, or nil if there is none.
 func oldest(ops []Op, keep func(Op) bool) *Op {
 	var first *Op
 	for i, o := range ops {
@@ -215,8 +226,8 @@ func oldest(ops []Op, keep func(Op) bool) *Op {
 	return first
 }
 
-// Expired reports whether the Operation is one the controller made that finished longer than
-// history ago, and how long until it is otherwise; zero for one that never expires.
+// Expired reports whether the controller created the Operation and it finished longer than history
+// ago. Otherwise it returns how long until then, or zero if the Operation never expires.
 func Expired(o Op, history time.Duration, now time.Time) (bool, time.Duration) {
 	if !o.ControllerMade || !o.Ended() || o.Status.Finished == nil {
 		return false, 0

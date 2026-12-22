@@ -21,19 +21,19 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/node/nodetest"
 )
 
-// tlsSecret is a kubernetes.io/tls Secret of the name that holds ck, as kubectl create secret
-// tls writes it.
+// tlsSecret returns a kubernetes.io/tls Secret with ck, like kubectl create secret tls does.
 func tlsSecret(name string, ck pki.CertKey) *corev1.Secret {
 	return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name}, Type: corev1.SecretTypeTLS,
 		Data: map[string][]byte{corev1.TLSCertKey: []byte(ck.Certificate), corev1.TLSPrivateKeyKey: []byte(ck.Key)}}
 }
 
-// secretRef is a bootstrap client of the Secret of the name.
+// secretRef returns a bootstrap client that refers to the Secret name.
 func secretRef(name string) v1.BootstrapClient {
 	return v1.BootstrapClient{SecretRef: &v1.LocalRef{Name: name}}
 }
 
-// installedWith checks that n1's install failed with reason and a message that holds each of says.
+// installedWith checks that n1's install failed with reason and a message that contains every
+// string in says.
 func installedWith(t *testing.T, ns, reason string, says ...string) error {
 	return machine(t, ns, "n1", func(m *v1.Machine) error {
 		if err := condition(m.Status.Conditions, v1.ConditionInstalled, metav1.ConditionFalse, reason); err != nil {
@@ -49,7 +49,8 @@ func installedWith(t *testing.T, ns, reason string, says ...string) error {
 	})
 }
 
-// eventSays checks that the object of ns has an event of the reason whose note holds says.
+// eventSays checks that the object regarding in ns has an event with the reason and a note that
+// contains says.
 func eventSays(t *testing.T, ns, regarding, reason, says string) error {
 	var list eventsv1.EventList
 	if err := k8sClient.List(t.Context(), &list, client.InNamespace(ns)); err != nil {
@@ -63,9 +64,9 @@ func eventSays(t *testing.T, ns, regarding, reason, says string) error {
 	return fmt.Errorf("no event %s of %s that says %q", reason, regarding, says)
 }
 
-// TestInstallWithABootstrapClient installs a node whose image carries a Bootstrap CA of its own
-// with the client of that CA from the Cluster's spec.bootstrapClients and records which Secret the
-// node accepted.
+// TestInstallWithABootstrapClient: a node whose image has its own Bootstrap CA can be installed
+// with a client of that CA from spec.bootstrapClients. An event records which Secret the node
+// accepted.
 func TestInstallWithABootstrapClient(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
@@ -90,9 +91,9 @@ func TestInstallWithABootstrapClient(t *testing.T) {
 	})
 }
 
-// TestBootstrapRefusedUntilTheSecretChanges reports a node whose Bootstrap CA issued none of the
-// bootstrap clients, naming the CA it asks for, and installs it at the next observe interval once
-// the Secret holds a client of that CA, without a watch of Secrets.
+// TestBootstrapRefusedUntilTheSecretChanges: if none of the bootstrap clients was issued by the
+// node's Bootstrap CA, the error names the CA the node asks for. Secrets are not watched, so once
+// the Secret has a client of that CA, the node is installed at the next observe interval.
 func TestBootstrapRefusedUntilTheSecretChanges(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
@@ -117,8 +118,8 @@ func TestBootstrapRefusedUntilTheSecretChanges(t *testing.T) {
 	})
 }
 
-// TestInvalidBootstrapClients reports a Secret of spec.bootstrapClients that is missing, holds no
-// key pair, or holds a certificate that expired, and sends the node nothing.
+// TestInvalidBootstrapClients: a Secret in spec.bootstrapClients that is missing, has no key pair
+// or has an expired certificate is reported, and nothing is sent to the node.
 func TestInvalidBootstrapClients(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
@@ -144,9 +145,9 @@ func TestInvalidBootstrapClients(t *testing.T) {
 	eventually(t, func() error { return event(t, ns, "n1", "InstallFailed") })
 }
 
-// bootstrapAfter sets up a Machine n1 at a node in maintenance mode whose image carries a
-// Bootstrap CA of its own, with a bootstrap client of that CA, and with change applied to n1's
-// status before its paused Cluster lets the controller install it.
+// bootstrapAfter sets up the Machine n1 for a node in maintenance mode whose image has its own
+// Bootstrap CA, together with a bootstrap client of that CA. The Cluster stays paused, so that
+// nothing is installed, until change has been applied to n1's status.
 func bootstrapAfter(t *testing.T, ns string, change func(*v1.MachineOS)) (sdktest.Node, *nodetest.Installs) {
 	t.Helper()
 	secrets := nodetest.Secrets(t, "c")
@@ -175,10 +176,10 @@ func bootstrapAfter(t *testing.T, ns string, change func(*v1.MachineOS)) (sdktes
 	return maint, installs
 }
 
-// TestAnUnknownCertificateAtAnInstalledMachine sends no install to a server whose certificate the
-// cluster CAs did not issue at the address of a Machine that ran as an installed node, names the
-// certificate's issuer and fingerprint, and installs it once spec.fingerprint names that
-// certificate.
+// TestAnUnknownCertificateAtAnInstalledMachine: if the address of an installed Machine answers with
+// a certificate that the cluster CAs did not issue, no install is sent. The condition shows the
+// certificate's issuer and fingerprint. Once spec.fingerprint is set to that fingerprint, the node
+// is installed.
 func TestAnUnknownCertificateAtAnInstalledMachine(t *testing.T) {
 	ns := namespace(t)
 	maint, installs := bootstrapAfter(t, ns, func(os *v1.MachineOS) { os.RootHash = otherRootHash })
@@ -213,9 +214,9 @@ func TestAnUnknownCertificateAtAnInstalledMachine(t *testing.T) {
 	})
 }
 
-// TestAnUnknownCertificateAtANewMachine installs a node that presents a certificate the cluster
-// CAs did not issue at the address of a Machine that never ran as an installed node, even with a
-// fingerprint recorded by an earlier attempt.
+// TestAnUnknownCertificateAtANewMachine: a node with a certificate that the cluster CAs did not
+// issue is installed if its Machine never ran as an installed node, even if an earlier attempt
+// recorded a fingerprint.
 func TestAnUnknownCertificateAtANewMachine(t *testing.T) {
 	ns := namespace(t)
 	_, installs := bootstrapAfter(t, ns, func(os *v1.MachineOS) { os.Fingerprint = strings.Repeat("00", 32) })

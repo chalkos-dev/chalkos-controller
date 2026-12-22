@@ -1,4 +1,4 @@
-# The controller's namespace, held to the restricted Pod Security Standard.
+# The controller's namespace. It enforces the restricted Pod Security Standard.
 apiVersion: v1
 kind: Namespace
 metadata:

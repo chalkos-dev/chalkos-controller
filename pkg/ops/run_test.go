@@ -13,8 +13,8 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/ops"
 )
 
-// Every output the operation declares is mapped, none that it does not declare, and a credential
-// goes to a Secret alone.
+// The mapping must cover exactly the outputs the operation declares, and a credential may only go
+// to a Secret.
 func TestCheckOutputs(t *testing.T) {
 	op := orchestration.Operation{Steps: []orchestration.OpStep{
 		{Output: &orchestration.Output{Name: "kubeconfig", Type: orchestration.OutputCredential}},
@@ -38,8 +38,8 @@ func TestCheckOutputs(t *testing.T) {
 	}
 }
 
-// A refresh runs only an operation that still derives from the cluster's materials and whose
-// outputs are still mapped as the spec maps them.
+// A refresh only runs if the operation still derives from the cluster's materials and still has the
+// outputs that the spec maps.
 func TestRefreshable(t *testing.T) {
 	op := orchestration.Operation{DerivesFrom: []string{"ca"}, Steps: []orchestration.OpStep{
 		{Output: &orchestration.Output{Name: "kubeconfig", Type: orchestration.OutputCredential}}}}
@@ -56,7 +56,7 @@ func TestRefreshable(t *testing.T) {
 	}
 }
 
-// Versions convert between the SDK's and the API's without loss.
+// Versions convert between the SDK's type and the API's without loss.
 func TestVersionsConvert(t *testing.T) {
 	in := []operation.MaterialVersion{{Name: "ca", Issuer: "sha256:c07a9f1342be", Trust: []string{"sha256:5b1d0e2a9c41", "sha256:c07a9f1342be"}}}
 	if back := ops.SDKVersions(ops.APIVersions(in)); !reflect.DeepEqual(back, in) {
@@ -64,8 +64,8 @@ func TestVersionsConvert(t *testing.T) {
 	}
 }
 
-// An operation of a flavor the cluster's images do not carry is refused before anything runs; a
-// refresh of it is not refreshable.
+// An operation of a flavor that the cluster's images do not have is refused before anything runs. A
+// refresh of it returns NotRefreshable.
 func TestRunRefusesAnUnknownFlavor(t *testing.T) {
 	l := newLab(t)
 	job := ops.Job{Name: "op", UID: "uid-op", Spec: v1.OperationSpec{ClusterRef: v1.LocalRef{Name: "lab"},

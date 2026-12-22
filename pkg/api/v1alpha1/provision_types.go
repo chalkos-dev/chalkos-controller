@@ -9,69 +9,71 @@ import (
 )
 
 const (
-	// LabelProvision names the Provision whose graph made an object. The controller sets it on
-	// every object it applies for a Provision.
+	// LabelProvision is the label with the name of the Provision that an object was created for.
+	// The controller sets it on every object it applies for a Provision.
 	LabelProvision = "fleet.chalkos.dev/provision"
-	// AnnotationReplace, set by a user on a Machine a Provision made, asks the controller to
-	// replace the machine; the value is the reason, "true" when none is given.
+	// AnnotationReplace asks the controller to replace a machine. Users set it on a Machine that a
+	// Provision created. The value is the reason, or "true" if there is none.
 	AnnotationReplace = "fleet.chalkos.dev/replace"
-	// AnnotationReplaceRequested is AnnotationReplace as a class's graph renders it from its
-	// infrastructure's state; empty or absent is no request. A request that clears before its
-	// replacement member exists cancels the replacement; once that member exists, the
-	// replacement completes whether the request stands or not, since infrastructure such as a
-	// restarted VM may drop the signal it rendered the request from.
+	// AnnotationReplaceRequested is the same request as AnnotationReplace, but rendered by a
+	// class's graph from the state of its infrastructure. Empty or absent means no request.
+	//
+	// If the request disappears before the replacement member exists, the replacement is cancelled.
+	// After that it always completes, because infrastructure such as a restarted VM may lose the
+	// signal the request was rendered from.
 	AnnotationReplaceRequested = "fleet.chalkos.dev/replace-requested"
-	// AnnotationDisrupt, set by a user on an installed Machine, asks the controller to hold the
-	// node for an interruption in place; the value is the reason.
+	// AnnotationDisrupt asks the controller to prepare a node for an interruption after which the
+	// same node comes back. Users set it on an installed Machine. The value is the reason.
 	AnnotationDisrupt = "fleet.chalkos.dev/disrupt"
-	// AnnotationDisruptRequested is AnnotationDisrupt as a class's graph renders it.
+	// AnnotationDisruptRequested is the same request as AnnotationDisrupt, but rendered by a
+	// class's graph.
 	AnnotationDisruptRequested = "fleet.chalkos.dev/disrupt-requested"
 
-	// ConditionReplacement is a Machine's replacement: True while it is requested or runs.
+	// ConditionReplacement is True on a Machine while its replacement is requested or in progress.
 	ConditionReplacement = "Replacement"
-	// ConditionDisruption is a Machine's disruption handshake with its infrastructure.
+	// ConditionDisruption is the handshake between a Machine and its infrastructure about an
+	// interruption.
 	ConditionDisruption = "Disruption"
-	// ConditionJoined is whether the node joined its flavor's cluster.
+	// ConditionJoined tells whether the node has joined its flavor's cluster.
 	ConditionJoined = "Joined"
 
-	// ConditionPermitted is whether the controller may make and read every object a
-	// ProvisionClass names.
+	// ConditionPermitted tells whether the controller has permission to create and read every
+	// object in a ProvisionClass.
 	ConditionPermitted = "Permitted"
 )
 
 // Reasons of a Machine's Replacement condition.
 const (
-	// ReplacementRequested: a request stands, and the replacement has not started, because
-	// another member of the pool is being replaced or the Provision is paused.
+	// ReplacementRequested: a replacement is requested but has not started, because another member
+	// of the pool is being replaced or the Provision is paused.
 	ReplacementRequested = "Requested"
-	// ReplacementSurging: the replacement member joins.
+	// ReplacementSurging: the replacement member has been created and is joining.
 	ReplacementSurging = "Surging"
-	// ReplacementRemoving: the replacement joined; the member is removed.
+	// ReplacementRemoving: the replacement has joined, and the old member is being removed.
 	ReplacementRemoving = "Removing"
-	// ReplacementNotProvisioned: a replace request on a Machine no Provision made; nothing
-	// happens.
+	// ReplacementNotProvisioned: the request is ignored, because no Provision created the Machine.
 	ReplacementNotProvisioned = "NotProvisioned"
 )
 
-// ProvisionClassSpec is a ProvisionClass's spec: the values a Provision may set and the resource
-// graph the controller renders for each Provision.
+// ProvisionClassSpec defines the values a Provision may set and the resource graph the controller
+// renders for each Provision.
 type ProvisionClassSpec struct {
-	// Schema are the values a Provision may set, in KRO's SimpleSchema: a field name to a type and
-	// its markers, such as "integer | default=2 minimum=1", or to an object of such fields. The key
-	// chalkos is reserved: under schema.spec.chalkos the graph reads what the controller passes
-	// down, the cluster, the pool and the members.
+	// Schema defines the values a Provision may set, in KRO's SimpleSchema. It maps a field name to
+	// a type with markers, such as "integer | default=2 minimum=1", or to an object of such fields.
+	// The key chalkos is reserved: the controller passes the cluster, the pool and the members to
+	// the graph under schema.spec.chalkos.
 	// +kubebuilder:validation:Type=object
 	// +kubebuilder:pruning:PreserveUnknownFields
 	// +optional
 	Schema *apiextensionsv1.JSON `json:"schema,omitempty"`
-	// Types are custom SimpleSchema types the schema names, such as
-	// {"Port": {"name": "string", "port": "integer"}}. Names starting with chalkos are reserved.
+	// Types defines custom SimpleSchema types for use in the schema, such as {"Port": {"name":
+	// "string", "port": "integer"}}. Names starting with chalkos are reserved.
 	// +kubebuilder:validation:Type=object
 	// +kubebuilder:pruning:PreserveUnknownFields
 	// +optional
 	Types *apiextensionsv1.JSON `json:"types,omitempty"`
-	// Resources are the graph: the objects the class makes, as templates with ${} CEL
-	// expressions, and the objects it reads, as externalRefs. Every object is in the
+	// Resources is the graph. It has the objects the class creates, as templates with ${} CEL
+	// expressions, and the objects it only reads, as externalRefs. All objects are in the
 	// Provision's namespace.
 	// +kubebuilder:validation:MinItems=1
 	// +listType=map
@@ -83,36 +85,37 @@ type ProvisionClassSpec struct {
 // +kubebuilder:validation:XValidation:rule="has(self.template) != has(self.externalRef)",message="a resource has exactly one of template and externalRef"
 // +kubebuilder:validation:XValidation:rule="!has(self.externalRef) || !has(self.forEach)",message="an externalRef takes no forEach"
 type ProvisionResource struct {
-	// ID names the resource in the graph's expressions, as ${vms.status}.
+	// ID is the resource's name in the graph's expressions, for example vms in ${vms.status}.
 	// +kubebuilder:validation:Pattern=`^[a-z][a-zA-Z0-9]*$`
 	ID string `json:"id"`
-	// Template is an object the class makes. It names no namespace: the controller puts it in
-	// the Provision's.
+	// Template is an object the class creates. It must not set a namespace, because the controller
+	// creates it in the Provision's namespace.
 	// +kubebuilder:validation:Type=object
 	// +kubebuilder:pruning:PreserveUnknownFields
 	// +optional
 	Template *apiextensionsv1.JSON `json:"template,omitempty"`
-	// ExternalRef reads objects the class does not make, in the Provision's namespace.
+	// ExternalRef reads objects in the Provision's namespace that the class does not create.
 	// +optional
 	ExternalRef *ExternalRef `json:"externalRef,omitempty"`
-	// ReadyWhen are CEL expressions, each ${…}, that must all be true before the resources that
-	// read this one are rendered.
+	// ReadyWhen is a list of CEL expressions, each written as ${…}. Resources that read this one
+	// are only rendered once all of them are true.
 	// +optional
 	ReadyWhen []string `json:"readyWhen,omitempty"`
-	// IncludeWhen are CEL expressions, each ${…}, that must all be true for the resource to be
-	// made; a resource that stops being included is removed.
+	// IncludeWhen is a list of CEL expressions, each written as ${…}. The resource is only
+	// created if all of them are true, and it is removed when that changes.
 	// +optional
 	IncludeWhen []string `json:"includeWhen,omitempty"`
-	// ForEach makes one object per element: each entry binds one variable to a ${…} expression
-	// of a list, and several entries make their cartesian product.
+	// ForEach creates one object per element of a list. Each entry binds one variable to a ${…}
+	// expression that returns a list. Several entries are combined into their cartesian product.
 	// +kubebuilder:validation:items:MinProperties=1
 	// +kubebuilder:validation:items:MaxProperties=1
 	// +optional
 	ForEach []map[string]string `json:"forEach,omitempty"`
 }
 
-// ExternalRef reads objects a graph does not make, in the Provision's namespace: one by its name,
-// or every object a label selector matches, which the graph reads as a list.
+// ExternalRef reads objects in the Provision's namespace that the graph does not create. It refers
+// to one object by name, or to all objects that match a label selector. The graph sees the latter
+// as a list.
 // +kubebuilder:validation:XValidation:rule="has(self.metadata.name) != has(self.metadata.selector)",message="an externalRef names exactly one of metadata.name and metadata.selector"
 type ExternalRef struct {
 	// APIVersion of the objects, such as v1.
@@ -125,7 +128,7 @@ type ExternalRef struct {
 	Metadata ExternalRefMetadata `json:"metadata"`
 }
 
-// ExternalRefMetadata names an object or selects objects. Its values may hold ${} expressions.
+// ExternalRefMetadata selects objects by name or by label. Its values may contain ${} expressions.
 type ExternalRefMetadata struct {
 	// Name of the object.
 	// +optional
@@ -137,24 +140,25 @@ type ExternalRefMetadata struct {
 
 // ProvisionClassStatus is a ProvisionClass's status.
 type ProvisionClassStatus struct {
-	// ObservedGeneration is the generation of the spec the status describes.
+	// ObservedGeneration is the generation of the spec that this status belongs to.
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
-	// Outputs are the kinds of fleet.chalkos.dev the graph makes, such as Machine and Endpoint,
-	// in name order.
+	// Outputs lists the fleet.chalkos.dev kinds the graph creates, such as Machine and Endpoint,
+	// sorted by name.
 	// +optional
 	Outputs []string `json:"outputs,omitempty"`
-	// Conditions are Ready, whether the graph compiles and keeps the controller's rules, and
-	// Permitted, whether the controller may make and read every object it names.
+	// Conditions has two entries. Ready tells whether the graph compiles and follows the
+	// controller's rules. Permitted tells whether the controller has permission to create and read
+	// every object in it.
 	// +listType=map
 	// +listMapKey=type
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
 
-// ProvisionClass says how something is provisioned: the values a Provision may set, with
-// defaults, and a resource graph in KRO's format that makes the infrastructure and the Machines
-// and Endpoints that stand for it. A platform admin writes it.
+// ProvisionClass describes how something is provisioned. It defines the values a Provision may set,
+// with defaults, and a resource graph in KRO's format. The graph creates the infrastructure and the
+// Machines and Endpoints that represent it. ProvisionClasses are written by a platform admin.
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
@@ -190,19 +194,20 @@ type ProvisionSpec struct {
 	// ClassRef names the ProvisionClass.
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="classRef is immutable"
 	ClassRef fleetv1.LocalRef `json:"classRef"`
-	// PoolRef names the MachinePool the Machines join; it gives the cluster too.
+	// PoolRef names the MachinePool the Machines join. The pool also determines the cluster.
 	// +optional
 	PoolRef *fleetv1.LocalRef `json:"poolRef,omitempty"`
-	// ClusterRef names the Cluster of a Provision whose class makes no Machines, such as a load
-	// balancer's.
+	// ClusterRef names the Cluster of a Provision whose class creates no Machines, such as a load
+	// balancer.
 	// +optional
 	ClusterRef *fleetv1.LocalRef `json:"clusterRef,omitempty"`
-	// Replicas is how many members the Provision keeps; kubectl scale sets it. A Provision of a
-	// pool needs it, and one of a cluster has none.
+	// Replicas is the number of members the Provision keeps. kubectl scale sets it. It is required
+	// with a poolRef and not allowed with a clusterRef.
 	// +kubebuilder:validation:Minimum=0
 	// +optional
 	Replicas *int32 `json:"replicas,omitempty"`
-	// Values are the class's values for this Provision; the class's defaults fill in the rest.
+	// Values sets the class's values for this Provision. Values that are left out use the class's
+	// defaults.
 	// +kubebuilder:validation:Type=object
 	// +kubebuilder:pruning:PreserveUnknownFields
 	// +optional
@@ -212,7 +217,7 @@ type ProvisionSpec struct {
 	Paused bool `json:"paused,omitempty"`
 }
 
-// MemberState is where a member of a Provision is.
+// MemberState is the state of a member of a Provision.
 // +kubebuilder:validation:Enum=Pending;Joining;Running;Removing
 type MemberState string
 
@@ -220,83 +225,87 @@ type MemberState string
 const (
 	// MemberPending: its Machine does not exist yet.
 	MemberPending MemberState = "Pending"
-	// MemberJoining: its Machine exists and does not run yet.
+	// MemberJoining: its Machine exists but is not running yet.
 	MemberJoining MemberState = "Joining"
 	// MemberRunning: its Machine's phase is Running.
 	MemberRunning MemberState = "Running"
-	// MemberRemoving: the member left the graph; its Machine is removed, then its other objects.
+	// MemberRemoving: the member is not in the graph any more. Its Machine is removed first, then
+	// its other objects.
 	MemberRemoving MemberState = "Removing"
 )
 
-// ProvisionMember is a member of a Provision: a machine name the class's graph renders.
+// ProvisionMember is a member of a Provision. The class's graph renders one Machine for it.
 type ProvisionMember struct {
-	// Name is the member's name, which its Machine takes. It is never reused.
+	// Name is the name of the member and of its Machine. It is never reused.
 	Name string `json:"name"`
-	// State is where the member is.
+	// State is the current state of the member.
 	State MemberState `json:"state"`
-	// Replaces names the member this one replaces, which is removed once this one joined.
+	// Replaces is the name of the member that this one replaces. The old member is removed once
+	// this one has joined.
 	// +optional
 	Replaces string `json:"replaces,omitempty"`
-	// ReplaceReason is why the member is replaced. The controller records it once the member's
-	// replacement surges, or when the class renders another address for its installed node; from
-	// then on the replacement goes on, whether the request stands or not.
+	// ReplaceReason is why the member is replaced. The controller sets it when it adds the
+	// replacement member, or when the class renders a different address for an installed node. From
+	// then on the replacement completes even if the request is withdrawn.
 	// +optional
 	ReplaceReason string `json:"replaceReason,omitempty"`
 }
 
-// ProvisionObject is an object the Provision's graph made, as the controller last applied it.
+// ProvisionObject is an object created by the Provision's graph, as the controller last applied it.
 type ProvisionObject struct {
-	// APIVersion is the version the controller last applied the object through. The object's
-	// group, kind and name identify it: a class that moves it to another served version of its
-	// kind names the same object.
+	// APIVersion is the version through which the controller last applied the object. It does not
+	// identify the object, only group, kind and name do. A class can therefore switch to another
+	// served version of the kind and keep the object.
 	APIVersion string `json:"apiVersion"`
 	// Kind of the object.
 	Kind string `json:"kind"`
 	// Name of the object, in the Provision's namespace.
 	Name string `json:"name"`
-	// UID is the object's uid, as the API server returned it when the controller applied the
-	// object. The controller applies and deletes only the object of this uid; an object of the
-	// name with another uid replaced the Provision's, and the controller leaves it alone.
+	// UID is the object's uid from when the controller applied it. The controller only applies and
+	// deletes the object with this uid. If an object with the same name has another uid, it
+	// replaced the Provision's object and the controller does not touch it.
 	// +optional
 	UID types.UID `json:"uid,omitempty"`
 	// Node is the id of the class resource that rendered the object.
 	Node string `json:"node"`
-	// Wave is the resource's layer in the graph; removal goes from the highest wave down.
+	// Wave is the resource's layer in the graph. Objects are removed from the highest wave to the
+	// lowest.
 	Wave int32 `json:"wave"`
 	// Hash is the SHA-256 of the object as the controller last applied it.
 	// +optional
 	Hash string `json:"hash,omitempty"`
-	// Generation is the object's generation after the controller applied it; another one means
-	// someone changed it, and the controller applies it again.
+	// Generation is the object's generation after the controller applied it. If the object has
+	// another one, someone changed it and the controller applies it again.
 	// +optional
 	Generation int64 `json:"generation,omitempty"`
-	// Removing is set once the object left the graph and the controller removes it.
+	// Removing is set when the object is not in the graph any more and the controller is removing
+	// it.
 	// +optional
 	Removing bool `json:"removing,omitempty"`
 }
 
 // ProvisionStatus is a Provision's status.
 type ProvisionStatus struct {
-	// ObservedGeneration is the generation of the spec the status describes.
+	// ObservedGeneration is the generation of the spec that this status belongs to.
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
-	// Replicas is how many members are not being removed; kubectl scale reads it.
+	// Replicas is the number of members, without those being removed. kubectl scale reads it.
 	// +optional
 	Replicas int32 `json:"replicas,omitempty"`
-	// ReadyReplicas is how many members are Running.
+	// ReadyReplicas is the number of members in the state Running.
 	// +optional
 	ReadyReplicas int32 `json:"readyReplicas,omitempty"`
-	// Members are the Provision's members, oldest first.
+	// Members lists the Provision's members, oldest first.
 	// +listType=map
 	// +listMapKey=name
 	// +optional
 	Members []ProvisionMember `json:"members,omitempty"`
-	// Inventory are the objects the graph made, which removal and deletion work from without
-	// evaluating the graph.
+	// Inventory lists the objects created by the graph. The controller uses it to remove objects
+	// without evaluating the graph.
 	// +optional
 	Inventory []ProvisionObject `json:"inventory,omitempty"`
-	// Pending are the class resources the last evaluation could not render yet, because a value
-	// they read is not there yet; their objects stay as they are.
+	// Pending lists the class resources that could not be rendered in the last evaluation, because
+	// a value they read is not available yet. Their existing objects are not changed.
 	// +optional
 	Pending []string `json:"pending,omitempty"`
 	// Conditions are the Provision's conditions, such as Ready.
@@ -306,8 +315,8 @@ type ProvisionStatus struct {
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
 
-// Provision asks a ProvisionClass for something: members of a MachinePool, as virtual
-// machines, or objects of a Cluster, as a load balancer and its Endpoint.
+// Provision uses a ProvisionClass to create something: members of a MachinePool, for example
+// virtual machines, or objects for a Cluster, for example a load balancer and its Endpoint.
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

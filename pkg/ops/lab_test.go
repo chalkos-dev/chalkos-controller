@@ -17,16 +17,17 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/ops"
 )
 
-// lab is an Env over the nodes n1 and n2 of the cluster lab, with the store in memory.
+// lab is an Env for the nodes n1 and n2 of the cluster lab. Its store is in memory.
 type lab struct {
 	env   *ops.Env
 	nodes *rotationtest.Cluster
 	store *rotationtest.Store
-	// writes counts the store's writes through env.Update.
+	// writes counts the writes to the store through env.Update.
 	writes int
 }
 
-// nodes are rotationtest's nodes as flavor.Nodes, reached with the store's secrets as they are.
+// nodes adapts rotationtest's nodes to flavor.Nodes. They are reached with the current secrets in
+// the store.
 type nodes struct {
 	l *lab
 	c flavor.Cluster
@@ -50,8 +51,8 @@ func newLab(t *testing.T) *lab {
 	l.env = &ops.Env{Cluster: dc, Nodes: nodes{l, dc}, Call: l.nodes.Call, Store: &engine.MemoryStore{},
 		Secrets: &s, SecretsName: "lab-secrets", Rotations: l.store, Executor: "controller/test/op",
 		Poll: time.Second, Timeout: time.Minute}
-	// Update writes into the rotation store, so a rotation's Steps and the job's other writes see
-	// one store.
+	// Update writes to the rotation store, so the Steps of a rotation and the job's other writes
+	// use the same store.
 	l.env.Update = func(ctx context.Context, change func(*clustersecrets.Secrets) (bool, error)) (clustersecrets.Secrets, error) {
 		s, version, err := l.store.Load(ctx)
 		if err != nil {
@@ -67,7 +68,8 @@ func newLab(t *testing.T) *lab {
 	return l
 }
 
-// execute runs the job with the store as it is now, as the controller reads it for each job.
+// execute runs the job with the current content of the store. The controller also reads the store
+// for each job.
 func (l *lab) execute(ctx context.Context, job ops.Job) (ops.Outcome, error) {
 	s := l.store.Secrets()
 	l.env.Secrets = &s

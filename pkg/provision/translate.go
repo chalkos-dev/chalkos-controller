@@ -1,6 +1,6 @@
-// Package provision evaluates a ProvisionClass's graph for a Provision with KRO's engine and
-// applies the result: the members a Provision keeps, the objects its graph renders, and their
-// removal in order. Every KRO import of the controller sits in this package.
+// Package provision evaluates the graph of a ProvisionClass for a Provision with KRO's engine and
+// applies the result. It decides which members a Provision has, applies the rendered objects and
+// removes old ones in order. All of the controller's KRO imports are in this package.
 package provision
 
 import (
@@ -18,23 +18,23 @@ import (
 	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
 )
 
-// reserved is the key of schema.spec under which the controller passes down what a class reads
-// about its Provision.
+// reserved is the key in schema.spec where the controller passes a class the data about its
+// Provision.
 const reserved = "chalkos"
 
-// chalkosSchema is the SimpleSchema of schema.spec.chalkos, which every class's schema gets.
+// chalkosSchema is the SimpleSchema of schema.spec.chalkos. It is added to every class's schema.
 var chalkosSchema = map[string]any{
 	"cluster": "string",
 	"pool":    "string",
 	"members": "[]chalkosMember",
 }
 
-// chalkosTypes are the custom types chalkosSchema names.
+// chalkosTypes are the custom types used in chalkosSchema.
 var chalkosTypes = map[string]any{
 	"chalkosMember": map[string]any{"name": "string"},
 }
 
-// decodeObject decodes j, a JSON object or nil, with numbers as int64 or float64.
+// decodeObject decodes j, which is a JSON object or nil. Numbers become int64 or float64.
 func decodeObject(j *apiextensionsv1.JSON) (map[string]any, error) {
 	m := map[string]any{}
 	if j == nil || len(j.Raw) == 0 {
@@ -46,13 +46,14 @@ func decodeObject(j *apiextensionsv1.JSON) (map[string]any, error) {
 	return m, nil
 }
 
-// rawJSON is v as a RawExtension; v holds JSON values alone.
+// rawJSON converts v, which may only contain JSON values, to a RawExtension.
 func rawJSON(v any) runtime.RawExtension {
 	raw, _ := json.Marshal(v)
 	return runtime.RawExtension{Raw: raw}
 }
 
-// classSchema is the class's schema and types as written, refused when they use reserved names.
+// classSchema returns the class's schema and types as written. It returns an error if they use
+// reserved names.
 func classSchema(class *api.ProvisionClass) (spec, types map[string]any, err error) {
 	if spec, err = decodeObject(class.Spec.Schema); err != nil {
 		return nil, nil, fmt.Errorf("schema: %w", err)
@@ -71,8 +72,8 @@ func classSchema(class *api.ProvisionClass) (spec, types map[string]any, err err
 	return spec, types, nil
 }
 
-// toRGD translates the class into a ResourceGraphDefinition that only lives in memory: the
-// schema with chalkos added, and the resources as written. KRO never makes a CRD of it.
+// toRGD converts the class to a ResourceGraphDefinition, with chalkos added to the schema. It only
+// exists in memory, and KRO never creates a CRD from it.
 func toRGD(class *api.ProvisionClass) (*krov1.ResourceGraphDefinition, error) {
 	spec, types, err := classSchema(class)
 	if err != nil {

@@ -13,7 +13,7 @@ import (
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 )
 
-// classOf is a class of the name whose resources are externalRefs of the refs.
+// classOf returns a class with these externalRefs as its resources.
 func classOf(name string, refs ...api.ExternalRef) api.ProvisionClass {
 	c := api.ProvisionClass{ObjectMeta: metav1.ObjectMeta{Name: name}}
 	for _, r := range refs {
@@ -42,9 +42,9 @@ func requests(ns string, names ...string) []reconcile.Request {
 	return out
 }
 
-// refTargets maps a changed object to the Provisions of its namespace whose class reads its kind:
-// a fixed name must match, a selector without ${} must match its labels, anything else enqueues
-// every Provision of the class.
+// refTargets maps a changed object to the Provisions in its namespace whose class reads its kind. A
+// fixed name or a selector without ${} must match. In all other cases, every Provision of the class
+// is evaluated.
 func TestRefTargets(t *testing.T) {
 	pods := schema.GroupVersionKind{Version: "v1", Kind: "Pod"}
 	classes := []api.ProvisionClass{
@@ -77,7 +77,7 @@ func TestRefTargets(t *testing.T) {
 	}
 }
 
-// refKinds are the kinds of a class's externalRefs, each once.
+// refKinds returns each kind of a class's externalRefs only once.
 func TestRefKinds(t *testing.T) {
 	c := classOf("c", podRef(api.ExternalRefMetadata{Name: "a"}), podRef(api.ExternalRefMetadata{Name: "b"}),
 		api.ExternalRef{APIVersion: "kubevirt.io/v1", Kind: "VirtualMachineInstance"})

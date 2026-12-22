@@ -16,21 +16,21 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/controllers"
 )
 
-// poolOf is the pool p of the namespace ns, listing n1 at 10.0.0.1.
+// poolOf returns the pool p in the namespace ns, which lists n1 at 10.0.0.1.
 func poolOf() *v1.MachinePool {
 	p := pool("p", map[string]v1.MachineSettings{"n1": {Address: "10.0.0.1"}})
 	p.Namespace, p.UID, p.Generation = "ns", "pool-uid", 1
 	return p
 }
 
-// standalone is a Machine n1 of the namespace ns that no pool owns.
+// standalone returns a Machine n1 in the namespace ns that no pool owns.
 func standalone() *v1.Machine {
 	m := machineOf("n1", "other", v1.MachineSettings{Address: "10.0.0.9"})
 	m.Namespace, m.Labels = "ns", map[string]string{v1.LabelCluster: "c", "hand": "yes"}
 	return m
 }
 
-// ownedBy is a Machine n1 of the namespace ns as the pool p created it, at the address addr.
+// ownedBy returns the Machine n1 as the pool p would have created it, with the address addr.
 func ownedBy(p *v1.MachinePool, addr string) *v1.Machine {
 	m := machineOf("n1", p.Name, v1.MachineSettings{Address: addr})
 	m.Namespace, m.Labels = "ns", map[string]string{v1.LabelCluster: "c"}
@@ -38,7 +38,7 @@ func ownedBy(p *v1.MachinePool, addr string) *v1.Machine {
 	return m
 }
 
-// afterList runs between, once, after the first list of Machines.
+// afterList runs between once, right after the first list of Machines.
 func afterList(between func(ctx context.Context, c client.WithWatch) error) *interceptor.Funcs {
 	done := false
 	return &interceptor.Funcs{List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
@@ -59,7 +59,7 @@ func reconcilePool(t *testing.T, c client.Client) error {
 	return err
 }
 
-// unchanged fails t unless the Machine n1 is the standalone Machine as it was created.
+// unchanged fails t if the standalone Machine n1 was changed.
 func unchanged(t *testing.T, c client.Client) {
 	t.Helper()
 	var m v1.Machine
@@ -72,7 +72,7 @@ func unchanged(t *testing.T, c client.Client) {
 	}
 }
 
-// poolConflict fails t unless the pool p reports the Machine n1 as one it does not own.
+// poolConflict fails t unless the pool p reports that it does not own the Machine n1.
 func poolConflict(t *testing.T, c client.Client) {
 	t.Helper()
 	var p v1.MachinePool
@@ -85,8 +85,8 @@ func poolConflict(t *testing.T, c client.Client) {
 	}
 }
 
-// TestAPoolDoesNotAdoptAMachineCreatedAfterItsList leaves alone a Machine of a name the pool lists
-// that was created after the pool's list of Machines, and reports the conflict.
+// TestAPoolDoesNotAdoptAMachineCreatedAfterItsList: a Machine with a listed name that appears after
+// the pool read its Machines is reported as a conflict and not changed.
 func TestAPoolDoesNotAdoptAMachineCreatedAfterItsList(t *testing.T) {
 	c := fakeClient(t, afterList(func(ctx context.Context, c client.WithWatch) error {
 		return c.Create(ctx, standalone())
@@ -98,8 +98,9 @@ func TestAPoolDoesNotAdoptAMachineCreatedAfterItsList(t *testing.T) {
 	poolConflict(t, c)
 }
 
-// TestAPoolDoesNotReplaceAMachineCreatedAgain does not write over a Machine created under the name
-// of one the pool owned after the pool's list of Machines, and reports the conflict once it reads it.
+// TestAPoolDoesNotReplaceAMachineCreatedAgain: after the pool listed its Machines, one of them is
+// deleted and someone else creates another with the same name. The pool must not overwrite it, and
+// reports the conflict once it reads it.
 func TestAPoolDoesNotReplaceAMachineCreatedAgain(t *testing.T) {
 	p := poolOf()
 	c := fakeClient(t, afterList(func(ctx context.Context, c client.WithWatch) error {
@@ -119,8 +120,8 @@ func TestAPoolDoesNotReplaceAMachineCreatedAgain(t *testing.T) {
 	poolConflict(t, c)
 }
 
-// TestAPoolUpdatesItsMachine writes the pool's entry into the Machine it owns, as the previous
-// release created it too, and keeps what others added to the Machine.
+// TestAPoolUpdatesItsMachine: the pool updates a Machine it owns, including one created by the
+// previous release, and keeps what others have added to it.
 func TestAPoolUpdatesItsMachine(t *testing.T) {
 	p := poolOf()
 	m := ownedBy(p, "10.0.0.2")

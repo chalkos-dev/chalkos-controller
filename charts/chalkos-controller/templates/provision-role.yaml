@@ -1,5 +1,5 @@
-# What ProvisionClasses make and read. The controller's ServiceAccount gets every rule of a
-# ClusterRole labelled fleet.chalkos.dev/aggregate-to-controller=true.
+# Permissions for the objects that ProvisionClasses create and read. The controller's ServiceAccount
+# gets the rules of every ClusterRole labelled fleet.chalkos.dev/aggregate-to-controller=true.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:

@@ -15,11 +15,11 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/node/nodetest"
 )
 
-// TestAClusterReadsItsImageFromTheClusterRegistry has a Cluster whose image is reachable only
-// through a TLS mirror that serves a certificate of the Cluster's CA and reads for a client
-// certificate of it, as the chalkos-k8s cluster registry does. The Cluster names the image by its
-// canonical reference in registry.invalid, which does not resolve. Its Machine carries the image's
-// root hash, and the mirror saw the controller's admin certificate.
+// TestAClusterReadsItsImageFromTheClusterRegistry: the image is only available from a TLS mirror,
+// like the chalkos-k8s cluster registry. The mirror has a certificate of the cluster CA and
+// requires a client certificate from it. The registry in the image reference, registry.invalid,
+// does not exist. The Machine must still get the image's root hash, and the mirror must have seen
+// the controller's admin certificate.
 func TestAClusterReadsItsImageFromTheClusterRegistry(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
@@ -37,8 +37,8 @@ kind: Registry
 metadata: {name: cluster-registry}
 spec: {host: "%[1]s", ca: cluster, clientCertificate: cluster}
 `, mirror)
-	// A node that runs a config, so its Machine compares images; the cluster is paused, so no run
-	// upgrades it.
+	// The node must run a config, or its Machine would not compare images. The cluster is paused so
+	// that no run upgrades the node.
 	n := nodetest.Running(t, secrets, "n1", "sha256:running")
 	create(t, ns,
 		storeSecret(t, "site-secrets", secrets),
@@ -65,10 +65,10 @@ spec: {host: "%[1]s", ca: cluster, clientCertificate: cluster}
 	}
 }
 
-// TestAClusterPinsATagThroughTheClusterRegistry has a Cluster that names its image by a tag that
-// only a TLS mirror serves, which reads for a client certificate of the Cluster's CA. The
-// registry the tag names does not resolve, so the tag resolves through the node's Mirror and
-// Registry documents alone, and status.images pins the digest the mirror gives.
+// TestAClusterPinsATagThroughTheClusterRegistry: the image's tag resolves through the node's Mirror
+// and Registry documents. The registry in the tag does not exist; only a TLS mirror that asks for a
+// client certificate of the cluster's CA serves the image. status.images must pin the digest from
+// the mirror.
 func TestAClusterPinsATagThroughTheClusterRegistry(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")

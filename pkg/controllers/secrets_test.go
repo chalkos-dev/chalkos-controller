@@ -26,7 +26,7 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/node/nodetest"
 )
 
-// storeSecret is a Secret of the name that holds s as a secrets store.
+// storeSecret returns a Secret called name with s as its secrets store.
 func storeSecret(t *testing.T, name string, s clustersecrets.Secrets) *corev1.Secret {
 	t.Helper()
 	data, err := s.Encode()
@@ -36,13 +36,13 @@ func storeSecret(t *testing.T, name string, s clustersecrets.Secrets) *corev1.Se
 	return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name}, Data: map[string][]byte{kube.StoreKey: data}}
 }
 
-// withStore is c with its secrets in the Secret of the name.
+// withStore makes c use the Secret name as its secrets store.
 func withStore(c *v1.Cluster, name string) *v1.Cluster {
 	c.Spec.Secrets = &v1.SecretsSource{SecretRef: &v1.LocalRef{Name: name}}
 	return c
 }
 
-// clusterCondition checks a condition of the Cluster of ns.
+// clusterCondition checks a condition of the Cluster name in ns.
 func clusterCondition(t *testing.T, ns, name, typ string, status metav1.ConditionStatus, reason string) error {
 	var c v1.Cluster
 	if err := get(t, ns, name, &c); err != nil {
@@ -60,7 +60,7 @@ func secretsReady(t *testing.T, ns string, status metav1.ConditionStatus, reason
 	return func() error { return clusterCondition(t, ns, "c", controllers.ConditionSecretsReady, status, reason) }
 }
 
-// readStore reads the secrets file of the Secret of ns.
+// readStore reads the secrets file from the Secret name in ns.
 func readStore(t *testing.T, ns, name string) (*corev1.Secret, clustersecrets.Secrets, error) {
 	var s corev1.Secret
 	if err := get(t, ns, name, &s); err != nil {
@@ -70,8 +70,8 @@ func readStore(t *testing.T, ns, name string) (*corev1.Secret, clustersecrets.Se
 	return &s, secrets, err
 }
 
-// managedStore checks the store the controller created for the Cluster of ns: its cluster, its
-// type and label, and that nothing owns it. It returns the secrets.
+// managedStore checks the store that the controller created for the Cluster: the cluster in it, its
+// type and label, and that it has no owner. It returns the secrets.
 func managedStore(t *testing.T, ns, cluster string) (clustersecrets.Secrets, error) {
 	s, secrets, err := readStore(t, ns, cluster+"-secrets")
 	if err != nil {
@@ -86,7 +86,7 @@ func managedStore(t *testing.T, ns, cluster string) (clustersecrets.Secrets, err
 	return secrets, nil
 }
 
-// trusted checks that the Cluster of ns reports the trust its secrets s record.
+// trusted checks that the Cluster's status shows the trust recorded in s.
 func trusted(t *testing.T, ns, cluster string, s clustersecrets.Secrets) error {
 	var c v1.Cluster
 	if err := get(t, ns, cluster, &c); err != nil {
@@ -102,7 +102,7 @@ func trusted(t *testing.T, ns, cluster string, s clustersecrets.Secrets) error {
 	return nil
 }
 
-// event checks that the object of ns has an event of the reason.
+// event checks that the object regarding in ns has an event with the reason.
 func event(t *testing.T, ns, regarding, reason string) error {
 	var list eventsv1.EventList
 	if err := k8sClient.List(t.Context(), &list, client.InNamespace(ns)); err != nil {
@@ -116,7 +116,7 @@ func event(t *testing.T, ns, regarding, reason string) error {
 	return fmt.Errorf("no event %s of %s", reason, regarding)
 }
 
-// eventNote checks that an Event of the reason regarding the object says note.
+// eventNote checks that the object regarding in ns has an event with the reason and the note.
 func eventNote(t *testing.T, ns, regarding, reason, note string) error {
 	var list eventsv1.EventList
 	if err := k8sClient.List(t.Context(), &list, client.InNamespace(ns)); err != nil {
@@ -134,12 +134,13 @@ func eventNote(t *testing.T, ns, regarding, reason, note string) error {
 	return fmt.Errorf("no event %s of %s saying %q; got %q", reason, regarding, note, notes)
 }
 
-// TestManagedSecretsStore creates <cluster>-secrets with a new cluster CA for each Cluster of the
-// namespace, though the image of its pool cannot be read, and reports the trust it records.
+// TestManagedSecretsStore: each Cluster in the namespace gets a store <cluster>-secrets with a new
+// cluster CA, even if its pool's image cannot be read. The Cluster's status shows the trust from
+// the store.
 func TestManagedSecretsStore(t *testing.T) {
 	ns := namespace(t)
 	c := clusterObj("c")
-	// Nothing listens on port 1, so the image's declarations are not read.
+	// Nothing listens on port 1, so the image's declarations cannot be read.
 	c.Spec.Images["img"] = v1.Image{Source: v1.ImageSource{OCI: "127.0.0.1:1/img:v1"}}
 	create(t, ns, c, clusterObj("d"), machineConfig("a", secretDoc("a")), machineConfig("c", secretDoc("c")), pool("p", nil))
 	eventually(t, func() error {
@@ -158,7 +159,7 @@ func TestManagedSecretsStore(t *testing.T) {
 		if err := secretsReady(t, ns, metav1.ConditionFalse, controllers.ReasonImagesUnread)(); err != nil {
 			return err
 		}
-		// d has no pool, so no image says what it declares.
+		// d has no pool, so there is no image with declarations.
 		return clusterCondition(t, ns, "d", controllers.ConditionSecretsReady, metav1.ConditionTrue, controllers.ReasonSecretsSynced)
 	})
 	_, sc, err := readStore(t, ns, "c-secrets")
@@ -174,8 +175,8 @@ func TestManagedSecretsStore(t *testing.T) {
 	}
 }
 
-// image pushes an unflavored image to the registry that declares the random materials, and
-// returns its reference.
+// image pushes an unflavored image to the registry that declares random materials with these names,
+// and returns its reference.
 func image(t *testing.T, registry, tag string, names ...string) string {
 	t.Helper()
 	d := materials.Declarations{APIVersion: materials.APIVersion, Materials: map[string]materials.Material{}}
@@ -192,9 +193,9 @@ func image(t *testing.T, registry, tag string, names ...string) string {
 	return ocitest.Push(t, ocitest.Image(t, h, c), registry+"/img:"+tag)
 }
 
-// TestSecretsStoreFollowsTheImages generates the materials the cluster's image declares, and
-// once the image declares others, generates those and marks the first orphaned, keeping them. The
-// image is read as the node n1 reads it, whose Registry lets the registry serve plain HTTP.
+// TestSecretsStoreFollowsTheImages: the store gets the materials that the cluster's image declares.
+// When the image declares others, those are generated, and the first ones are kept but marked as
+// orphaned. The image is read like n1 would, whose Registry document allows plain HTTP.
 func TestSecretsStoreFollowsTheImages(t *testing.T) {
 	registry := ocitest.Registry(t)
 	ns := namespace(t)
@@ -236,8 +237,8 @@ func TestSecretsStoreFollowsTheImages(t *testing.T) {
 	noLeak(t, ns, secrets)
 }
 
-// noLeak fails the test when a condition of the Cluster c of ns or an event of ns holds PEM or a
-// secret value of the store s.
+// noLeak fails the test if a condition of the Cluster c or an event in ns contains PEM or a secret
+// value from s.
 func noLeak(t *testing.T, ns string, s clustersecrets.Secrets) {
 	t.Helper()
 	values := [][]byte{s.RecoverySecret, []byte(s.CA.Current.Key), []byte(s.NodeIssuer.Current.Key)}
@@ -276,8 +277,8 @@ func noLeak(t *testing.T, ns string, s clustersecrets.Secrets) {
 	}
 }
 
-// TestReferencedSecretsStore waits for the Secret spec.secrets.secretRef names, creates none of
-// its own, and reads the cluster's trust from it once it exists.
+// TestReferencedSecretsStore: the controller waits for the Secret in spec.secrets.secretRef and
+// creates none itself. Once the Secret exists, the cluster's trust is read from it.
 func TestReferencedSecretsStore(t *testing.T) {
 	ns := namespace(t)
 	create(t, ns, withStore(clusterObj("c"), "site-secrets"), machineConfig("a", secretDoc("a")))
@@ -295,8 +296,9 @@ func TestReferencedSecretsStore(t *testing.T) {
 	})
 }
 
-// TestInvalidSecretsStore reports a referenced Secret without the key or of another cluster, and
-// a <cluster>-secrets that the controller did not create, and writes none of them.
+// TestInvalidSecretsStore: the controller reports a referenced Secret that has no secrets file or
+// belongs to another cluster, and a <cluster>-secrets that it did not create. It does not write to
+// any of them.
 func TestInvalidSecretsStore(t *testing.T) {
 	for name, c := range map[string]struct {
 		cluster *v1.Cluster
@@ -311,8 +313,8 @@ func TestInvalidSecretsStore(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			ns := namespace(t)
-			// The Secret first: the controller creates a missing <cluster>-secrets as soon as it
-			// sees the Cluster.
+			// Create the Secret first, because the controller creates a missing <cluster>-secrets
+			// as soon as it sees the Cluster.
 			create(t, ns, c.secret, c.cluster, machineConfig("a", secretDoc("a")))
 			eventually(t, secretsReady(t, ns, metav1.ConditionFalse, controllers.ReasonSecretsInvalid))
 			var now corev1.Secret
@@ -326,8 +328,8 @@ func TestInvalidSecretsStore(t *testing.T) {
 	}
 }
 
-// TestPausedCluster leaves a paused cluster without a store, and reads a paused cluster's store
-// without changing it.
+// TestPausedCluster: for a paused cluster, no store is created, and an existing store is read but
+// not changed.
 func TestPausedCluster(t *testing.T) {
 	ns := namespace(t)
 	c := clusterObj("c")

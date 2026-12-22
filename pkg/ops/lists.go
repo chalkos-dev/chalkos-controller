@@ -14,13 +14,15 @@ import (
 	"github.com/chalkos-dev/chalkos/pkg/strs"
 )
 
-// Lists changes the cluster's revocation lists as chalkctl node revoke, unrevoke, prune-revoked
-// and remove do: under the cluster's token, after its pending revocations, it writes the lists,
-// has the cluster's flavor take the revocation, and pushes the new trust to every node. Before the
-// write it records the cutoff and the trust generation in the Operation's status, and a resumed
-// job, which finds them there, writes that cutoff, so a cutoff is never moved by a second write. A
-// removal runs the remove phase first, under a run ID of the Operation, so chalkd repeats no
-// action that answered.
+// Lists changes the cluster's revocation lists, like chalkctl node revoke, unrevoke, prune-revoked
+// and remove. It takes the cluster's token and runs the pending revocations. Then it writes the
+// lists, lets the cluster's flavor handle the revocation and pushes the new trust to every node.
+//
+// Before the write, it records the cutoff and the trust generation in the Operation's status. A
+// resumed job uses the recorded cutoff, so a second write never moves it.
+//
+// A removal runs the remove phase first. The phase has a run ID derived from the Operation, so
+// chalkd does not repeat an action that already answered.
 func Lists(ctx context.Context, env *Env, job Job) (Outcome, error) {
 	kind, name := KindOf(job.Spec), nameOf(job.Spec)
 	out := Outcome{Revocation: job.Status.Revocation.DeepCopy()}
@@ -41,7 +43,7 @@ func Lists(ctx context.Context, env *Env, job Job) (Outcome, error) {
 		}
 		out.Revocation = &v1.OperationRevocation{TrustFrom: int64(env.Secrets.TrustGeneration)}
 		if kind == KindRevoke {
-			// Revoke's own cutoff: the second after now's.
+			// Use the same cutoff as Revoke: one second after the current second.
 			cutoff := metav1.NewTime(time.Now().UTC().Truncate(time.Second).Add(time.Second))
 			out.Revocation.IssuedBefore = &cutoff
 		}
@@ -74,7 +76,7 @@ func Lists(ctx context.Context, env *Env, job Job) (Outcome, error) {
 	return out, nil
 }
 
-// nameOf is the name the spec changes; "" for a prune.
+// nameOf returns the name the spec changes, or "" for a prune.
 func nameOf(spec v1.OperationSpec) string {
 	switch {
 	case spec.Revoke != nil:
@@ -87,10 +89,10 @@ func nameOf(spec v1.OperationSpec) string {
 	return ""
 }
 
-// refuseBefore refuses, before anything is recorded or written, what the lists cannot take: the
-// unrevoke of a retired name or of one without a cutoff, and the removal of a name the cluster's
-// documents do not declare, as chalkctl does; and a prune while revocations are pending, which is
-// tried again once they ran.
+// refuseBefore checks the request before anything is recorded or written. Like chalkctl, it refuses
+// to unrevoke a name that is retired or has no cutoff, and to remove a name that is not in the
+// cluster's documents. A prune while revocations are pending returns a normal error, so it is tried
+// again later.
 func refuseBefore(kind Kind, name string, s clustersecrets.Secrets, ch *revocation.Change) error {
 	switch kind {
 	case KindUnrevoke:
@@ -116,10 +118,10 @@ func refuseBefore(kind Kind, name string, s clustersecrets.Secrets, ch *revocati
 	return nil
 }
 
-// changeLists is the change of the lists the kind makes for name, as r recorded it: a revoke
-// writes r's cutoff and changes nothing once the store holds it or a later one. It records what a
-// prune pruned in r. It returns revocation.ErrUnchanged when it changes nothing; an error of the
-// lists, as a revoke of a retired name, is a refusal.
+// changeLists applies the change of the given kind for name to the lists in s. A revoke writes the
+// cutoff recorded in r, unless the store already has that cutoff or a later one. A prune records in
+// r what it pruned. If nothing changes, changeLists returns revocation.ErrUnchanged. Errors from
+// the lists, for example for a revoke of a retired name, are returned as *Refused.
 func changeLists(kind Kind, name string, spec v1.OperationSpec, s *clustersecrets.Secrets, r *v1.OperationRevocation) error {
 	var err error
 	switch kind {
@@ -128,7 +130,7 @@ func changeLists(kind Kind, name string, spec v1.OperationSpec, s *clustersecret
 		if held, ok := s.CutoffOf(name); ok && !held.Before(cutoff) {
 			return revocation.ErrUnchanged
 		}
-		// Revoke's cutoff is the second after the one it is given.
+		// Revoke sets the cutoff one second after the time it gets.
 		_, err = s.Revoke(name, spec.Revoke.Reason, cutoff.Add(-time.Second))
 	case KindRetire, KindRemove:
 		var changed bool
@@ -136,7 +138,8 @@ func changeLists(kind Kind, name string, spec v1.OperationSpec, s *clustersecret
 			return revocation.ErrUnchanged
 		}
 	case KindUnrevoke:
-		// refuseBefore saw a cutoff; a resumed job finds none once its write is in the store.
+		// refuseBefore has checked that there was a cutoff. If it is gone now, a resumed job has
+		// already written the change.
 		if _, ok := s.CutoffOf(name); !ok {
 			return revocation.ErrUnchanged
 		}
@@ -152,7 +155,7 @@ func changeLists(kind Kind, name string, spec v1.OperationSpec, s *clustersecret
 	return nil
 }
 
-// done says what the change did, as the Operation's last message.
+// done returns the Operation's last message, which says what changed.
 func done(kind Kind, name string, r *v1.OperationRevocation) string {
 	var what string
 	switch kind {

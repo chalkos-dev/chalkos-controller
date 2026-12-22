@@ -10,8 +10,8 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/runrecord"
 )
 
-// A record of v1alpha1 reads as one of the engine's schema: its fences keep all 64 bits, its other
-// fields stay, and it names no orchestration policy.
+// A v1alpha1 record can be read in the engine's schema. Its fences keep all 64 bits, its other
+// fields do not change, and it has no orchestration policy.
 func TestUpgradeReadsAnOlderRecord(t *testing.T) {
 	raw, err := runrecord.Upgrade([]byte(`{"apiVersion": "engine.chalkos.dev/v1alpha1", "id": "c-1", "cluster": "c", "kind": "deliver",
 		"state": "Stopped", "fence": {"cluster": "c", "generation": 18446744073709551615, "executor": "controller/a"},
@@ -35,8 +35,8 @@ func TestUpgradeReadsAnOlderRecord(t *testing.T) {
 	}
 }
 
-// A record of any other schema stays as it is, for the engine to read or refuse, and one that is
-// no JSON is an error.
+// A record of any other schema does not change, so the engine can read or refuse it. A record that
+// is not JSON returns an error.
 func TestUpgradeLeavesOtherRecords(t *testing.T) {
 	for _, raw := range []string{
 		`{"apiVersion": "engine.chalkos.dev/v1alpha2", "fence": {"cluster": "c", "generation": "3"}}`,

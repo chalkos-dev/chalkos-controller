@@ -29,32 +29,33 @@ import (
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 )
 
-// FinalizerProvision holds a deleted Provision until every object its graph made is gone.
+// FinalizerProvision keeps a deleted Provision until all objects created by its graph are gone.
 const FinalizerProvision = "fleet.chalkos.dev/provision"
 
-// Reasons of a Provision's Ready condition, besides ReasonRemoving: objects that left the graph,
-// or of a deleted Provision, are being removed.
+// Reasons of a Provision's Ready condition. ReasonRemoving is used too, while objects are removed
+// because they left the graph or the Provision was deleted.
 const (
 	// ReasonClassNotReady: the Provision's class is missing, or its Ready condition is not True
 	// for its current spec.
 	ReasonClassNotReady = "ClassNotReady"
-	// ReasonNoPool: the pool the Provision names does not exist.
+	// ReasonNoPool: the Provision's pool does not exist.
 	ReasonNoPool = "NoPool"
-	// ReasonValuesInvalid: the Provision's values do not keep the class's schema.
+	// ReasonValuesInvalid: the Provision's values do not match the class's schema.
 	ReasonValuesInvalid = "ValuesInvalid"
-	// ReasonGraphFailed: the graph could not be rendered, or an object not be applied or removed.
+	// ReasonGraphFailed: the graph could not be rendered, or an object could not be applied or
+	// removed.
 	ReasonGraphFailed = "GraphFailed"
-	// ReasonConflict: objects of the names the graph renders, or of entries being removed, exist
-	// and are not the Provision's: it did not make them, or they replaced the objects it made.
-	// Removal waits on them.
+	// ReasonConflict: objects with names from the graph, or of entries being removed, exist but do
+	// not belong to the Provision. Either it never created them, or they replaced the ones it
+	// created. Removal waits until they are gone.
 	ReasonConflict = "Conflict"
-	// ReasonPending: resources of the graph wait for data or for readiness.
+	// ReasonPending: some resources of the graph are waiting for data or are not ready.
 	ReasonPending = "Pending"
 	// ReasonReplacing: a member is being replaced; its replacement has not joined yet.
 	ReasonReplacing = "Replacing"
-	// ReasonJoining: members' Machines do not run yet.
+	// ReasonJoining: the Machines of some members are not running yet.
 	ReasonJoining = "Joining"
-	// ReasonProvisioned: every object of the graph is applied, and every member runs.
+	// ReasonProvisioned: every object of the graph is applied, and every member is running.
 	ReasonProvisioned = "Provisioned"
 )
 
@@ -63,20 +64,20 @@ const (
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=provisions/finalizers,verbs=update
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=endpoints,verbs=get;list;watch;create;update;patch;delete
 
-// ProvisionReconciler keeps a Provision's members and the objects its class's graph renders, and
-// removes them once the Provision is deleted.
+// ProvisionReconciler maintains a Provision's members and the objects that its class's graph
+// renders. It removes them when the Provision is deleted.
 type ProvisionReconciler struct {
 	Client client.Client
-	// Reader reads the objects a class names past the manager's cache, which holds only the
-	// metadata of an externalRef's kind, for its watch.
+	// Reader reads a class's objects past the manager's cache. For externalRefs, the cache only has
+	// metadata, which is enough for the watch.
 	Reader client.Reader
-	// Discovery tells which versions the API server serves now, for removal.
+	// Discovery tells which API versions the server currently serves. Removal needs this.
 	Discovery discovery.DiscoveryInterface
 	Recorder  events.EventRecorder
 	Engine    *provision.Engine
-	// Poll is how soon a Provision is evaluated again while anything is pending, not ready or
-	// being removed; Resync otherwise. A change of an object its class reads through an
-	// externalRef evaluates it at once.
+	// Poll is how soon a Provision is evaluated again while something is pending, not ready or
+	// being removed. Resync is the interval otherwise. A change of an object that the class reads
+	// through an externalRef triggers an evaluation immediately.
 	Poll, Resync time.Duration
 
 	refs *refWatches
@@ -99,7 +100,7 @@ func (r *ProvisionReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return nil
 }
 
-// byProvisionLabel maps an object to the Provision its label names.
+// byProvisionLabel maps an object to the Provision in its label.
 func byProvisionLabel(_ context.Context, o client.Object) []reconcile.Request {
 	if name := o.GetLabels()[api.LabelProvision]; name != "" {
 		return []reconcile.Request{{NamespacedName: client.ObjectKey{Namespace: o.GetNamespace(), Name: name}}}
@@ -107,8 +108,8 @@ func byProvisionLabel(_ context.Context, o client.Object) []reconcile.Request {
 	return nil
 }
 
-// ofClass maps a class to the Provisions of every namespace that name it. It runs on a change of
-// the class's status too, since a Provision waits for its class's Ready condition.
+// ofClass maps a class to its Provisions in all namespaces. Changes of the class's status count
+// too, because a Provision waits for its class's Ready condition.
 func (r *ProvisionReconciler) ofClass(ctx context.Context, o client.Object) []reconcile.Request {
 	var l api.ProvisionList
 	if err := r.Client.List(ctx, &l); err != nil {
@@ -149,7 +150,7 @@ func (r *ProvisionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 		!meta.IsStatusConditionTrue(class.Status.Conditions, v1.ConditionReady) {
 		return r.notReady(ctx, before, &p, ReasonClassNotReady, fmt.Sprintf("ProvisionClass %s is missing or not Ready", p.Spec.ClassRef.Name))
 	}
-	// The resync stays the backstop for a kind whose watch could not start.
+	// If a watch cannot be started, the resync still notices changes of that kind.
 	if err := r.refs.ensure(&class); err != nil {
 		ctrl.LoggerFrom(ctx).Error(err, "watch the objects the class reads", "class", class.Name)
 	}
@@ -162,8 +163,8 @@ func (r *ProvisionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 			return ctrl.Result{}, err
 		}
 		chalkos.Cluster, chalkos.Pool = mp.Spec.ClusterRef.Name, mp.Name
-		// The next members are recorded before anything is made of them, so no later reconcile
-		// picks another name for the same replica.
+		// Record the next members before creating anything for them. Otherwise a later reconcile
+		// could choose another name for the same replica.
 		if err := r.members(ctx, &p); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -183,7 +184,7 @@ func (r *ProvisionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	return r.status(ctx, before, &p, res, loopErr)
 }
 
-// members records the next step of the Provision's members in its status.
+// members computes the next state of the Provision's members and writes it to the status.
 func (r *ProvisionReconciler) members(ctx context.Context, p *api.Provision) error {
 	var l v1.MachineList
 	if err := r.Client.List(ctx, &l, client.InNamespace(p.Namespace), client.MatchingLabels{api.LabelProvision: p.Name}); err != nil {
@@ -197,8 +198,8 @@ func (r *ProvisionReconciler) members(ctx context.Context, p *api.Provision) err
 			Replace: replaceReason(&m),
 		}
 	}
-	// A removed member's objects are gone once its Machine is gone and no object of the
-	// inventory is still being removed.
+	// A removed member counts as gone once its Machine is gone and nothing in the inventory is
+	// still being removed.
 	removing := slices.ContainsFunc(p.Status.Inventory, func(o api.ProvisionObject) bool { return o.Removing })
 	gone := func(name string) bool { _, exists := machines[name]; return !exists && !removing }
 	taken := func(name string) bool {
@@ -224,8 +225,8 @@ func (r *ProvisionReconciler) members(ctx context.Context, p *api.Provision) err
 	return r.replacements(ctx, p, l.Items)
 }
 
-// replaceEvents records a Surge event for each member that surged from have to next, and a
-// Replaced event for each member that went Removing once its replacement joined.
+// replaceEvents records a Surge event for each new replacement member between have and next, and a
+// Replaced event for each member that is now removed because its replacement joined.
 func (r *ProvisionReconciler) replaceEvents(p *api.Provision, have, next []api.ProvisionMember) {
 	was := map[string]api.ProvisionMember{}
 	for _, m := range have {
@@ -244,15 +245,15 @@ func (r *ProvisionReconciler) replaceEvents(p *api.Provision, have, next []api.P
 	}
 }
 
-// replacements writes each member Machine's Replacement condition, where it changed, and records
-// ReplaceRequested on a Machine whose request is new. The condition is absent on a Machine with no
-// request whose replacement has not started.
+// replacements updates the Replacement condition of each member's Machine and records
+// ReplaceRequested when a request is new. A Machine without a request or a started replacement does
+// not have the condition.
 func (r *ProvisionReconciler) replacements(ctx context.Context, p *api.Provision, machines []v1.Machine) error {
 	members := map[string]api.ProvisionMember{}
 	for _, m := range p.Status.Members {
 		members[m.Name] = m
 	}
-	// The member whose surge is live, which the other flagged members wait for.
+	// The member that is currently being replaced. Other members with a request wait for it.
 	busy := ""
 	for _, m := range p.Status.Members {
 		if old, ok := members[m.Replaces]; ok && m.State != api.MemberRemoving && old.State != api.MemberRemoving {
@@ -306,7 +307,7 @@ func (r *ProvisionReconciler) replacements(ctx context.Context, p *api.Provision
 	return nil
 }
 
-// surgeFor is the member that replaces name and is not being removed, nil for none.
+// surgeFor returns the member that replaces name and is not being removed, or nil.
 func surgeFor(members []api.ProvisionMember, name string) *api.ProvisionMember {
 	i := slices.IndexFunc(members, func(m api.ProvisionMember) bool { return m.Replaces == name && m.State != api.MemberRemoving })
 	if i < 0 {
@@ -315,7 +316,7 @@ func surgeFor(members []api.ProvisionMember, name string) *api.ProvisionMember {
 	return &members[i]
 }
 
-// reasonOf is the ReplaceReason of the member of the name.
+// reasonOf returns the ReplaceReason of the member name.
 func reasonOf(members []api.ProvisionMember, name string) string {
 	if i := slices.IndexFunc(members, func(m api.ProvisionMember) bool { return m.Name == name }); i >= 0 {
 		return members[i].ReplaceReason
@@ -323,7 +324,7 @@ func reasonOf(members []api.ProvisionMember, name string) string {
 	return ""
 }
 
-// replaceSource names where the Machine's replace request comes from.
+// replaceSource describes where the Machine's replace request comes from.
 func replaceSource(m *v1.Machine) string {
 	if m.Annotations[api.AnnotationReplace] != "" {
 		return "requested with " + api.AnnotationReplace
@@ -334,8 +335,9 @@ func replaceSource(m *v1.Machine) string {
 	return "recorded by the controller"
 }
 
-// replaceReason is the reason of the Machine's replace request: the user's annotation first,
-// then the class's; "true" reads as requested with the annotation.
+// replaceReason returns the reason of the Machine's replace request, or "" if there is none. A
+// user's annotation takes precedence over the class's. If the user set it to "true", the reason
+// mentions the annotation instead.
 func replaceReason(m *v1.Machine) string {
 	switch v := m.Annotations[api.AnnotationReplace]; v {
 	case "":
@@ -347,7 +349,7 @@ func replaceReason(m *v1.Machine) string {
 	return m.Annotations[api.AnnotationReplaceRequested]
 }
 
-// deleted removes every object of a deleted Provision, then lets it go.
+// deleted removes every object of a deleted Provision and then drops its finalizer.
 func (r *ProvisionReconciler) deleted(ctx context.Context, p *api.Provision, loop *provision.Loop) (ctrl.Result, error) {
 	if !controllerutil.ContainsFinalizer(p, FinalizerProvision) {
 		return ctrl.Result{}, nil
@@ -364,19 +366,19 @@ func (r *ProvisionReconciler) deleted(ctx context.Context, p *api.Provision, loo
 	case err != nil:
 		cond = readyCondition(metav1.ConditionFalse, ReasonGraphFailed, err.Error())
 	case len(res.Conflicts) > 0:
-		// The finalizer stays: the inventory keeps the entries of the objects removal waits on.
+		// Keep the finalizer. The inventory still lists the objects that the removal waits for.
 		cond = conflictCondition(res)
 	}
 	cond.ObservedGeneration = p.Generation
 	meta.SetStatusCondition(&p.Status.Conditions, cond)
-	// The inventory is saved even when the removal failed, so the next pass knows what is left.
+	// Save the inventory even if the removal failed, so that the next pass knows what is left.
 	if perr := patchStatus(ctx, r.Client, p, client.MergeFrom(before), before.Status, p.Status); perr != nil || err != nil {
 		return ctrl.Result{}, errors.Join(err, perr)
 	}
 	return ctrl.Result{RequeueAfter: r.Poll}, nil
 }
 
-// notReady records why the Provision cannot be evaluated and tries again after Poll.
+// notReady writes why the Provision cannot be evaluated to its status and tries again after Poll.
 func (r *ProvisionReconciler) notReady(ctx context.Context, before, p *api.Provision, reason, msg string) (ctrl.Result, error) {
 	p.Status.ObservedGeneration = p.Generation
 	cond := readyCondition(metav1.ConditionFalse, reason, msg)
@@ -385,7 +387,7 @@ func (r *ProvisionReconciler) notReady(ctx context.Context, before, p *api.Provi
 	return ctrl.Result{RequeueAfter: r.Poll}, patchStatus(ctx, r.Client, p, client.MergeFrom(before), before.Status, p.Status)
 }
 
-// removingMessage says how many objects are being removed and why any of them stay.
+// removingMessage says how many objects are being removed and why some of them are still there.
 func removingMessage(res provision.Result) string {
 	msg := fmt.Sprintf("removing %d objects", res.Removing)
 	if len(res.Held) > 0 {
@@ -394,14 +396,15 @@ func removingMessage(res provision.Result) string {
 	return msg
 }
 
-// conflictCondition is the Ready condition that names the objects the loop leaves alone.
+// conflictCondition is the Ready condition that lists the objects the loop did not touch because
+// they belong to someone else.
 func conflictCondition(res provision.Result) metav1.Condition {
 	return readyCondition(metav1.ConditionFalse, ReasonConflict,
 		"objects of these names exist and are not the Provision's: "+strings.Join(res.Conflicts, ", "))
 }
 
-// provisionReady is the Ready condition after a pass of the loop, from the most to the least urgent
-// thing to say.
+// provisionReady returns the Ready condition after a pass of the loop. If several things are wrong,
+// it reports the most urgent one.
 func provisionReady(p *api.Provision, res provision.Result, loopErr error) metav1.Condition {
 	switch {
 	case loopErr != nil:
@@ -420,7 +423,8 @@ func provisionReady(p *api.Provision, res provision.Result, loopErr error) metav
 	return readyCondition(metav1.ConditionTrue, ReasonProvisioned, "every object of the graph is applied, and every member runs")
 }
 
-// replacing says which member is being replaced, why, and how its surge stands; "" when none is.
+// replacing describes which member is being replaced, why, and how far its replacement is, or
+// returns "".
 func replacing(p *api.Provision) string {
 	for _, m := range p.Status.Members {
 		if m.State == api.MemberRemoving {
@@ -437,10 +441,10 @@ func replacing(p *api.Provision) string {
 	return ""
 }
 
-// addressChanged records the reason of each member whose installed Machine the class renders at
-// another address, which the next pass of Members replaces, and the AddressChanged event on the
-// Machine. A member that is already being replaced or removed keeps its reason. It reports
-// whether it recorded any.
+// addressChanged handles installed Machines for which the class now renders another address. It
+// records this as the member's ReplaceReason, so that the next pass replaces the member, and
+// records an AddressChanged event on the Machine. Members that are already being replaced or
+// removed are skipped. It reports whether it recorded any.
 func (r *ProvisionReconciler) addressChanged(ctx context.Context, p *api.Provision, changes []provision.AddressChange) bool {
 	recorded := false
 	for _, c := range changes {
@@ -461,7 +465,8 @@ func (r *ProvisionReconciler) addressChanged(ctx context.Context, p *api.Provisi
 	return recorded
 }
 
-// status records a pass of the loop, even one that failed, and decides when the next one runs.
+// status writes the result of a pass of the loop, even of a failed one, and decides when to run the
+// next.
 func (r *ProvisionReconciler) status(ctx context.Context, before, p *api.Provision, res provision.Result, loopErr error) (ctrl.Result, error) {
 	p.Status.ObservedGeneration = p.Generation
 	p.Status.Inventory, p.Status.Pending = res.Inventory, res.Pending
@@ -483,7 +488,7 @@ func (r *ProvisionReconciler) status(ctx context.Context, before, p *api.Provisi
 		r.Recorder.Eventf(p, nil, corev1.EventTypeNormal, "MachineGone", "Replace", "Machine %s was deleted; the Provision replaces its member", name)
 	}
 	after := r.Resync
-	// A removed member is dropped on a later pass, once its objects are gone.
+	// A removed member is dropped in a later pass, once its objects are gone.
 	if cond.Status != metav1.ConditionTrue || recorded || slices.ContainsFunc(p.Status.Members, func(m api.ProvisionMember) bool { return m.State == api.MemberRemoving }) {
 		after = r.Poll
 	}

@@ -17,14 +17,14 @@ import (
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 )
 
-// specChanged passes a change of an object's spec, and not one of its status alone.
+// specChanged ignores updates that only change an object's status.
 var specChanged = builder.WithPredicates(predicate.GenerationChangedPredicate{})
 
-// machineChanged passes a change of a Machine's spec or of its owner references: whether a pool
-// owns a Machine decides whether its cluster reads it as a document of its own.
+// machineChanged triggers when a Machine's spec or owner references change. The owner matters
+// because a Machine without a pool counts as a separate declaration in its cluster.
 var machineChanged = builder.WithPredicates(machinePredicate)
 
-// machinePredicate is the predicate of machineChanged.
+// machinePredicate is the predicate behind machineChanged, for combining with others.
 var machinePredicate = predicate.Or[client.Object](
 	predicate.GenerationChangedPredicate{},
 	predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool {
@@ -32,7 +32,7 @@ var machinePredicate = predicate.Or[client.Object](
 	}},
 )
 
-// inNamespace maps an object to a request for each object of list's kind in its namespace.
+// inNamespace maps an object to requests for all objects of list's kind in its namespace.
 func inNamespace(c client.Client, newList func() client.ObjectList) handler.EventHandler {
 	return handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, o client.Object) []reconcile.Request {
 		l := newList()
@@ -49,9 +49,9 @@ func inNamespace(c client.Client, newList func() client.ObjectList) handler.Even
 	})
 }
 
-// clusterOf maps a MachinePool, a Machine, an Endpoint or an Operation to a request for the Cluster its
-// spec.clusterRef names. An update maps the object before and after it, so a pool moved to another cluster
-// reconciles both.
+// clusterOf maps a MachinePool, Machine, Endpoint or Operation to its Cluster. For an update, the
+// old and the new object are both mapped, so if a pool moves to another cluster, both clusters are
+// reconciled.
 func clusterOf(_ context.Context, o client.Object) []reconcile.Request {
 	var name string
 	switch o := o.(type) {
@@ -70,6 +70,6 @@ func clusterOf(_ context.Context, o client.Object) []reconcile.Request {
 	return []reconcile.Request{{NamespacedName: client.ObjectKey{Namespace: o.GetNamespace(), Name: name}}}
 }
 
-// specOrAnnotations passes a change of an object's spec or its annotations, which ask the
-// controller for something, as to abandon a run.
+// specOrAnnotations triggers when an object's spec or annotations change. Annotations are used for
+// requests such as abandoning a run.
 var specOrAnnotations = predicate.Or[client.Object](predicate.GenerationChangedPredicate{}, predicate.AnnotationChangedPredicate{})

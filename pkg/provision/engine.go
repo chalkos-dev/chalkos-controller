@@ -16,18 +16,19 @@ import (
 	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
 )
 
-// gate turns on KRO's omit(), once per process: KRO keeps its feature gates in a global.
+// gate enables KRO's omit() once per process, because KRO's feature gates are global.
 var gate sync.Once
 
-// Engine compiles classes and renders them for Provisions. Compiled programs are cached by the
-// class's name, schema and resources, so a class compiles once per change. It is safe for
+// Engine compiles classes and renders them for Provisions. It caches compiled programs by the
+// class's name, schema and resources, so a class is compiled once per change. It is safe for
 // concurrent use.
 type Engine struct {
 	compiler rgdadapter.Compiler
 	cache    *registry.Registry
 }
 
-// NewEngine is an Engine of the compiler, such as compiler.NewCompiler of the manager's config.
+// NewEngine returns an Engine that uses the compiler c, for example compiler.NewCompiler with the
+// manager's config.
 func NewEngine(c rgdadapter.Compiler) *Engine {
 	gate.Do(func() {
 		if err := features.FeatureGate.Set("CELOmitFunction=true"); err != nil {
@@ -37,7 +38,7 @@ func NewEngine(c rgdadapter.Compiler) *Engine {
 	return &Engine{compiler: c, cache: registry.New()}
 }
 
-// Runtime renders the class for the instance that Instance made. A Runtime is single-use.
+// Runtime renders the class for an instance made by Instance. A Runtime can only be used once.
 func (e *Engine) Runtime(class *api.ProvisionClass, instance *unstructured.Unstructured) (*krort.Runtime, error) {
 	rgd, err := toRGD(class)
 	if err != nil {
@@ -50,8 +51,8 @@ func (e *Engine) Runtime(class *api.ProvisionClass, instance *unstructured.Unstr
 	return rt, nil
 }
 
-// Checked is a compiled class: its resources in dependency order and the kinds of
-// fleet.chalkos.dev it makes.
+// Checked is a compiled class: its resources in dependency order, and the fleet.chalkos.dev kinds
+// it creates.
 type Checked struct {
 	Nodes   []CheckedNode
 	Outputs []string
@@ -65,9 +66,9 @@ type CheckedNode struct {
 	Kind     string
 }
 
-// Check compiles the class and checks the controller's rules: namespaced kinds of fixed
-// apiVersion and kind alone, no namespace in a template, templates and externalRefs alone, and
-// Machines named by the members (machineRules).
+// Check compiles the class and checks the controller's own rules: apiVersion and kind must be fixed
+// and namespaced, templates must not set a namespace, resources may only be templates or
+// externalRefs, and Machines must be named after the members (machineRules).
 func (e *Engine) Check(class *api.ProvisionClass) (Checked, error) {
 	probe := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": api.GroupVersion.String(), "kind": "Provision",

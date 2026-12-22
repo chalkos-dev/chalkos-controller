@@ -1,6 +1,6 @@
-// Command chalkos-controller runs the controller that manages chalkos clusters: a controller-runtime
-// manager with the fleet.chalkos.dev kinds in its scheme, health and readiness probes and optional
-// leader election, and the reconcilers of package controllers.
+// Command chalkos-controller runs the controller that manages chalkos clusters. It sets up a
+// controller-runtime manager with the reconcilers of package controllers, health and readiness
+// probes and optional leader election.
 package main
 
 import (
@@ -33,7 +33,7 @@ import (
 // +kubebuilder:rbac:groups=coordination.k8s.io,resources=leases,verbs=get;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
 
-// version is the release, which the Nix build sets with -X main.version.
+// version is the release. The Nix build sets it with -X main.version.
 var version = "dev"
 
 func main() {
@@ -43,8 +43,8 @@ func main() {
 	}
 }
 
-// newScheme is the scheme of the manager's client: the built-in kinds and fleet.chalkos.dev, whose
-// kinds come from chalkos and from the controller's own API package.
+// newScheme returns the scheme of the manager's client: the built-in kinds and fleet.chalkos.dev,
+// whose kinds come from both chalkos and the controller's own API package.
 func newScheme() (*runtime.Scheme, error) {
 	s := runtime.NewScheme()
 	if err := errors.Join(clientgoscheme.AddToScheme(s), fleetv1alpha1.AddToScheme(s), api.AddToScheme(s)); err != nil {
@@ -115,7 +115,7 @@ func run(args []string, out io.Writer) error {
 	if err := (&controllers.MachinePoolReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("set up the MachinePool reconciler: %w", err)
 	}
-	// A pod's hostname is its name, so the controller's runs and Leases name controller/<pod>.
+	// A pod's hostname is its name, so runs and Leases show controller/<pod> as their executor.
 	host, err := os.Hostname()
 	if err != nil {
 		return fmt.Errorf("the controller's name for its runs: %w", err)

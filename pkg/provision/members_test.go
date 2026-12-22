@@ -10,7 +10,7 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/provision"
 )
 
-// names hands out n1, n2, …
+// names returns a function that returns n1, n2 and so on.
 func names() func() string {
 	i := 0
 	return func() string { i++; return fmt.Sprintf("n%d", i) }
@@ -90,8 +90,8 @@ func TestMembers(t *testing.T) {
 			have:     []api.ProvisionMember{member("a", api.MemberRunning), member("b", api.MemberRunning)},
 			machines: map[string]provision.MachineState{"a": running, "b": running},
 			want:     []api.ProvisionMember{member("a", api.MemberRunning), member("b", api.MemberRunning)}},
-		// A restarted VM drops the signal its class rendered the request from: a replacement
-		// that started still completes.
+		// When a VM restarts, the class no longer renders the request. A replacement that has
+		// started must still complete.
 		{name: "request vanished after the surge", replicas: 2,
 			have:     []api.ProvisionMember{member("a", api.MemberRunning), rr("b", "x", api.MemberRunning), surge("d", "b", api.MemberPending)},
 			machines: map[string]provision.MachineState{"a": running, "b": running, "d": joining},
@@ -130,7 +130,7 @@ func TestMembers(t *testing.T) {
 	}
 }
 
-// Active are the members the graph renders: all but those being removed.
+// Active returns all members that are not being removed.
 func TestActive(t *testing.T) {
 	got := provision.Active([]api.ProvisionMember{member("a", api.MemberRunning), member("b", api.MemberRemoving), member("c", api.MemberPending)})
 	if want := []provision.Member{{Name: "a"}, {Name: "c"}}; !reflect.DeepEqual(got, want) {

@@ -43,8 +43,8 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          Provision asks a ProvisionClass for something: members of a MachinePool, as virtual
-          machines, or objects of a Cluster, as a load balancer and its Endpoint.
+          Provision uses a ProvisionClass to create something: members of a MachinePool, for example
+          virtual machines, or objects for a Cluster, for example a load balancer and its Endpoint.
         properties:
           apiVersion:
             description: |-
@@ -81,8 +81,8 @@ spec:
                   rule: self == oldSelf
               clusterRef:
                 description: |-
-                  ClusterRef names the Cluster of a Provision whose class makes no Machines, such as a load
-                  balancer's.
+                  ClusterRef names the Cluster of a Provision whose class creates no Machines, such as a load
+                  balancer.
                 properties:
                   name:
                     description: Name of the object.
@@ -96,8 +96,8 @@ spec:
                   members and objects.
                 type: boolean
               poolRef:
-                description: PoolRef names the MachinePool the Machines join; it gives
-                  the cluster too.
+                description: PoolRef names the MachinePool the Machines join. The
+                  pool also determines the cluster.
                 properties:
                   name:
                     description: Name of the object.
@@ -108,14 +108,15 @@ spec:
                 type: object
               replicas:
                 description: |-
-                  Replicas is how many members the Provision keeps; kubectl scale sets it. A Provision of a
-                  pool needs it, and one of a cluster has none.
+                  Replicas is the number of members the Provision keeps. kubectl scale sets it. It is required
+                  with a poolRef and not allowed with a clusterRef.
                 format: int32
                 minimum: 0
                 type: integer
               values:
-                description: Values are the class's values for this Provision; the
-                  class's defaults fill in the rest.
+                description: |-
+                  Values sets the class's values for this Provision. Values that are left out use the class's
+                  defaults.
                 type: object
                 x-kubernetes-preserve-unknown-fields: true
             required:
@@ -198,22 +199,22 @@ spec:
                 x-kubernetes-list-type: map
               inventory:
                 description: |-
-                  Inventory are the objects the graph made, which removal and deletion work from without
-                  evaluating the graph.
+                  Inventory lists the objects created by the graph. The controller uses it to remove objects
+                  without evaluating the graph.
                 items:
-                  description: ProvisionObject is an object the Provision's graph
-                    made, as the controller last applied it.
+                  description: ProvisionObject is an object created by the Provision's
+                    graph, as the controller last applied it.
                   properties:
                     apiVersion:
                       description: |-
-                        APIVersion is the version the controller last applied the object through. The object's
-                        group, kind and name identify it: a class that moves it to another served version of its
-                        kind names the same object.
+                        APIVersion is the version through which the controller last applied the object. It does not
+                        identify the object, only group, kind and name do. A class can therefore switch to another
+                        served version of the kind and keep the object.
                       type: string
                     generation:
                       description: |-
-                        Generation is the object's generation after the controller applied it; another one means
-                        someone changed it, and the controller applies it again.
+                        Generation is the object's generation after the controller applied it. If the object has
+                        another one, someone changed it and the controller applies it again.
                       format: int64
                       type: integer
                     hash:
@@ -231,18 +232,20 @@ spec:
                         the object.
                       type: string
                     removing:
-                      description: Removing is set once the object left the graph
-                        and the controller removes it.
+                      description: |-
+                        Removing is set when the object is not in the graph any more and the controller is removing
+                        it.
                       type: boolean
                     uid:
                       description: |-
-                        UID is the object's uid, as the API server returned it when the controller applied the
-                        object. The controller applies and deletes only the object of this uid; an object of the
-                        name with another uid replaced the Provision's, and the controller leaves it alone.
+                        UID is the object's uid from when the controller applied it. The controller only applies and
+                        deletes the object with this uid. If an object with the same name has another uid, it
+                        replaced the Provision's object and the controller does not touch it.
                       type: string
                     wave:
-                      description: Wave is the resource's layer in the graph; removal
-                        goes from the highest wave down.
+                      description: |-
+                        Wave is the resource's layer in the graph. Objects are removed from the highest wave to the
+                        lowest.
                       format: int32
                       type: integer
                   required:
@@ -254,27 +257,28 @@ spec:
                   type: object
                 type: array
               members:
-                description: Members are the Provision's members, oldest first.
+                description: Members lists the Provision's members, oldest first.
                 items:
-                  description: 'ProvisionMember is a member of a Provision: a machine
-                    name the class''s graph renders.'
+                  description: ProvisionMember is a member of a Provision. The class's
+                    graph renders one Machine for it.
                   properties:
                     name:
-                      description: Name is the member's name, which its Machine takes.
+                      description: Name is the name of the member and of its Machine.
                         It is never reused.
                       type: string
                     replaceReason:
                       description: |-
-                        ReplaceReason is why the member is replaced. The controller records it once the member's
-                        replacement surges, or when the class renders another address for its installed node; from
-                        then on the replacement goes on, whether the request stands or not.
+                        ReplaceReason is why the member is replaced. The controller sets it when it adds the
+                        replacement member, or when the class renders a different address for an installed node. From
+                        then on the replacement completes even if the request is withdrawn.
                       type: string
                     replaces:
-                      description: Replaces names the member this one replaces, which
-                        is removed once this one joined.
+                      description: |-
+                        Replaces is the name of the member that this one replaces. The old member is removed once
+                        this one has joined.
                       type: string
                     state:
-                      description: State is where the member is.
+                      description: State is the current state of the member.
                       enum:
                       - Pending
                       - Joining
@@ -290,24 +294,24 @@ spec:
                 - name
                 x-kubernetes-list-type: map
               observedGeneration:
-                description: ObservedGeneration is the generation of the spec the
-                  status describes.
+                description: ObservedGeneration is the generation of the spec that
+                  this status belongs to.
                 format: int64
                 type: integer
               pending:
                 description: |-
-                  Pending are the class resources the last evaluation could not render yet, because a value
-                  they read is not there yet; their objects stay as they are.
+                  Pending lists the class resources that could not be rendered in the last evaluation, because
+                  a value they read is not available yet. Their existing objects are not changed.
                 items:
                   type: string
                 type: array
               readyReplicas:
-                description: ReadyReplicas is how many members are Running.
+                description: ReadyReplicas is the number of members in the state Running.
                 format: int32
                 type: integer
               replicas:
-                description: Replicas is how many members are not being removed; kubectl
-                  scale reads it.
+                description: Replicas is the number of members, without those being
+                  removed. kubectl scale reads it.
                 format: int32
                 type: integer
             type: object

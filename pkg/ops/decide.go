@@ -14,81 +14,84 @@ import (
 	"github.com/chalkos-dev/chalkos/pkg/strs"
 )
 
-// Recorded is the rotation the cluster's store records.
+// Recorded is the rotation recorded in the cluster's secrets store.
 type Recorded struct {
 	// Target is <cluster>/<name>.
 	Target, Phase string
 	Begun         time.Time
 }
 
-// State is what Decide decides from.
+// State is the input of Decide.
 type State struct {
 	Op Op
-	// Others are the other Operations of the Op's cluster.
+	// Others are the other Operations of the same cluster.
 	Others []Op
-	// Recorded is the rotation the cluster's store records, for a rotation; nil without one, and
-	// for every other kind.
+	// Recorded is the rotation recorded in the cluster's secrets store, or nil if there is none. It
+	// is only set for a rotation.
 	Recorded *Recorded
-	// OutputsCurrent is set, for a rotation at an Outputs guard, once every output the guard
-	// lists is current or no longer tracked: the rotation steps again at once.
+	// OutputsCurrent is set for a rotation that waits at an Outputs guard once none of the listed
+	// outputs is stale. The rotation then continues immediately.
 	OutputsCurrent bool
-	// Active is set while a job of the Operation runs.
+	// Active is true while a job of the Operation runs.
 	Active bool
-	// Paused is set while the Operation's cluster is paused: no job of it starts, and a job that
-	// runs goes on.
+	// Paused is true while the Operation's cluster is paused. No new job starts then, but a running
+	// job continues.
 	Paused bool
-	// Now is the time of the decision; RetryAfter how long a failed attempt waits.
+	// Now is the time of the decision. RetryAfter is how long to wait after a failed attempt.
 	Now        time.Time
 	RetryAfter time.Duration
 }
 
-// Action is what Decide asks of the controller.
+// Action is what the controller should do.
 type Action string
 
 const (
-	// Nothing changes now; a change of the Operation or of another one brings the next decision.
+	// Nothing means there is nothing to do now. A change to this Operation or another one triggers
+	// the next decision.
 	Nothing Action = "Nothing"
 	// Start starts the Operation's job.
 	Start Action = "Start"
-	// Refresh starts the job that runs a succeeded run Operation again for its stale outputs.
+	// Refresh starts a job that runs a succeeded run Operation again, because its outputs are
+	// stale.
 	Refresh Action = "Refresh"
-	// Wait looks again after the decision's After.
+	// Wait decides again after the decision's After.
 	Wait Action = "Wait"
-	// End ends the Operation in the decision's phase without a job.
+	// End ends the Operation without a job, in the decision's phase.
 	End Action = "End"
 )
 
-// Decision is what the controller does about an Operation, and the phase and conditions it shows
-// meanwhile.
+// Decision is what the controller does about an Operation, and the phase and conditions to show.
 type Decision struct {
 	Action          Action
 	Phase           v1.OperationPhase
 	Reason, Message string
 	After           time.Duration
-	// Begin, for Start of a rotation, begins a new rotation; false goes on with the one the store
-	// records.
+	// Begin applies to Start of a rotation. If true, the job begins a new rotation. If false, it
+	// continues the one recorded in the store.
 	Begin bool
-	// Stale and StaleMessage, when Stale is set, are the reason and message of the Stale
-	// condition to write; empty leaves it as it is.
+	// Stale and StaleMessage are the reason and message to write to the Stale condition. If Stale
+	// is empty, the condition does not change.
 	Stale, StaleMessage string
 }
 
 // Decide decides what the controller does about an Operation:
 //
-//   - An Operation that ended stays as it is, but a run Operation whose outputs went stale is
-//     refreshed once no older Operation wants the Lease, and a failed refresh waits RetryAfter.
-//   - One whose job runs goes on.
-//   - Nothing starts while the Operation's cluster is paused, a refresh neither.
-//   - The oldest unfinished Operation that rotates a target owns its rotation: a younger one of the
-//     same target waits for it. A rotation waits while the store records a rotation of another
-//     target. It goes on with a recorded rotation of its target, its own or one chalkctl began.
-//     One that began and whose rotation the store no longer records has ended.
-//   - A rotation at its finish guards waits until the earliest Until of a Time guard, and
-//     rotation.GuardRequeue after the guards were last asked for any other. spec.rotate.finishNow
-//     passes the overridable guards, and an Outputs guard passes once OutputsCurrent.
-//   - An Operation whose last attempt failed waits RetryAfter since.
-//   - The oldest Operation of the cluster that wants its Lease goes first.
-//   - Otherwise the Operation starts: Pending until its job holds the cluster's Lease.
+//   - An Operation that has ended does not change. The exception is a run Operation with stale
+//     outputs: it is refreshed once no older Operation wants the Lease. After a failed refresh, the
+//     next one waits for RetryAfter.
+//   - An Operation with a running job continues.
+//   - While the cluster is paused, no job starts, not even a refresh.
+//   - If several unfinished Operations rotate the same target, the oldest goes first and the others
+//     wait. A rotation also waits while the store records a rotation of another target. If the store
+//     already records a rotation of its own target, it continues that one, even if chalkctl began it.
+//     If its rotation began but is no longer in the store, the rotation has ended.
+//   - A rotation at its finish guards waits. For Time guards it waits until the earliest Until. For
+//     other guards it waits for rotation.GuardRequeue after they were last asked.
+//     spec.rotate.finishNow skips the overridable guards. An Outputs guard passes once OutputsCurrent
+//     is true.
+//   - An Operation whose last attempt failed waits for RetryAfter after that attempt.
+//   - The oldest Operation of the cluster that wants the Lease goes first.
+//   - Otherwise the Operation starts. It is Pending until its job has the cluster's Lease.
 func Decide(s State) Decision {
 	o := s.Op
 	if o.Ended() {
@@ -123,9 +126,9 @@ func Decide(s State) Decision {
 		Message: "waiting for the Lease of " + cluster}
 }
 
-// decideEnded is Decide's part about an Operation that ended: it stays as it is, unless it is a
-// run Operation that succeeded and whose outputs a rotation made stale. A refresh that a restart
-// cut short, Refreshing without a job, is refreshed again.
+// decideEnded decides about an Operation that has ended. It only acts on a run Operation that
+// succeeded and whose outputs went stale in a rotation. If the Operation is Refreshing but has no
+// job, a restart interrupted the refresh, and it starts again.
 func decideEnded(s State) Decision {
 	o := s.Op
 	stay := Decision{Action: Nothing, Phase: o.Status.Phase, Reason: o.Reason}
@@ -152,14 +155,14 @@ func decideEnded(s State) Decision {
 		Stale: ReasonMaterialsChanged, StaleMessage: "the refresh waits for the Lease of " + cluster}
 }
 
-// firstBefore is the oldest Operation of others older than o that wants the cluster's Lease; nil
-// for none.
+// firstBefore returns the oldest Operation in others that is older than o and wants the cluster's
+// Lease, or nil if there is none.
 func firstBefore(others []Op, o Op) *Op {
 	return oldest(others, func(p Op) bool { return p.before(o) && Wants(p) })
 }
 
-// decideRotation is Decide's part about the recorded rotation and the finish guards; false when it
-// leaves the decision to the rest.
+// decideRotation handles the recorded rotation and the finish guards for Decide. It returns false
+// if neither affects the decision.
 func decideRotation(s State) (Decision, bool) {
 	o, r := s.Op, s.Recorded
 	target, rot := Target(o.Spec), o.Status.Rotation
@@ -198,16 +201,16 @@ func decideRotation(s State) (Decision, bool) {
 	return Decision{Action: Wait, After: wait, Phase: v1.OperationPaused, Reason: reason, Message: GuardMessage(held, o.Spec.Rotate.FinishNow)}, true
 }
 
-// heldGuards are the guards that still hold the finish: those finishNow does not pass, and an
-// Outputs guard only while its outputs are not all current.
+// heldGuards returns the guards that still block the finish. It leaves out the guards that
+// finishNow overrides, and an Outputs guard once its outputs are current.
 func heldGuards(guards []v1.RotationGuard, finishNow, outputsCurrent bool) []v1.RotationGuard {
 	return slices.DeleteFunc(slices.Clone(guards), func(g v1.RotationGuard) bool {
 		return finishNow && g.Overridable || g.Kind == v1.GuardOutputs && outputsCurrent
 	})
 }
 
-// guardWait is how long until the guards are worth asking again: until the earliest Until of a
-// Time guard, and until GuardRequeue after asked for any other.
+// guardWait returns how long to wait before asking the guards again. A Time guard is worth asking
+// at its Until, any other guard GuardRequeue after asked. The earliest of these counts.
 func guardWait(guards []v1.RotationGuard, asked *metav1.Time, now time.Time) time.Duration {
 	waits := make([]time.Duration, 0, len(guards))
 	for _, g := range guards {
@@ -223,7 +226,7 @@ func guardWait(guards []v1.RotationGuard, asked *metav1.Time, now time.Time) tim
 	return slices.Min(waits)
 }
 
-// GuardMessage says what the finish waits for and how to go on.
+// GuardMessage says what the finish waits for and what the user can do about it.
 func GuardMessage(guards []v1.RotationGuard, finishNow bool) string {
 	var names, overdue []string
 	overridable := false

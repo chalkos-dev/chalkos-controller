@@ -1,6 +1,7 @@
-# What ProvisionClasses make and read. The controller's ServiceAccount gets every rule of a
-# ClusterRole labelled fleet.chalkos.dev/aggregate-to-controller=true: a platform admin grants a
-# class's kinds that way, and the class's Permitted condition names what is missing.
+# Permissions for the objects that ProvisionClasses create and read. The controller's ServiceAccount
+# gets the rules of every ClusterRole labelled fleet.chalkos.dev/aggregate-to-controller=true, so a
+# platform admin can grant the kinds of a class that way. The class's Permitted condition lists what
+# is missing.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:

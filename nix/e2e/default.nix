@@ -1,10 +1,11 @@
-# nix run .#e2e [-- <go test flags>]: the kind + KubeVirt end-to-end test on the KubeVirt example.
-# examples/kubevirt/run.sh up makes the kind cluster with KubeVirt, CDI and cloud-provider-kind,
-# loads the controller's image built from this tree, and installs the controller and the example's
-# classes; then go test -tags e2e ./test/e2e applies the example's cluster and runs the test with
-# the kind cluster's kubeconfig. It runs outside Nix's sandbox and needs Docker and /dev/kvm.
-# E2E_KEEP=1 keeps the cluster and cloud-provider-kind; E2E_ARTIFACTS names where run.sh's log,
-# the kubeconfig and the logs of a failed run go; E2E_UPGRADE=1 runs the test's upgrade path.
+# nix run .#e2e [-- <go test flags>]: the kind + KubeVirt end-to-end test. It needs Docker and
+# /dev/kvm.
+#
+# examples/kubevirt/run.sh creates the kind cluster and installs the controller built from this
+# tree. The tests in test/e2e then create the example's cluster in it.
+#
+# E2E_KEEP=1 keeps the kind cluster afterwards, E2E_UPGRADE=1 runs the upgrade path, and
+# E2E_ARTIFACTS sets the directory for logs and the kubeconfig.
 {
   pkgs,
   image,

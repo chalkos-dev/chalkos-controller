@@ -25,47 +25,50 @@ import (
 	"github.com/chalkos-dev/chalkos/pkg/storage"
 )
 
-// Reasons of an install that did not happen.
+// Reasons why an install did not happen.
 const (
 	// ReasonUnreachable: the node does not answer.
 	ReasonUnreachable = "Unreachable"
-	// ReasonNormalMode: the node answered in normal mode, as after it rebooted into an install.
+	// ReasonNormalMode: the node answered in normal mode, for example because it rebooted into an
+	// install.
 	ReasonNormalMode = "NormalMode"
-	// ReasonFingerprintMismatch: the node presents another certificate than spec.fingerprint names.
+	// ReasonFingerprintMismatch: the node's certificate does not match spec.fingerprint.
 	ReasonFingerprintMismatch = "FingerprintMismatch"
-	// ReasonBootstrapRefused: the node's image, or the pool's, carries a Bootstrap CA that issued
-	// none of the client certificates the controller presents.
+	// ReasonBootstrapRefused: the node's image or the pool's image has a Bootstrap CA, and that CA
+	// issued none of the controller's client certificates.
 	ReasonBootstrapRefused = "BootstrapRefused"
-	// ReasonBootstrapClientInvalid: a Secret of the Cluster's spec.bootstrapClients is missing or
-	// holds no certificate and key of one pair.
+	// ReasonBootstrapClientInvalid: a Secret in the Cluster's spec.bootstrapClients is missing, or
+	// does not have a matching certificate and key.
 	ReasonBootstrapClientInvalid = "BootstrapClientInvalid"
-	// ReasonBootstrapClientExpired: the certificate of a Secret of the Cluster's
-	// spec.bootstrapClients expired.
+	// ReasonBootstrapClientExpired: the certificate in a Secret of the Cluster's
+	// spec.bootstrapClients has expired.
 	ReasonBootstrapClientExpired = "BootstrapClientExpired"
-	// ReasonNameNotIssuable: the machine's name is retired, or its cutoff lies ahead.
+	// ReasonNameNotIssuable: the machine's name is retired, or its cutoff is in the future.
 	ReasonNameNotIssuable = "NameNotIssuable"
-	// ReasonConfigFailed: the node's config does not build.
+	// ReasonConfigFailed: the node's config cannot be built.
 	ReasonConfigFailed = "ConfigFailed"
 	// ReasonImageUnreadable: the pool's image cannot be read from its registry.
 	ReasonImageUnreadable = "ImageUnreadable"
-	// ReasonPlatformMismatch: the node runs an image of another platform than its pool's image.
+	// ReasonPlatformMismatch: the node runs an image for a different platform than its pool's
+	// image.
 	ReasonPlatformMismatch = "PlatformMismatch"
-	// ReasonSecretsMissing: the pool's image declares materials the store lacks.
+	// ReasonSecretsMissing: the pool's image declares materials that are missing from the secrets
+	// store.
 	ReasonSecretsMissing = "SecretsMissing"
 	// ReasonConfigRefused: the pool's image refuses the node's config.
 	ReasonConfigRefused = "ConfigRefused"
 	// ReasonPasswordFallback: the node's storage falls back to a password, which the controller
 	// cannot ask for.
 	ReasonPasswordFallback = "PasswordFallback"
-	// ReasonStoreChanged: the secrets store moved on while the install was prepared.
+	// ReasonStoreChanged: the secrets store changed while the install was prepared.
 	ReasonStoreChanged = "StoreChanged"
-	// ReasonInstallFailed: the node failed the install; running it again continues it.
+	// ReasonInstallFailed: the install failed on the node. Running it again continues it.
 	ReasonInstallFailed = "InstallFailed"
 )
 
-// Error is an install that did not happen. Its message carries no Secret value of the node's
-// config. A Permanent one stands until the cluster's objects or the machine change; the others may
-// pass when tried again.
+// Error means that an install did not happen. Its message never contains a Secret value from the
+// node's config. A Permanent error stays until the cluster's objects or the machine change. Other
+// errors may go away on a retry.
 type Error struct {
 	Reason    string
 	Permanent bool
@@ -74,20 +77,20 @@ type Error struct {
 
 func (e *Error) Error() string { return e.Message }
 
-// bootstrapRemedy says where a bootstrap client goes, after an error that the node accepts
-// installers of another Bootstrap CA.
+// bootstrapRemedy is added to the error for a node that only accepts clients of another Bootstrap
+// CA. It says where to add such a client.
 const bootstrapRemedy = "; add a client of that Bootstrap CA, which chalkbuild bootstrap-ca client issues, to the Cluster's spec.bootstrapClients as a kubernetes.io/tls Secret"
 
-// BootstrapClient is a client certificate of a Bootstrap CA, with its key, that the install
-// presents to a node whose image carries that CA, and the Secret that holds it.
+// BootstrapClient is a client certificate and key issued by a Bootstrap CA, and the Secret they
+// come from. The install presents it to a node whose image has that CA.
 type BootstrapClient struct {
 	Secret      string
 	Certificate tls.Certificate
 }
 
-// ParseBootstrapClient parses the bootstrap client of the Secret's tls.crt and tls.key. A pair
-// that does not parse or match is ReasonBootstrapClientInvalid, and a certificate that expired by
-// now ReasonBootstrapClientExpired, both permanent until the Secret changes.
+// ParseBootstrapClient parses the bootstrap client in the Secret's tls.crt and tls.key. It returns
+// ReasonBootstrapClientInvalid if they do not parse or match, and ReasonBootstrapClientExpired if
+// the certificate has expired at now. Both are permanent until the Secret changes.
 func ParseBootstrapClient(secret string, crt, key []byte, now time.Time) (BootstrapClient, error) {
 	cert, err := tls.X509KeyPair(crt, key)
 	if err != nil {
@@ -102,51 +105,52 @@ func ParseBootstrapClient(secret string, crt, key []byte, now time.Time) (Bootst
 	return BootstrapClient{Secret: secret, Certificate: cert}, nil
 }
 
-// InstallRequest is the install of a node that waits in maintenance mode.
+// InstallRequest describes the install of a node that waits in maintenance mode.
 type InstallRequest struct {
-	// Address is where the node's chalkd answers, and Node the machine's name.
+	// Address is where the node's chalkd answers. Node is the machine's name.
 	Address, Node string
-	// Cluster is the node's cluster, whose images and documents the install takes.
+	// Cluster is the node's cluster. The install uses its images and documents.
 	Cluster *deliver.Cluster
-	// Secrets are the cluster's secrets store's, and Certificate an admin certificate of their
-	// cluster CA.
+	// Secrets is the content of the cluster's secrets store. Certificate is an admin certificate
+	// issued by its cluster CA.
 	Secrets     clustersecrets.Secrets
 	Certificate *tls.Certificate
-	// BootstrapClients are the cluster's bootstrap clients, which a node whose image carries a
-	// Bootstrap CA gets ahead of Certificate: the first that CA issued.
+	// BootstrapClients are the cluster's bootstrap clients. A node whose image has a Bootstrap CA
+	// is shown the first one that CA issued, in preference to Certificate.
 	BootstrapClients []BootstrapClient
-	// Presented, when set, hears which of BootstrapClients the node accepted, before the node
-	// gets anything.
+	// Presented is optional. It is called with the bootstrap client the node accepted, before
+	// anything is sent to the node.
 	Presented func(BootstrapClient)
-	// Fingerprint, when set, is the only certificate fingerprint the node may present; empty
-	// trusts the certificate it presents first.
+	// Fingerprint, if set, is the only certificate fingerprint the node may present. If it is
+	// empty, the first certificate the node presents is trusted.
 	Fingerprint string
-	// DialTimeout bounds reaching the node; zero leaves it to ctx.
+	// DialTimeout limits how long reaching the node may take. Zero means only ctx limits it.
 	DialTimeout time.Duration
-	// Pinned hears the fingerprint the install is pinned to before the node gets anything; its
-	// error stops the install and is returned as it is.
+	// Pinned is called with the pinned fingerprint before anything is sent to the node. If it
+	// returns an error, the install stops and returns that error unchanged.
 	Pinned func(ctx context.Context, fingerprint string) error
-	// Recheck refuses the install just before it is sent, as when the secrets store moved on.
+	// Recheck runs right before the install is sent and can still refuse it, for example because
+	// the secrets store changed.
 	Recheck func(ctx context.Context) error
-	// Sending hears that the install is sent next, once every check passed: from then on the
-	// node may hold a certificate of its name. Its error stops the install and is returned as
-	// it is.
+	// Sending is called after every check has passed, right before the install is sent. From then
+	// on the node may have a certificate for its name. If it returns an error, the install stops
+	// and returns that error unchanged.
 	Sending func(ctx context.Context) error
-	// Warn, when set, hears the warnings of the install's preflight.
+	// Warn is optional. It is called with each warning of the checks before the install.
 	Warn func(warning string)
 }
 
-// Install installs the node from maintenance mode, as chalkctl install --insecure does, or as
-// with --fingerprint when r.Fingerprint is set: it pins the connection to the certificate the
-// node presents, checks the node's config against the pool's image and sends the install over
-// that connection alone. A node that runs the installer installs the pool's image by digest onto
-// the system disk its config names. One that runs an image installs in place: with that image
-// when it is the pool's, without a pull, else with the pool's image by digest. A failure other
-// than Pinned's or Sending's is an *Error.
+// Install installs a node that waits in maintenance mode. It pins the connection to the certificate
+// the node presents, which must match r.Fingerprint if that is set, checks the node's config
+// against the pool's image, and sends the install over the same connection.
 //
-// The node's answer that it waits in maintenance mode comes over a connection nobody verified:
-// whoever answers at the address can give it. Install therefore sends nothing before Pinned has
-// recorded the fingerprint of the certificate the connection is pinned to.
+// A node that runs the installer pulls the pool's image by digest and writes it to the system disk
+// from its config. A node that runs an image installs in place. It pulls the pool's image only if
+// it runs another one.
+//
+// Until Pinned has recorded the certificate's fingerprint, Install sends nothing: the node's claim
+// to be in maintenance mode comes over an unverified connection, so anyone at that address could
+// have made it. Errors other than those of Pinned and Sending are of type *Error.
 func Install(ctx context.Context, r InstallRequest) error {
 	var docs []config.Document
 	fail := func(reason string, permanent bool, err error) error {
@@ -161,17 +165,17 @@ func Install(ctx context.Context, r InstallRequest) error {
 		dctx, cancel = context.WithTimeout(ctx, r.DialTimeout)
 	}
 	defer cancel()
-	// A preset fingerprint pins the first dial already, so a node that presents another
-	// certificate never gets a call; without one the node is trusted on first use.
+	// A preset fingerprint already pins the first connection, so a node with a different
+	// certificate never gets a call. Without one, the node is trusted on first use.
 	want := pki.NormalizeFingerprint(r.Fingerprint)
-	// The bootstrap clients first and the admin certificate last, as sdk.Trust picks among them.
+	// sdk.Trust picks in this order: the bootstrap clients first, the admin certificate last.
 	certs := make([]tls.Certificate, 0, len(r.BootstrapClients)+1)
 	for _, b := range r.BootstrapClients {
 		certs = append(certs, b.Certificate)
 	}
 	certs = append(certs, *r.Certificate)
-	// presented is the index of the certificate presented last to a node that named the CAs it
-	// accepts; -1 while none was.
+	// presented is the index of the last certificate presented to a node that listed the CAs it
+	// accepts, or -1 if there was none.
 	var presented atomic.Int64
 	presented.Store(-1)
 	trust := sdk.Trust{Fingerprint: want, Insecure: want == "", ClientCertificates: certs,
@@ -202,7 +206,7 @@ func Install(ctx context.Context, r InstallRequest) error {
 	if err != nil {
 		return fail(ReasonConfigFailed, true, err)
 	}
-	// The values to scrub come from the resolved config, before anything quotes them.
+	// Take the values to scrub from the resolved config, before anything quotes them.
 	if dc, err := r.Cluster.DesiredConfig(r.Node); err == nil {
 		docs = dc.Documents
 	}
@@ -214,7 +218,7 @@ func Install(ctx context.Context, r InstallRequest) error {
 		Node: r.Node, Secrets: r.Secrets, ClientCertificates: certs,
 		Flavors: r.Cluster.Flavors(), Now: now, Image: a.Reference, OntoDisk: info.GetInstaller(),
 	}
-	// Install reads the image again, through the node's mirrors as fleet read it.
+	// Install reads the image again, so it needs the same mirrors that fleet used for the node.
 	if req.Sources, err = nc.RegistrySources(a.Reference); err != nil {
 		return fail(ReasonImageUnreadable, false, err)
 	}
@@ -223,7 +227,8 @@ func Install(ctx context.Context, r InstallRequest) error {
 	case info.GetInstaller():
 		ct, err = r.Cluster.ImageContract(r.Node)
 	case a.Header.RootHash != "" && len(info.GetRootHash()) > 0 && hex.EncodeToString(info.GetRootHash()) == a.Header.RootHash:
-		// The node runs the pool's image: it installs that image in place, which needs no pull.
+		// The node already runs the pool's image. It installs that image in place and pulls
+		// nothing.
 		req.Image = ""
 		if ct, err = sdk.NodeContract(ctx, conn, r.Cluster.Flavors(), r.Node); err == nil {
 			req.Declarations, err = deliver.NodeDeclarations(r.Cluster, r.Node, ct, "the pool's image")
@@ -279,8 +284,8 @@ func Install(ctx context.Context, r InstallRequest) error {
 	}
 }
 
-// refused reports whether err refuses the node's config until the config or the image changes:
-// the client's check of it, or the node's.
+// refused reports whether err means that the node's config was refused, by the check on the client
+// or by the node. Trying again only helps once the config or the image changes.
 func refused(err error) bool {
 	if ne, ok := errors.AsType[*flavor.NodeError](err); ok && ne.Refused {
 		return true
@@ -288,9 +293,9 @@ func refused(err error) bool {
 	return sdk.Refused(err)
 }
 
-// presentedFingerprint is the fingerprint of the certificate the node at addr presents, read by a
-// connection pinned to want: one whose handshake fails at the fingerprint sends the node nothing.
-// It is empty when the node presents none.
+// presentedFingerprint returns the fingerprint of the certificate the node at addr presents, or ""
+// if it presents none. The connection is pinned to want, so if the fingerprint does not match, the
+// handshake fails and nothing is sent to the node.
 func presentedFingerprint(ctx context.Context, addr, want string, cert *tls.Certificate) string {
 	conn, err := sdk.Dial(addr, sdk.Trust{Fingerprint: want}, cert)
 	if err != nil {
@@ -301,9 +306,9 @@ func presentedFingerprint(ctx context.Context, addr, want string, cert *tls.Cert
 	return conn.Fingerprint()
 }
 
-// Scrub replaces each value of the Secrets among docs that msg holds with <redacted>, as it is
-// and as Go's %q and JSON escape it inside quotes, so an error that quotes a value carries it
-// into no Machine's status and no event. Values that overlap or touch in msg become one
+// Scrub replaces every value of the Secrets in docs that appears in msg with <redacted>. It also
+// finds values escaped by Go's %q or by JSON. This keeps Secret values quoted in an error out of
+// the Machine's status and out of events. Values that overlap or touch in msg become one
 // <redacted>, so no part of either is left.
 func Scrub(msg string, docs []config.Document) string {
 	var values []string
@@ -324,7 +329,7 @@ func Scrub(msg string, docs []config.Document) string {
 			}
 		}
 	}
-	// Every occurrence of every value, as a span [start, end) of msg.
+	// Collect every occurrence of every value as a span [start, end) of msg.
 	var spans [][2]int
 	for _, v := range values {
 		for i := 0; ; {
@@ -352,5 +357,5 @@ func Scrub(msg string, docs []config.Document) string {
 	return out.String()
 }
 
-// unquoted is s without its first and last byte, the quotes around a quoted string.
+// unquoted returns s without its first and last byte, which are the quotes.
 func unquoted(s string) string { return s[1 : len(s)-1] }

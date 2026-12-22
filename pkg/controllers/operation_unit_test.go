@@ -18,8 +18,8 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/ops"
 )
 
-// A job writes into the Operation it started with alone: once that one is deleted and another of
-// the name takes its place, neither the outcome nor the end of the job reaches the replacement.
+// A job reports only to the Operation it started with. If that one was deleted and another took its
+// name, the new one sees neither the outcome nor the end of the job.
 func TestAJobLeavesAReplacementOperationAlone(t *testing.T) {
 	s := runtime.NewScheme()
 	if err := errors.Join(clientgoscheme.AddToScheme(s), v1.AddToScheme(s)); err != nil {
@@ -56,8 +56,8 @@ func TestAJobLeavesAReplacementOperationAlone(t *testing.T) {
 	}
 }
 
-// A job started for an Operation that was deleted since, and replaced by another of the name,
-// leaves the replacement alone: it takes no Lease and writes no status.
+// If the Operation was already replaced when its job starts, the job takes no Lease and writes no
+// status.
 func TestAJobOfADeletedOperationLeavesTheReplacementAlone(t *testing.T) {
 	s := runtime.NewScheme()
 	if err := errors.Join(clientgoscheme.AddToScheme(s), v1.AddToScheme(s)); err != nil {

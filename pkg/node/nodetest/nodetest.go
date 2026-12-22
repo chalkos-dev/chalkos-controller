@@ -1,7 +1,6 @@
-// Package nodetest serves in-process chalkd nodes for the controller's tests: an installed node of
-// a cluster's secrets, a node in maintenance mode that records the installs it is sent, and an
-// image in an in-process registry. The nodes' and the image's schemas are chalkos's test fixtures,
-// which its schematest embeds.
+// Package nodetest runs chalkd nodes inside the test process for the controller's tests. It has
+// installed nodes, nodes in maintenance mode that record the installs they get, and images in an
+// in-process registry. The schemas are chalkos's test fixtures from schematest.
 package nodetest
 
 import (
@@ -43,10 +42,10 @@ import (
 	"github.com/chalkos-dev/chalkos/pkg/uki/ukitest"
 )
 
-// RootHash is the root hash a test node runs.
+// RootHash is the root hash of the image a test node runs.
 var RootHash = strings.Repeat("ab", 32)
 
-// Secrets is a new secrets file of the cluster, unflavored.
+// Secrets returns new secrets for the cluster, without a flavor.
 func Secrets(t testing.TB, cluster string) clustersecrets.Secrets {
 	t.Helper()
 	s, err := clustersecrets.Generate(cluster, "", time.Now())
@@ -56,31 +55,32 @@ func Secrets(t testing.TB, cluster string) clustersecrets.Secrets {
 	return s
 }
 
-// Installed serves the installed node name of the cluster of secrets, which runs RootHash and no
-// config.
+// Installed serves an installed node of the cluster that secrets belong to. It runs RootHash and
+// has no config.
 func Installed(t testing.TB, secrets clustersecrets.Secrets, name string) sdktest.Node {
 	t.Helper()
 	return Running(t, secrets, name, "")
 }
 
-// Running is Installed with the config of the version running, as Status reports it; "" runs
-// none.
+// Running is like Installed, but Status reports version as the running config. An empty version
+// means no config.
 func Running(t testing.TB, secrets clustersecrets.Secrets, name, version string) sdktest.Node {
 	t.Helper()
 	return running(t, secrets, name, version, nil, nil)
 }
 
-// Delivered is Running with the identity and the storage section STATE records of the documents on
-// the image of tag, as a node installed with them holds it: a delivery of documents of the same
-// SystemDisk changes no disk, and a rotation reissues the node's certificate for its identity and
-// changes the cluster CAs it verifies clients by.
+// Delivered is like Running, but the node also has the identity and the storage section that an
+// install with documents on the image tag would have recorded. Delivering documents with the same
+// SystemDisk therefore changes no disk. A rotation can reissue the node's certificate and change
+// the cluster CAs it accepts clients from.
 func Delivered(t testing.TB, secrets clustersecrets.Secrets, name, version, tag, documents string) sdktest.Node {
 	t.Helper()
 	return delivered(t, secrets, name, version, tag, documents, false)
 }
 
-// Booted is Delivered with the UKI it booted on its ESP: a blessed entry of the image test-metal
-// that boots RootHash. Its status then knows its boot, which a disruption waits for.
+// Booted is like Delivered, but the ESP also has the UKI the node booted: a blessed entry of the
+// image test-metal with RootHash. The node's status then includes its boot, which a disruption
+// waits for.
 func Booted(t testing.TB, secrets clustersecrets.Secrets, name, version, tag, documents string) sdktest.Node {
 	t.Helper()
 	return delivered(t, secrets, name, version, tag, documents, true)
@@ -114,11 +114,11 @@ func delivered(t testing.TB, secrets clustersecrets.Secrets, name, version, tag,
 	}
 	return running(t, secrets, name, version, identity, func(s *chalkd.Server) {
 		writeFile(t, filepath.Join(s.Paths.StateDir, "storage", "storage.json"), string(section))
-		// The node applies a config: it renders its outputs in place and keeps its hostname.
+		// The node applies configs: it renders outputs in place and keeps its hostname.
 		s.Loader.Render.Run = outputs.Direct{}
 		s.Loader.SetHostname = func(string) error { return nil }
-		// As chalkd, it verifies clients by the cluster CAs it trusts now, which a rotation of
-		// the cluster CA changes.
+		// Like chalkd, verify clients with the cluster CAs the node trusts now. A rotation of the
+		// cluster CA changes them.
 		s.ClientCAs = func() *x509.CertPool { return s.Certificate.ClientCAs() }
 		if booted {
 			writeFile(t, filepath.Join(s.Paths.ESP, "EFI", "Linux", "chalkos_1.efi"), string(ukitest.UKI(
@@ -128,8 +128,8 @@ func delivered(t testing.TB, secrets clustersecrets.Secrets, name, version, tag,
 	})
 }
 
-// running is Running, whose slot records identity, {} when nil, with setup changing the server
-// before it serves.
+// running implements Running. identity is written to the node's slot, or {} if it is nil. setup can
+// change the server before it starts.
 func running(t testing.TB, secrets clustersecrets.Secrets, name, version string, identity []byte, setup func(*chalkd.Server)) sdktest.Node {
 	t.Helper()
 	root := t.TempDir()
@@ -140,7 +140,7 @@ func running(t testing.TB, secrets clustersecrets.Secrets, name, version string,
 		RebootNode: sdktest.StayUp,
 	}
 	s.Loader = nodeconfig.LoaderUnder(root)
-	// The image test-metal, booting RootHash.
+	// The node runs the image test-metal with RootHash.
 	writeFile(t, s.Paths.OSRelease, "IMAGE_ID=chalkos\nIMAGE_VERSION=\"\"\nCHALKOS_IMAGE=test-metal\nCHALKOS_PLATFORM=metal\n")
 	writeFile(t, s.Paths.Cmdline, "init=/x usrhash="+RootHash+"\n")
 	if setup != nil {
@@ -162,7 +162,7 @@ func running(t testing.TB, secrets clustersecrets.Secrets, name, version string,
 	return n
 }
 
-// writeFile writes content to the file at path, creating its directory.
+// writeFile writes content to path and creates the directory if needed.
 func writeFile(t testing.TB, path, content string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -173,8 +173,8 @@ func writeFile(t testing.TB, path, content string) {
 	}
 }
 
-// Silent listens on an address that accepts connections and never answers, as a node that hangs
-// does, until the test ends, and returns the address.
+// Silent returns an address that accepts connections but never answers, like a node that hangs. It
+// listens until the test ends.
 func Silent(t testing.TB) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -205,33 +205,34 @@ func Silent(t testing.TB) string {
 	return ln.Addr().String()
 }
 
-// Installs are the install headers a node of Maintenance received, and how it answers.
+// Installs records the install headers a Maintenance node received, and controls how the node
+// answers.
 type Installs struct {
 	mu      sync.Mutex
 	headers []*nodev1.InstallHeader
 	answer  error
-	// infos counts the Info calls; past normalAfter, when that is set, the node answers them in
-	// normal mode.
+	// infos counts the Info calls. If normalAfter is set, the node answers calls beyond that number
+	// in normal mode.
 	infos, normalAfter int
 }
 
-// AnswerWith has the node answer each install it receives from now on with err; nil answers it
-// as installed.
+// AnswerWith makes the node answer every install from now on with err. With nil it answers that it
+// is installed.
 func (i *Installs) AnswerWith(err error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	i.answer = err
 }
 
-// NormalModeAfter has the node answer every Info call after the next n in normal mode, as a node
-// that rebooted into an install meanwhile.
+// NormalModeAfter makes the node answer the next n Info calls as before and all later ones in
+// normal mode, like a node that has rebooted into an install.
 func (i *Installs) NormalModeAfter(n int) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	i.normalAfter = i.infos + n
 }
 
-// Infos is how many Info calls the node received.
+// Infos returns how many Info calls the node received.
 func (i *Installs) Infos() int {
 	i.mu.Lock()
 	defer i.mu.Unlock()
@@ -246,15 +247,15 @@ func (i *Installs) normalMode() bool {
 	return i.normalAfter > 0 && i.infos > i.normalAfter
 }
 
-// Headers are the headers received so far, in order.
+// Headers returns the headers received so far, in order.
 func (i *Installs) Headers() []*nodev1.InstallHeader {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	return append([]*nodev1.InstallHeader(nil), i.headers...)
 }
 
-// installHandler answers Install as Installs says, and keeps the header it received; and Info in
-// normal mode.
+// installHandler records the header of each Install and answers as Installs says. Its Info answers
+// in normal mode; serveMaintenance uses it when Installs asks for normal mode.
 type installHandler struct {
 	nodev1connect.UnimplementedNodeServiceHandler
 	got *Installs
@@ -278,23 +279,23 @@ func (installHandler) Info(context.Context, *nodev1.InfoRequest) (*nodev1.InfoRe
 	return &nodev1.InfoResponse{Mode: nodev1.Mode_MODE_NORMAL}, nil
 }
 
-// Maintenance serves a node in maintenance mode whose image carries the cluster CA of secrets as
-// its Bootstrap CA: it accepts no client without a certificate of that CA. It runs the image of
-// RootHash, answers every install as installed and keeps answering in maintenance mode; Installs
-// has the headers it received.
+// Maintenance serves a node in maintenance mode. Its image has the cluster CA of secrets as its
+// Bootstrap CA, so it only accepts clients with a certificate from that CA. It runs the image with
+// RootHash. It answers every install as installed but stays in maintenance mode. Installs has the
+// headers it received.
 func Maintenance(t testing.TB, secrets clustersecrets.Secrets) (sdktest.Node, *Installs) {
 	t.Helper()
 	return serveMaintenance(t, secrets.CA.Current.CertKey(), sdktest.Maintenance())
 }
 
-// Bootstrap is Maintenance of a node whose image carries ca as its Bootstrap CA: it accepts no
-// client without a certificate of ca.
+// Bootstrap is like Maintenance, but the image has ca as its Bootstrap CA, so the node only accepts
+// clients with a certificate from ca.
 func Bootstrap(t testing.TB, ca pki.CertKey) (sdktest.Node, *Installs) {
 	t.Helper()
 	return serveMaintenance(t, ca, sdktest.Maintenance())
 }
 
-// BootstrapCA is a new Bootstrap CA of the name.
+// BootstrapCA returns a new Bootstrap CA called name.
 func BootstrapCA(t testing.TB, name string) pki.CertKey {
 	t.Helper()
 	ca, err := pki.NewCA(name, time.Now())
@@ -304,8 +305,8 @@ func BootstrapCA(t testing.TB, name string) pki.CertKey {
 	return ca
 }
 
-// BootstrapClient is a bootstrap client of ca, of the name, issued at issued for an hour, as
-// chalkbuild bootstrap-ca client issues it.
+// BootstrapClient returns a bootstrap client called name from ca, like chalkbuild bootstrap-ca
+// client. It is valid for one hour from issued.
 func BootstrapClient(t testing.TB, ca pki.CertKey, name string, issued time.Time) pki.CertKey {
 	t.Helper()
 	ck, err := pki.IssueClient(ca, name, pki.RoleAdmin, time.Hour, issued)
@@ -315,7 +316,7 @@ func BootstrapClient(t testing.TB, ca pki.CertKey, name string, issued time.Time
 	return ck
 }
 
-// Installer is Maintenance of a node that runs the installer, which installs onto a disk.
+// Installer is like Maintenance, but the node runs the installer, which installs onto a disk.
 func Installer(t testing.TB, secrets clustersecrets.Secrets) (sdktest.Node, *Installs) {
 	t.Helper()
 	s := sdktest.Maintenance()
@@ -323,7 +324,7 @@ func Installer(t testing.TB, secrets clustersecrets.Secrets) (sdktest.Node, *Ins
 	return serveMaintenance(t, secrets.CA.Current.CertKey(), s)
 }
 
-// serveMaintenance serves s in maintenance mode, accepting clients of ca alone.
+// serveMaintenance serves s in maintenance mode and only accepts clients of ca.
 func serveMaintenance(t testing.TB, ca pki.CertKey, s *chalkd.Server) (sdktest.Node, *Installs) {
 	t.Helper()
 	installs := &Installs{}
@@ -347,8 +348,8 @@ func serveMaintenance(t testing.TB, ca pki.CertKey, s *chalkd.Server) (sdktest.N
 	return node, installs
 }
 
-// Reboot has n serve a new self-signed certificate, as a node that boots again in maintenance
-// mode does, and returns its fingerprint.
+// Reboot gives n a new self-signed certificate, as a reboot in maintenance mode would, and returns
+// its fingerprint.
 func Reboot(t testing.TB, n sdktest.Node) string {
 	t.Helper()
 	ck, err := pki.SelfSigned("chalkd", time.Now())
@@ -367,14 +368,14 @@ func Reboot(t testing.TB, n sdktest.Node) string {
 	return pki.Fingerprint(leaf.Raw)
 }
 
-// SystemDisk and Network are documents of a node that the schemas of Image take.
+// SystemDisk and Network are node documents that the schemas of Image accept.
 const (
 	SystemDisk = "apiVersion: storage.chalkos.dev/v1alpha1\nkind: SystemDisk\nmetadata: {name: system}\nspec: {disk: {serial: chalk-target}}\n"
 	Network    = "apiVersion: networkd.chalkos.dev/v1alpha1\nkind: Network\nmetadata: {name: 10-uplink}\nspec: {network: {address: [10.0.0.21/24]}}\n"
 )
 
-// Documents are the documents of a MachineConfig from the YAML text of documents separated by
-// "---" lines. It panics on text that is no YAML of documents, which only a test writes.
+// Documents parses YAML documents separated by "---" lines into the documents of a MachineConfig.
+// It panics on invalid YAML, because the text always comes from a test.
 func Documents(text string) []v1.ConfigDocument {
 	var docs []v1.ConfigDocument
 	for _, part := range strings.Split("\n"+text, "\n---\n") {
@@ -394,24 +395,24 @@ func Documents(text string) []v1.ConfigDocument {
 	return docs
 }
 
-// InsecureRegistry is a Registry document that lets the controller and the node read ref's
-// registry, one Image serves in-process, over plain HTTP.
+// InsecureRegistry returns a Registry document that allows plain HTTP to ref's registry, for the
+// controller and the node. Image serves such a registry.
 func InsecureRegistry(ref string) string {
 	host, _, _ := strings.Cut(ref, "/")
 	return "apiVersion: oci.chalkos.dev/v1alpha1\nkind: Registry\nmetadata: {name: test}\nspec: {host: \"" + host + "\", insecure: true}\n"
 }
 
-// Image pushes the unflavored image test-metal for metal of the root hash, whose schemas take
-// SystemDisk and Network, to a registry served in-process, and returns its reference by tag and
-// by digest. The schemas are chalkos's test fixtures.
+// Image pushes the image test-metal, for the platform metal and without a flavor, to an in-process
+// registry. It returns the image's references by tag and by digest. The image's schemas are
+// chalkos's test fixtures and accept SystemDisk and Network.
 func Image(t testing.TB, rootHash string) (tag, digest string) {
 	t.Helper()
 	tag = ocitest.Registry(t) + "/lab/test-metal:v1"
 	return tag, Push(t, tag, rootHash)
 }
 
-// Push pushes the image of Image of the root hash to ref, as a tag that moves, and returns its
-// reference by digest.
+// Push pushes the same image as Image, with the given root hash, to the tag ref. Pushing again
+// moves the tag. It returns the reference by digest.
 func Push(t testing.TB, ref, rootHash string) string {
 	t.Helper()
 	md := `{"schemaVersion": 0, "id": "chalkos", "name": "test-metal", "platform": "metal", "rootHash": "` + rootHash + `", "kinds": []}`
@@ -421,24 +422,23 @@ func Push(t testing.TB, ref, rootHash string) string {
 	return ocitest.Push(t, img, ref)
 }
 
-// fixtureDescriptor is the descriptor of the flavor fixture of FlavoredImage: the operation
-// credential issues a client certificate from fixtureCA, derives from it, and calls no hook.
+// fixtureDescriptor is the descriptor of the flavor in FlavoredImage. Its operation credential
+// derives from fixtureCA, issues a client certificate from it and calls no hook.
 const fixtureDescriptor = `{"apiVersion": "orchestration.chalkos.dev/v1alpha1", "flavor": "fixture", "commands": {"names": ["fixture"]},
   "operations": {"credential": {"help": "Issue a credential", "derivesFrom": ["fixtureCA"], "steps": [
     {"name": "credential", "engine": "issue", "issue": {"from": "fixtureCA", "usages": ["client"], "subject": {"commonName": "'alice'"}, "validity": "'720h'"},
      "output": {"name": "credential", "type": "credential", "file": {"default": "credential.pem"}}}]}}}`
 
-// FixtureDeclarations are the materials of FlavoredImage: one x509-ca, fixtureCA, which no node
-// holds.
+// FixtureDeclarations returns the materials of FlavoredImage: one x509-ca called fixtureCA, which
+// is not sent to any node.
 func FixtureDeclarations() *materials.Declarations {
 	return &materials.Declarations{APIVersion: materials.APIVersion, Flavor: "fixture", Materials: map[string]materials.Material{
 		"fixtureCA": {Type: materials.X509CA, Subject: &materials.Subject{CommonName: "fixture"}, Algorithm: "ecdsa-p256", Lifetime: "1y"},
 	}}
 }
 
-// FlavoredImage pushes Image's image of the root hash with the flavor fixture: its descriptor, a
-// hook table without hooks, and FixtureDeclarations. It returns its references by tag and by
-// digest.
+// FlavoredImage pushes the same image as Image, but with the flavor fixture: its descriptor, a hook
+// table without hooks, and FixtureDeclarations. It returns the references by tag and by digest.
 func FlavoredImage(t testing.TB, rootHash string) (tag, digest string) {
 	t.Helper()
 	declarations, err := json.Marshal(FixtureDeclarations())

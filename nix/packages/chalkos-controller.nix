@@ -1,5 +1,4 @@
-# chalkos-controller, built with the Go toolchain of the pinned chalkos, which names the Go release
-# of chalkos's go.mod. Its Go tests run in the check go-test, which builds the same source.
+# The controller, built with chalkos's Go toolchain. The check go-test runs its tests.
 {
   lib,
   buildGoModule,
@@ -14,17 +13,16 @@
       ../../go.mod
       ../../go.sum
       ../../cmd
-      # The CRDs, which the envtest suites of the check go-test serve.
+      # The envtest suites install these CRDs.
       ../../config
-      # The example classes, which the golden tests of pkg/provision render.
+      # The golden tests of pkg/provision render these classes.
       ../../examples
       ../../pkg
       ../../test
     ];
   };
-  # .github/scripts/vendor-hash.sh sets it to the hash of the modules go.mod requires. The modules
-  # are a module download rather than vendor/, so the SBOM reads their licences from their source,
-  # as chalkos's programs do.
+  # Set by .github/scripts/vendor-hash.sh. proxyVendor keeps the modules' full source, from which
+  # the SBOM reads their licences.
   proxyVendor = true;
   vendorHash = "sha256-B9brQinN54/z4dpCvedL1cMq2ZFjmz7N7Flj6rblseU=";
   subPackages = [ "cmd/chalkos-controller" ];

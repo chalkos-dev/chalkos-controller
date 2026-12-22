@@ -17,8 +17,9 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
 )
 
-// decided runs the reconciler's decision on the Cluster c of members with a run manager that
-// has not started, and returns how soon it looks again and the Progressing condition.
+// decided runs the reconciler's decision for the Cluster c with these members and a run manager
+// that has not started. It returns how soon the reconciler looks again and the Progressing
+// condition.
 func decided(t *testing.T, members []runs.Member) (time.Duration, *metav1.Condition) {
 	t.Helper()
 	s := runtime.NewScheme()
@@ -38,7 +39,8 @@ func decided(t *testing.T, members []runs.Member) (time.Duration, *metav1.Condit
 	return after, meta.FindStatusCondition(c.Status.Conditions, v1.ConditionProgressing)
 }
 
-// A start the run manager refuses, as before it runs, is tried again soon.
+// If the run manager refuses a start, for example because it is not running yet, the reconciler
+// tries again soon.
 func TestARefusedStartIsTriedAgain(t *testing.T) {
 	after, p := decided(t, []runs.Member{{Name: "n1", Reached: true, Config: "v1", DesiredConfig: "v2", Image: "h", DesiredImage: "h"}})
 	if after != startRetry || p == nil || p.Status != metav1.ConditionFalse || p.Reason != runs.ReasonConfigDrift {
@@ -46,8 +48,8 @@ func TestARefusedStartIsTriedAgain(t *testing.T) {
 	}
 }
 
-// While the desired image or config of a node is unknown, as when its pool's image does not
-// answer, the controller neither starts nor stops a run, and looks again after readRetry.
+// While a node's desired image or config is unknown, for example because the registry does not
+// answer, the controller neither starts nor stops a run. It looks again after readRetry.
 func TestAnUnknownDesiredValueDecidesNothing(t *testing.T) {
 	after, p := decided(t, []runs.Member{
 		{Name: "n1", Reached: true, Config: "v1", DesiredConfig: "v2", Image: "h", DesiredImage: "h"},
