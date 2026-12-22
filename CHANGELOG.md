@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.9.0](https://github.com/chalkos-dev/chalkos-controller/compare/v0.8.1...v0.9.0) (2026-12-22)
+
+
+### Features
+
+* **images:** support references that name an index of several architectures ([#150](https://github.com/chalkos-dev/chalkos-controller/issues/150)) ([c509808](https://github.com/chalkos-dev/chalkos-controller/commit/c50980812aa6cf3257e13d069ca9746b1d3817bc))
+
+
+### Bug Fixes
+
+* **operations:** do not start an ended Operation again ([#151](https://github.com/chalkos-dev/chalkos-controller/issues/151)) ([b8aaf7c](https://github.com/chalkos-dev/chalkos-controller/commit/b8aaf7ca1b1f401f6c5114904246b8e6bbd98ac8))
+
 ## [0.8.1](https://github.com/chalkos-dev/chalkos-controller/compare/v0.8.0...v0.8.1) (2026-12-22)
 
 
