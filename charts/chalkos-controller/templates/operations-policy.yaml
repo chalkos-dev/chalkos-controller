@@ -1,6 +1,6 @@
-# Who may create which kind of Operation, as config/policy/operations.yaml: RBAC grants each kind
-# as a virtual subresource of operations, which this policy checks with the API server's
-# authorizer.
+# Controls who may create which kind of Operation. Keep in line with config/policy/operations.yaml.
+# RBAC grants each kind as a virtual subresource of operations, and this policy asks the API
+# server's authorizer whether the user has it.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:

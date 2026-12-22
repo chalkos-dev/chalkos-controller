@@ -13,8 +13,8 @@ import (
 	"github.com/chalkos-dev/chalkos/pkg/sdk/rotation"
 )
 
-// VersionsNow are the versions the store s gives the materials recorded names; a material the
-// store no longer holds is left out, which operation.Changed counts as changed.
+// VersionsNow returns the current versions in the store of the materials in recorded. Materials
+// missing from the store are left out, and operation.Changed treats them as changed.
 func VersionsNow(s clustersecrets.Secrets, recorded []v1.MaterialVersion) []operation.MaterialVersion {
 	var now []operation.MaterialVersion
 	for _, r := range recorded {
@@ -25,12 +25,14 @@ func VersionsNow(s clustersecrets.Secrets, recorded []v1.MaterialVersion) []oper
 	return now
 }
 
-// StaleOf is the Stale condition of a run Operation against now, the versions the cluster's store
-// gives its materials: False with ReasonCurrent while its recorded versions match; True
-// otherwise, keeping the reason a refresh set (Refreshing, RefreshFailed, NotRefreshable) and
-// MaterialsChanged else. target names the rotation the store records, for the message; empty
-// without one. ok is false for an Operation that records no versions, which has no Stale
-// condition.
+// StaleOf returns the Stale condition of a run Operation. now has the current versions of its
+// materials in the cluster's store. target is the rotation recorded in the store, used in the
+// message, or "" if there is none.
+//
+// The condition is False with ReasonCurrent if the recorded versions match now. Otherwise it is
+// True. It keeps a reason that a refresh has set (Refreshing, RefreshFailed or NotRefreshable) and
+// uses MaterialsChanged in all other cases. ok is false if the Operation has no recorded versions
+// and therefore no Stale condition.
 func StaleOf(o Op, now []operation.MaterialVersion, target string) (status metav1.ConditionStatus, reason, message string, ok bool) {
 	if o.Spec.Run == nil || len(o.Status.Materials) == 0 {
 		return "", "", "", false
@@ -63,9 +65,9 @@ func StaleOf(o Op, now []operation.MaterialVersion, target string) (status metav
 	return metav1.ConditionTrue, reason, message, true
 }
 
-// Tracked is a run Operation as a rotation's Outputs guard tracks it; false for one that records
-// no versions, as one whose first run failed. One the cluster's images can no longer run stays
-// tracked: the guard holds until it is deleted or finishNow passes it.
+// Tracked converts a run Operation for a rotation's Outputs guard. It returns false if the
+// Operation has no recorded versions, for example because its first run failed. An Operation that
+// cannot be refreshed still counts: the guard waits until someone deletes it or sets finishNow.
 func Tracked(namespace string, o Op) (rotation.TrackedOutput, bool) {
 	if o.Spec.Run == nil || len(o.Status.Materials) == 0 {
 		return rotation.TrackedOutput{}, false
@@ -81,8 +83,8 @@ func Tracked(namespace string, o Op) (rotation.TrackedOutput, bool) {
 	return t, true
 }
 
-// OutputsCurrent reports whether a rotation's guards have an Outputs guard whose outputs are all
-// current again: each Operation it lists is gone or no longer stale.
+// OutputsCurrent reports whether the rotation has an Outputs guard and none of the Operations it
+// lists is stale. A deleted Operation is not stale.
 func OutputsCurrent(guards []v1.RotationGuard, namespace string, others []Op) bool {
 	i := slices.IndexFunc(guards, func(g v1.RotationGuard) bool { return g.Kind == v1.GuardOutputs })
 	if i < 0 {

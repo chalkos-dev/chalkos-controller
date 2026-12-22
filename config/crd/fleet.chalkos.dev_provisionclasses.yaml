@@ -33,9 +33,9 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          ProvisionClass says how something is provisioned: the values a Provision may set, with
-          defaults, and a resource graph in KRO's format that makes the infrastructure and the Machines
-          and Endpoints that stand for it. A platform admin writes it.
+          ProvisionClass describes how something is provisioned. It defines the values a Provision may set,
+          with defaults, and a resource graph in KRO's format. The graph creates the infrastructure and the
+          Machines and Endpoints that represent it. ProvisionClasses are written by a platform admin.
         properties:
           apiVersion:
             description: |-
@@ -56,21 +56,21 @@ spec:
             type: object
           spec:
             description: |-
-              ProvisionClassSpec is a ProvisionClass's spec: the values a Provision may set and the resource
-              graph the controller renders for each Provision.
+              ProvisionClassSpec defines the values a Provision may set and the resource graph the controller
+              renders for each Provision.
             properties:
               resources:
                 description: |-
-                  Resources are the graph: the objects the class makes, as templates with ${} CEL
-                  expressions, and the objects it reads, as externalRefs. Every object is in the
+                  Resources is the graph. It has the objects the class creates, as templates with ${} CEL
+                  expressions, and the objects it only reads, as externalRefs. All objects are in the
                   Provision's namespace.
                 items:
                   description: ProvisionResource is a resource of a class's graph,
                     in KRO's resource format.
                   properties:
                     externalRef:
-                      description: ExternalRef reads objects the class does not make,
-                        in the Provision's namespace.
+                      description: ExternalRef reads objects in the Provision's namespace
+                        that the class does not create.
                       properties:
                         apiVersion:
                           description: APIVersion of the objects, such as v1.
@@ -144,8 +144,8 @@ spec:
                         rule: has(self.metadata.name) != has(self.metadata.selector)
                     forEach:
                       description: |-
-                        ForEach makes one object per element: each entry binds one variable to a ${…} expression
-                        of a list, and several entries make their cartesian product.
+                        ForEach creates one object per element of a list. Each entry binds one variable to a ${…}
+                        expression that returns a list. Several entries are combined into their cartesian product.
                       items:
                         additionalProperties:
                           type: string
@@ -154,28 +154,28 @@ spec:
                         type: object
                       type: array
                     id:
-                      description: ID names the resource in the graph's expressions,
-                        as ${vms.status}.
+                      description: ID is the resource's name in the graph's expressions,
+                        for example vms in ${vms.status}.
                       pattern: ^[a-z][a-zA-Z0-9]*$
                       type: string
                     includeWhen:
                       description: |-
-                        IncludeWhen are CEL expressions, each ${…}, that must all be true for the resource to be
-                        made; a resource that stops being included is removed.
+                        IncludeWhen is a list of CEL expressions, each written as ${…}. The resource is only
+                        created if all of them are true, and it is removed when that changes.
                       items:
                         type: string
                       type: array
                     readyWhen:
                       description: |-
-                        ReadyWhen are CEL expressions, each ${…}, that must all be true before the resources that
-                        read this one are rendered.
+                        ReadyWhen is a list of CEL expressions, each written as ${…}. Resources that read this one
+                        are only rendered once all of them are true.
                       items:
                         type: string
                       type: array
                     template:
                       description: |-
-                        Template is an object the class makes. It names no namespace: the controller puts it in
-                        the Provision's.
+                        Template is an object the class creates. It must not set a namespace, because the controller
+                        creates it in the Provision's namespace.
                       type: object
                       x-kubernetes-preserve-unknown-fields: true
                   required:
@@ -193,16 +193,16 @@ spec:
                 x-kubernetes-list-type: map
               schema:
                 description: |-
-                  Schema are the values a Provision may set, in KRO's SimpleSchema: a field name to a type and
-                  its markers, such as "integer | default=2 minimum=1", or to an object of such fields. The key
-                  chalkos is reserved: under schema.spec.chalkos the graph reads what the controller passes
-                  down, the cluster, the pool and the members.
+                  Schema defines the values a Provision may set, in KRO's SimpleSchema. It maps a field name to
+                  a type with markers, such as "integer | default=2 minimum=1", or to an object of such fields.
+                  The key chalkos is reserved: the controller passes the cluster, the pool and the members to
+                  the graph under schema.spec.chalkos.
                 type: object
                 x-kubernetes-preserve-unknown-fields: true
               types:
                 description: |-
-                  Types are custom SimpleSchema types the schema names, such as
-                  {"Port": {"name": "string", "port": "integer"}}. Names starting with chalkos are reserved.
+                  Types defines custom SimpleSchema types for use in the schema, such as {"Port": {"name":
+                  "string", "port": "integer"}}. Names starting with chalkos are reserved.
                 type: object
                 x-kubernetes-preserve-unknown-fields: true
             required:
@@ -213,8 +213,9 @@ spec:
             properties:
               conditions:
                 description: |-
-                  Conditions are Ready, whether the graph compiles and keeps the controller's rules, and
-                  Permitted, whether the controller may make and read every object it names.
+                  Conditions has two entries. Ready tells whether the graph compiles and follows the
+                  controller's rules. Permitted tells whether the controller has permission to create and read
+                  every object in it.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -274,14 +275,14 @@ spec:
                 - type
                 x-kubernetes-list-type: map
               observedGeneration:
-                description: ObservedGeneration is the generation of the spec the
-                  status describes.
+                description: ObservedGeneration is the generation of the spec that
+                  this status belongs to.
                 format: int64
                 type: integer
               outputs:
                 description: |-
-                  Outputs are the kinds of fleet.chalkos.dev the graph makes, such as Machine and Endpoint,
-                  in name order.
+                  Outputs lists the fleet.chalkos.dev kinds the graph creates, such as Machine and Endpoint,
+                  sorted by name.
                 items:
                   type: string
                 type: array

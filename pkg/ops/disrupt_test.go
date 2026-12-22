@@ -25,7 +25,7 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/ops"
 )
 
-// memOp is an Operation's status.disruption in memory.
+// memOp keeps an Operation's status.disruption in memory.
 type memOp struct {
 	mu sync.Mutex
 	d  v1.OperationDisruption
@@ -48,8 +48,8 @@ func (m *memOp) UpdateDisruption(_ context.Context, change func(*v1.OperationDis
 	return nil
 }
 
-// DisruptionStore keeps the record in the Operation's status and every fence it saves in the
-// cluster's record too, so the cluster's next run takes a token above it.
+// DisruptionStore keeps the record in the Operation's status. It also saves every fence in the
+// cluster's record, so the cluster's next run takes a higher token.
 func TestDisruptionStore(t *testing.T) {
 	op := &memOp{}
 	cluster := &engine.MemoryStore{}
@@ -70,7 +70,7 @@ func TestDisruptionStore(t *testing.T) {
 	if err != nil || version != v || back.Fence.Generation != 7 {
 		t.Errorf("Load = %+v %q %v", back, version, err)
 	}
-	// A cluster record ahead of the fence stays as it is.
+	// A cluster record with a newer fence does not change.
 	ahead := &engine.Record{APIVersion: engine.APIVersion, ID: "lab-up", Cluster: "lab", Fence: engine.RecordFence{Cluster: "lab", Generation: 9}}
 	_, cv, _ := cluster.Load(t.Context())
 	if _, err := cluster.Save(t.Context(), ahead, cv); err != nil {
@@ -84,7 +84,8 @@ func TestDisruptionStore(t *testing.T) {
 	}
 }
 
-// A record an older controller saved in the Operation's status reads with its token.
+// A record that an older controller saved in the Operation's status can be read, including its
+// token.
 func TestDisruptionStoreReadsAnOlderRecord(t *testing.T) {
 	op := &memOp{d: v1.OperationDisruption{Version: 2, Record: &apiextensionsv1.JSON{Raw: []byte(
 		`{"apiVersion": "engine.chalkos.dev/v1alpha1", "cluster": "lab", "fence": {"cluster": "lab", "generation": 7}}`)}}}
@@ -94,8 +95,8 @@ func TestDisruptionStoreReadsAnOlderRecord(t *testing.T) {
 	}
 }
 
-// disruptDescriptor holds a node with a drain on the other node, behind a quorum gate there, and
-// releases it with an uncordon that runs also when the run fails.
+// disruptDescriptor holds a node by draining it from the other node, after a quorum gate there
+// passes. It releases the node with an uncordon, which also runs if the run fails.
 const disruptDescriptor = `{"apiVersion": "orchestration.chalkos.dev/v1alpha1", "flavor": "chalktest",
 	"phases": {
 		"beforeReboot": {"timeout": "1m",
@@ -103,8 +104,8 @@ const disruptDescriptor = `{"apiVersion": "orchestration.chalkos.dev/v1alpha1", 
 			"actions": [{"hook": "drain", "on": {"anyOf": "node.name != target.name"}}]},
 		"afterReboot": {"actions": [{"hook": "uncordon", "on": {"anyOf": "node.name != target.name"}, "completion": true}]}}}`
 
-// disruptLab is a disruption's environment over the simulated nodes n1 and n2 of the cluster lab,
-// whose images carry disruptDescriptor, with the cluster's record in memory and a fake Machine.
+// disruptLab is the environment of a disruption in the cluster lab. It has the simulated nodes n1
+// and n2, whose images have disruptDescriptor, a cluster record in memory and a fake Machine.
 type disruptLab struct {
 	env     *ops.Env
 	sim     *simnode.Cluster
@@ -117,7 +118,7 @@ func newDisruptLab(t *testing.T) *disruptLab {
 	return newDisruptLabOf(t, disruptDescriptor)
 }
 
-// newDisruptLabOf is newDisruptLab with the nodes' images carrying descriptor.
+// newDisruptLabOf is like newDisruptLab, but the nodes' images have the given descriptor.
 func newDisruptLabOf(t *testing.T, descriptor string) *disruptLab {
 	t.Helper()
 	table := simnode.Table(t, "chalktest",
@@ -135,7 +136,7 @@ func newDisruptLabOf(t *testing.T, descriptor string) *disruptLab {
 	return l
 }
 
-// hooks are the hook calls the nodes ran, as "drain on n2", without replays.
+// hooks returns the hook calls the nodes ran, for example "drain on n2", without replays.
 func (l *disruptLab) hooks() []string {
 	var out []string
 	for _, e := range l.sim.History() {
@@ -146,18 +147,19 @@ func (l *disruptLab) hooks() []string {
 	return out
 }
 
-// fakeMachine is a Machine with a disrupt request, and its Operation's status.disruption.
+// fakeMachine is a Machine with a disrupt request, together with its Operation's status.disruption.
 type fakeMachine struct {
 	mu                 sync.Mutex
 	reason             string
 	approved, returned time.Time
-	// clearAfter clears the request once that many polls after the approval asked for it.
+	// clearAfter is how many polls after the approval the request clears.
 	clearAfter                 int
 	polls                      int
 	approves, returns, overdue int
 	store                      engine.Store
-	// shown is whether the Machine's condition shows the approval; stopAtApprove has Approve
-	// show it and fail before it stamps it, as a controller that stops between the two writes.
+	// shown is true once the Machine's condition shows the approval. stopAtApprove makes Approve
+	// show it and then fail before it records it, like a controller that stops between the two
+	// writes.
 	shown, stopAtApprove bool
 }
 
@@ -226,15 +228,15 @@ func disruptJob() ops.Job {
 	return ops.Job{Name: "n1-disrupt", UID: "uid-d", Spec: v1.OperationSpec{ClusterRef: v1.LocalRef{Name: "lab"}, Disrupt: &v1.NameOperation{Name: "n1"}}}
 }
 
-// started is the job of a retry: the Operation started before.
+// started returns job as a retry, with an Operation that has started before.
 func started(job ops.Job) ops.Job {
 	now := metav1.Now()
 	job.Status.Started = &now
 	return job
 }
 
-// A disruption holds the node, approves it, waits for the request to clear, and releases the node
-// once it is back; the cluster's record takes its token.
+// A disruption holds the node, approves the request and waits for it to clear. It releases the node
+// once it is back. The cluster's record gets the disruption's token.
 func TestDisruptApprovesAndReleases(t *testing.T) {
 	testwait.Bubble(t, func(t *testing.T) {
 		l := newDisruptLab(t)
@@ -256,7 +258,7 @@ func TestDisruptApprovesAndReleases(t *testing.T) {
 	})
 }
 
-// A hand-made Operation, for a Machine without a request, is refused on its first attempt.
+// An Operation made by hand, for a Machine without a request, is refused on its first attempt.
 func TestDisruptRefusesWithoutARequest(t *testing.T) {
 	testwait.Bubble(t, func(t *testing.T) {
 		l := newDisruptLab(t)
@@ -267,7 +269,7 @@ func TestDisruptRefusesWithoutARequest(t *testing.T) {
 	})
 }
 
-// A retry whose request cleared meanwhile is cancelled, and no hook runs.
+// If the request has cleared before a retry, the Operation is cancelled and no hook runs.
 func TestDisruptCancelledOnARetry(t *testing.T) {
 	testwait.Bubble(t, func(t *testing.T) {
 		l := newDisruptLab(t)
@@ -281,7 +283,8 @@ func TestDisruptCancelledOnARetry(t *testing.T) {
 	})
 }
 
-// A request withdrawn while the node is held releases it without an approval.
+// If the request is withdrawn while the node is being held, the node is released without an
+// approval.
 func TestDisruptWithdrawnDuringTheHold(t *testing.T) {
 	testwait.Bubble(t, func(t *testing.T) {
 		l := newDisruptLab(t)
@@ -301,7 +304,7 @@ func TestDisruptWithdrawnDuringTheHold(t *testing.T) {
 	})
 }
 
-// A disruption approved longer than Overdue warns once and keeps the node held.
+// A disruption that stays approved for longer than Overdue warns once, and the node stays held.
 func TestDisruptWarnsOnceWhenOverdue(t *testing.T) {
 	testwait.Bubble(t, func(t *testing.T) {
 		l := newDisruptLab(t)
@@ -321,8 +324,8 @@ func TestDisruptWarnsOnceWhenOverdue(t *testing.T) {
 	})
 }
 
-// A disruption resumed after its approval, as after a restart, does not hold the node again; it
-// waits for the request to clear and releases the node.
+// A disruption that resumes after its approval, for example after a restart, does not hold the node
+// again. It waits for the request to clear and releases the node.
 func TestDisruptResumesAfterApproval(t *testing.T) {
 	testwait.Bubble(t, func(t *testing.T) {
 		l := newDisruptLab(t)
@@ -346,9 +349,9 @@ func TestDisruptResumesAfterApproval(t *testing.T) {
 	})
 }
 
-// An attempt that showed the approval on the Machine and stopped before it stamped it leaves the
-// node held: the infrastructure acts and clears the request, and the resumed run waits for the
-// node and releases it, approving nothing twice, instead of cancelling.
+// An attempt can show the approval on the Machine and stop before it records it, which leaves the
+// node held. The infrastructure then acts and clears the request. The resumed run must not cancel
+// or approve again. It waits for the node and releases it.
 func TestDisruptRecoversAShownApproval(t *testing.T) {
 	testwait.Bubble(t, func(t *testing.T) {
 		l := newDisruptLab(t)
@@ -372,8 +375,8 @@ func TestDisruptRecoversAShownApproval(t *testing.T) {
 	})
 }
 
-// A hold whose gate denies fails with an error the Operation retries, not a refusal; the retry
-// holds the node once the gate passes.
+// If a gate denies the hold, the error is retried and is not a refusal. The retry holds the node
+// once the gate passes.
 func TestDisruptHoldDenied(t *testing.T) {
 	testwait.Bubble(t, func(t *testing.T) {
 		l := newDisruptLab(t)
@@ -398,8 +401,8 @@ func TestDisruptHoldDenied(t *testing.T) {
 	})
 }
 
-// disruptiveDescriptor is disruptDescriptor with a disruptive gate on the target, whose condition
-// holds in a cluster of fewer than three nodes, as an etcd quorum gate's does for a voter.
+// disruptiveDescriptor is disruptDescriptor with a disruptive gate on the target. The gate triggers
+// in a cluster of fewer than three nodes, like an etcd quorum gate does for a voter.
 const disruptiveDescriptor = `{"apiVersion": "orchestration.chalkos.dev/v1alpha1", "flavor": "chalktest",
 	"phases": {
 		"beforeReboot": {"timeout": "1m",
@@ -409,9 +412,9 @@ const disruptiveDescriptor = `{"apiVersion": "orchestration.chalkos.dev/v1alpha1
 			"actions": [{"hook": "drain", "on": {"anyOf": "node.name != target.name"}}]},
 		"afterReboot": {"actions": [{"hook": "uncordon", "on": {"anyOf": "node.name != target.name"}, "completion": true}]}}}`
 
-// A disruption whose gate is disruptive is held back, unless the rollout of the Cluster and of the
-// node's MachinePool both allow disruption: the error the Operation retries says how to allow it,
-// and an allowed hold says the gate's reason.
+// A disruption with a disruptive gate only goes ahead if the rollouts of the Cluster and of the
+// node's MachinePool both allow it. Otherwise it is retried, and the error says how to allow it. If
+// it is allowed, the output has the gate's reason.
 func TestDisruptDisruptiveGate(t *testing.T) {
 	const reason = "the cluster loses its quorum while n1 is held"
 	for _, tc := range []struct {
@@ -457,8 +460,8 @@ func TestDisruptDisruptiveGate(t *testing.T) {
 	}
 }
 
-// A run or a disruption refused for a disruptive gate names the Cluster's field that allows it,
-// not chalkctl's flag; other errors stay as they are.
+// The error for a disruptive gate must point to the Cluster's field that allows it, not to
+// chalkctl's flag. Other errors do not change.
 func TestDisruptionHint(t *testing.T) {
 	refused := fmt.Errorf("plan: %w", &engine.DisruptionError{Reasons: []string{"no other router carries the routes while router reboots"}})
 	got := ops.DisruptionHint(refused).Error()

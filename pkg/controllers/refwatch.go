@@ -21,12 +21,12 @@ import (
 	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
 )
 
-// refGVK is the kind of an externalRef.
+// refGVK returns the kind of an externalRef.
 func refGVK(r *api.ExternalRef) schema.GroupVersionKind {
 	return schema.FromAPIVersionAndKind(r.APIVersion, r.Kind)
 }
 
-// refKinds are the kinds of the class's externalRefs, each once.
+// refKinds returns the distinct kinds of the class's externalRefs.
 func refKinds(class *api.ProvisionClass) []schema.GroupVersionKind {
 	var out []schema.GroupVersionKind
 	for _, res := range class.Spec.Resources {
@@ -37,9 +37,8 @@ func refKinds(class *api.ProvisionClass) []schema.GroupVersionKind {
 	return out
 }
 
-// refMatches reports whether obj can be an object the externalRef reads: one of its fixed name,
-// or with labels its selector selects. A name or selector with a ${} expression, or one that does
-// not parse, matches every object.
+// refMatches reports whether the externalRef may read obj, by its name or its labels. If the name
+// or selector contains a ${} expression or cannot be parsed, every object matches.
 func refMatches(r *api.ExternalRef, obj client.Object) bool {
 	m := r.Metadata
 	switch {
@@ -64,8 +63,8 @@ func refMatches(r *api.ExternalRef, obj client.Object) bool {
 	return err != nil || sel.Matches(labels.Set(obj.GetLabels()))
 }
 
-// refTargets are the Provisions of obj's namespace whose class reads objects of gvk through an
-// externalRef that obj can be.
+// refTargets returns requests for the Provisions in obj's namespace whose class may read obj, which
+// is of the kind gvk, through an externalRef.
 func refTargets(gvk schema.GroupVersionKind, obj client.Object, classes []api.ProvisionClass, provisions []api.Provision) []reconcile.Request {
 	reads := map[string]bool{}
 	for _, c := range classes {
@@ -82,11 +81,12 @@ func refTargets(gvk schema.GroupVersionKind, obj client.Object, classes []api.Pr
 	return out
 }
 
-// refWatches watches the objects of each kind a Ready class reads through an externalRef, and
-// evaluates the Provisions that read a changed one. The informers hold metadata only; the
-// Provision reconciler reads the objects past the cache. A watch is never removed:
-// controller-runtime cannot stop one, so a kind no class reads any more keeps an idle informer
-// until the controller restarts.
+// refWatches watches the kinds that Ready classes read through externalRefs. When such an object
+// changes, the Provisions that read it are evaluated again. The informers only cache metadata, and
+// the Provision reconciler reads the objects past the cache.
+//
+// controller-runtime cannot stop a single watch. If no class reads a kind any more, its idle
+// informer stays until the controller restarts.
 type refWatches struct {
 	ctrl   controller.Controller
 	cache  cache.Cache
@@ -96,7 +96,7 @@ type refWatches struct {
 	watched map[schema.GroupVersionKind]bool
 }
 
-// ensure watches the kinds of the class's externalRefs that are not watched yet.
+// ensure starts watches for those kinds of the class's externalRefs that are not watched yet.
 func (w *refWatches) ensure(class *api.ProvisionClass) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -118,7 +118,7 @@ func (w *refWatches) ensure(class *api.ProvisionClass) error {
 	return nil
 }
 
-// targets maps a changed object of gvk to the Provisions that read it.
+// targets maps a changed object of the kind gvk to the Provisions that read it.
 func (w *refWatches) targets(gvk schema.GroupVersionKind) handler.TypedMapFunc[*metav1.PartialObjectMetadata, reconcile.Request] {
 	return func(ctx context.Context, obj *metav1.PartialObjectMetadata) []reconcile.Request {
 		var classes api.ProvisionClassList

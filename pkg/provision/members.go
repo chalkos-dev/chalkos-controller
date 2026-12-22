@@ -7,43 +7,44 @@ import (
 	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
 )
 
-// MachineState is what Members needs to know of a member's Machine.
+// MachineState is the part of a member's Machine that Members uses.
 type MachineState struct {
 	// Exists: the Machine exists.
 	Exists bool
-	// Deleting: the Machine is being deleted, and not by the controller's removal of its member.
+	// Deleting: the Machine is being deleted, but not because the controller removes its member.
 	Deleting bool
 	// Running: the Machine's phase is Running.
 	Running bool
 	// Joined: the Machine's Joined condition is True.
 	Joined bool
-	// Replace is the reason of the replace request the Machine carries, from AnnotationReplace or
-	// AnnotationReplaceRequested; "" for none.
+	// Replace is the reason of the Machine's replace request, from AnnotationReplace or
+	// AnnotationReplaceRequested. It is empty if there is no request.
 	Replace string
 }
 
-// Member is a member as a class reads it.
+// Member is a member as a class sees it.
 type Member struct {
 	Name string `json:"name"`
 }
 
-// Members takes one step from the members a Provision has toward replicas, oldest first:
+// Members moves the members of a Provision one step closer to replicas. have is sorted oldest
+// first.
 //
-//   - each member's state follows its Machine;
-//   - a member whose Machine was deleted by hand, or vanished after it existed, is removed, and
-//     the replica count brings a new one;
-//   - beyond replicas, flagged members are removed first, then members that do not run, newest
-//     first, then the newest;
-//   - a flagged member, one whose Machine carries a replace request or that has a ReplaceReason,
-//     gets a replacement member, one per Provision at a time, and is removed once its
-//     replacement joined;
-//   - missing replicas are appended with names from newName;
-//   - a removed member is dropped once gone says its objects are gone.
+//   - Each member's state follows its Machine.
+//   - If a member's Machine was deleted by hand or disappeared, the member is removed. The replica
+//     count then adds a new one.
+//   - If there are more members than replicas, flagged members are removed first. Members that do not
+//     run come next, newest first, and then the newest.
+//   - A member is flagged if its Machine has a replace request or if it has a ReplaceReason. It gets a
+//     replacement and is removed once the replacement has joined. A Provision replaces one member at a
+//     time.
+//   - Missing replicas are added with names from newName.
+//   - A removed member is dropped once gone says that its objects are gone.
 //
-// A replacement whose member is still active is a surge and counts for no replica. The request's
-// reason is recorded in ReplaceReason when the surge is appended; from then on the replacement
-// completes whether the request stands or not. A request that clears before its surge exists
-// cancels it.
+// While the old member is still active, its replacement is a surge and does not count as a replica.
+// When the surge is added, the reason of the request is saved in ReplaceReason. From then on the
+// replacement completes even if the request is withdrawn. A request that is withdrawn earlier has
+// no effect.
 func Members(have []api.ProvisionMember, replicas int, machines map[string]MachineState, gone func(string) bool, newName func() string) []api.ProvisionMember {
 	out := slices.Clone(have)
 	for i := range out {
@@ -76,7 +77,7 @@ func Members(have []api.ProvisionMember, replicas int, machines map[string]Machi
 		}
 		return idx
 	}
-	// Scale-down goes first, so a flagged member beyond replicas is removed without a surge.
+	// Scale down first, so a flagged member beyond replicas is removed without a surge.
 	for c := counted(); len(c) > replicas; c = counted() {
 		out[scaleDownPick(out, c, machines)].State = api.MemberRemoving
 	}
@@ -88,7 +89,7 @@ func Members(have []api.ProvisionMember, replicas int, machines map[string]Machi
 			return o.Replaces != "" && o.State != api.MemberRemoving && active(o.Replaces)
 		})
 	}
-	// Flagged members, oldest first; a surge appended here is never flagged itself.
+	// Handle flagged members, oldest first. A surge that is added here is never flagged itself.
 	for i := range out {
 		if out[i].State == api.MemberRemoving {
 			continue
@@ -101,7 +102,7 @@ func Members(have []api.ProvisionMember, replicas int, machines map[string]Machi
 		case r >= 0 && out[r].State == api.MemberRunning && machines[out[r].Name].Joined:
 			out[i].State = api.MemberRemoving
 		case r >= 0:
-			// The surge joins.
+			// Wait for the surge to join.
 		case !liveSurge():
 			out[i].ReplaceReason = reason
 			out = append(out, api.ProvisionMember{Name: newName(), State: api.MemberPending, Replaces: out[i].Name})
@@ -115,8 +116,8 @@ func Members(have []api.ProvisionMember, replicas int, machines map[string]Machi
 	})
 }
 
-// scaleDownPick is the counted member scale-down removes first: a flagged one, oldest first;
-// then one that does not run, newest first; then the newest.
+// scaleDownPick returns the counted member to remove first. Flagged members come first, oldest
+// first. Members that do not run come next, newest first, and then the newest member.
 func scaleDownPick(out []api.ProvisionMember, counted []int, machines map[string]MachineState) int {
 	for _, i := range counted {
 		if out[i].ReplaceReason != "" || machines[out[i].Name].Replace != "" {
@@ -131,7 +132,7 @@ func scaleDownPick(out []api.ProvisionMember, counted []int, machines map[string
 	return counted[len(counted)-1]
 }
 
-// Active are the members the graph renders: every member not being removed.
+// Active returns the members the graph renders: all members that are not being removed.
 func Active(members []api.ProvisionMember) []Member {
 	var out []Member
 	for _, m := range members {

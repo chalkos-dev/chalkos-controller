@@ -10,8 +10,8 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
 )
 
-// TestAddToScheme registers every kind and its list under the group and version of chalkos's
-// fleet kinds, next to them in one scheme.
+// TestAddToScheme: every kind and its list can be registered in the same scheme as chalkos's fleet
+// kinds, under the same group and version.
 func TestAddToScheme(t *testing.T) {
 	s := runtime.NewScheme()
 	if err := fleetv1.AddToScheme(s); err != nil {

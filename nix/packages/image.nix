@@ -1,8 +1,6 @@
-# The controller's container image, ghcr.io/chalkos-dev/chalkos-controller:v<version>, as a Docker
-# image archive that kind load image-archive, docker load and crane push read. It holds the static
-# controller binary and the CA certificates and runs the binary as the user 65532, which
-# /etc/passwd names nonroot. The layers are uncompressed, so crane digest --tarball computes the
-# digest that crane push gives the image.
+# The controller's container image as a Docker archive, for docker load, kind load image-archive and
+# crane push. It contains the static binary and the CA certificates, and runs as the user nonroot
+# (65532). The layers are uncompressed so that crane computes the digest the pushed image will have.
 {
   lib,
   dockerTools,

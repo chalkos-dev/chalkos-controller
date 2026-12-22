@@ -1,5 +1,5 @@
-# Prepares a runner to build the flake: installs Nix and wires up the binary cache. Each workflow
-# that builds the flake runs it after the checkout.
+# Installs Nix and connects it to the binary cache. Run it after the checkout in every workflow that
+# builds the flake.
 name: nix
 description: Install Nix and the binary cache
 
@@ -13,9 +13,9 @@ runs:
   using: composite
   steps:
     - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9 # v32.0.0
-    # The binary cache in the GitHub Actions cache: a job substitutes what main's runs and its
-    # pull request's earlier runs built and, unless it only reads, uploads what it builds when it
-    # ends. Paths cache.nixos.org signs stay out of it.
+    # The binary cache lives in the GitHub Actions cache. A job reads what main and earlier runs of
+    # its pull request built, and uploads its own builds at the end unless it is read-only. Paths
+    # signed by cache.nixos.org are not uploaded.
     - uses: Mic92/hestia@dfed9ced335d28978ba74e513939a10db1f71025 # v3.1.0
       with:
         version: v3.1.0

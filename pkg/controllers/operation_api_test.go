@@ -15,13 +15,13 @@ import (
 
 var prod = v1.LocalRef{Name: "prod"}
 
-// op is an Operation of the spec in ns.
+// op returns an Operation with spec in ns.
 func op(ns, name string, spec v1.OperationSpec) *v1.Operation {
 	return &v1.Operation{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}, Spec: spec}
 }
 
-// The API server refuses Operations without a cluster, of two kinds or none, that change their
-// cluster or request, or that unset a rotation's finishNow.
+// The API server refuses an Operation without a cluster, or with no kind or two kinds. It also
+// refuses changes to the cluster or the request, and unsetting a rotation's finishNow.
 func TestOperationRules(t *testing.T) {
 	ns := namespace(t)
 	for name, spec := range map[string]v1.OperationSpec{
@@ -41,7 +41,8 @@ func TestOperationRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	update(t, ns, "rot", &v1.Operation{}, func(o *v1.Operation) { o.Spec.Rotate.FinishNow = true })
-	// The controller writes the status meanwhile, so each change is of the Operation as it is now.
+	// The controller writes the status at the same time, so read the Operation again before each
+	// change.
 	refused := func(name, want string, change func(*v1.Operation)) {
 		t.Helper()
 		eventually(t, func() error {
@@ -66,8 +67,8 @@ func TestOperationRules(t *testing.T) {
 	refused("rev", "request cannot change", func(o *v1.Operation) { o.Spec.Revoke.Name = "n2" })
 }
 
-// A user may create an Operation only of a kind RBAC grants them as the virtual subresource
-// operations/core.<kind>, or operations/<flavor>.<operation>.
+// A user may only create Operations of the kinds that RBAC grants them, as the virtual subresource
+// operations/core.<kind> or operations/<flavor>.<operation>.
 func TestPolicyChecksTheKind(t *testing.T) {
 	ns := namespace(t)
 	carol := userClient(t, "carol")
@@ -86,8 +87,8 @@ func TestPolicyChecksTheKind(t *testing.T) {
 	}
 }
 
-// A disrupt Operation needs operations/core.disrupt: core.remove, which the controller's other
-// Operation of a Machine takes, does not grant it.
+// A disrupt Operation needs operations/core.disrupt. Having core.remove, which also acts on a
+// Machine, is not enough.
 func TestPolicyChecksDisrupt(t *testing.T) {
 	ns := namespace(t)
 	dave, erin := userClient(t, "dave"), userClient(t, "erin")
@@ -106,8 +107,8 @@ func TestPolicyChecksDisrupt(t *testing.T) {
 	}
 }
 
-// The ClusterRole the controller ships with grants the kinds of the Operations it creates for
-// Machines, which the policy checks: remove, retire and disrupt. It grants no other kind.
+// The controller's own ClusterRole must grant exactly the kinds of Operations that it creates for
+// Machines: remove, retire and disrupt. The policy applies to the controller too.
 func TestShippedRoleGrantsTheControllersOperations(t *testing.T) {
 	ns := namespace(t)
 	raw, err := os.ReadFile("../../config/rbac/role.yaml")

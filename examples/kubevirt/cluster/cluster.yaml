@@ -1,8 +1,10 @@
-# A chalkos Kubernetes cluster from nothing: a load balancer for its API, one control plane and
-# one worker, each a KubeVirt VM of the classes in ../classes. Every image is pinned by digest:
-# the chalkos-k8s release in the Cluster's images, its containerDisk in each pool Provision's
-# bootDisk, and the Kubernetes images in the Cluster document. Without spec.secrets on the
-# Cluster, the controller creates the secrets store prod-secrets with a new cluster CA.
+# A complete chalkos Kubernetes cluster: a load balancer for the API, one control plane and one
+# worker. The nodes are KubeVirt VMs from the classes in ../classes.
+#
+# Every image is pinned by digest: the chalkos-k8s release in the Cluster's images, its
+# containerDisk in each Provision's bootDisk, and the Kubernetes images in the Cluster document. The
+# Cluster has no spec.secrets, so the controller creates the secrets store prod-secrets with a new
+# cluster CA.
 apiVersion: v1
 kind: Namespace
 metadata: {name: prod}
@@ -26,7 +28,8 @@ spec:
           coredns: registry.k8s.io/coredns/coredns:v1.14.6@sha256:900f9c109f7a33545d3c811516e8376df9019147b750f5ce3e254468769176ea
           pause: registry.k8s.io/pause:3.10.2@sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4
           flannel: ghcr.io/flannel-io/flannel:v0.28.9@sha256:708a2c9c1cfbfe529d1dbb249cb7113af117f3ed26b5e3e4c8ee015e10555204
-    # VXLAN between the VMs' pod addresses; 1400 leaves room under kind's 1500.
+    # VXLAN between the VMs' pod addresses. An MTU of 1400 leaves room for its headers within kind's
+    # 1500.
     - apiVersion: k8s.chalkos.dev/v1alpha1
       kind: Flannel
       metadata: {name: default}
@@ -61,8 +64,8 @@ spec:
     k8s: {source: {oci: "ghcr.io/chalkos-dev/chalkos-k8s/k8s-1-37-kvm:v0.10.0@sha256:ec7f2d5fdf04ce1209a7ac48d6567ed628ecadaec5945060ba04d2e4465480d4"}}
   configs: [{name: cluster}]
 ---
-# Every machine of a pool installs onto the VM's one disk, which the fact rootDisk: /dev/vda that
-# kubevirt-node sets on each Machine names, with an 8 GB VAR partition.
+# Every machine installs onto the only disk of its VM, with an 8 GB VAR partition. kubevirt-node
+# sets the disk as the fact rootDisk: /dev/vda on each Machine.
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: MachinePool
 metadata: {name: control-plane, namespace: prod}
@@ -93,8 +96,8 @@ spec:
         disk: {path: "${machine.spec.facts.rootDisk}"}
         var: {size: 8G}
 ---
-# The load balancer of the API: a Service of type LoadBalancer in front of the control planes,
-# whose address cloud-provider-kind gives, and the Endpoint api the Cluster document names.
+# The load balancer of the API: a Service of type LoadBalancer in front of the control planes, and
+# the Endpoint api that the Cluster document refers to. cloud-provider-kind assigns the address.
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: Provision
 metadata: {name: prod-api, namespace: prod}
@@ -107,8 +110,8 @@ spec:
     ports: [{name: apiserver, port: 6443}]
 ---
 # One VM per member of each pool, on the kind workers labelled for the pool. bootDisk is the
-# containerDisk of the Cluster's image, by its digest alone: CDI's registry source takes no tag next
-# to a digest.
+# containerDisk of the Cluster's image. It has no tag, because CDI does not accept a tag together
+# with a digest.
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: Provision
 metadata: {name: prod-control-plane, namespace: prod}

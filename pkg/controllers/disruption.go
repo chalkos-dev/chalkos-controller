@@ -30,25 +30,27 @@ import (
 
 // Reasons of a Machine's Disruption condition.
 const (
-	// DisruptionPending: a request stands; the controller holds the node, or waits to.
+	// DisruptionPending: a disruption is requested, and the controller is holding the node or
+	// waiting to do so.
 	DisruptionPending = "Pending"
 	// DisruptionApproved: the node is held, and the infrastructure may interrupt it.
 	DisruptionApproved = "Approved"
-	// DisruptionReturning: the request cleared; the controller waits for the node to come back.
+	// DisruptionReturning: the request was withdrawn, and the controller waits for the node to come
+	// back.
 	DisruptionReturning = "Returning"
 	// DisruptionDone: the node came back and was released.
 	DisruptionDone = "Done"
-	// DisruptionCancelled: the request cleared before approval.
+	// DisruptionCancelled: the request was withdrawn before it was approved.
 	DisruptionCancelled = "Cancelled"
 )
 
-// disruptRequest is the reason of the Machine's disrupt request, the user's before the class's;
-// "" for none.
+// disruptRequest returns the reason of the Machine's disrupt request, or "" if there is none. A
+// user's request takes precedence over the class's.
 func disruptRequest(m *v1.Machine) string {
 	return cmp.Or(m.Annotations[api.AnnotationDisrupt], m.Annotations[api.AnnotationDisruptRequested])
 }
 
-// disruptName is the name of the Machine's disrupt Operation.
+// disruptName returns the name of the Machine's disrupt Operation.
 func disruptName(machine string) string { return machine + "-disrupt" }
 
 // setDisruption sets the Machine's Disruption condition and reports whether its reason or
@@ -57,20 +59,24 @@ func setDisruption(ctx context.Context, c client.Client, key client.ObjectKey, s
 	return setDisruptionUnless(ctx, c, key, status, reason, msg, nil)
 }
 
-// setPending sets the Machine's Disruption condition Pending with msg, unless the disrupt
-// Operation approved the node meanwhile: from then on the Operation writes the condition.
+// setPending sets the Machine's Disruption condition to Pending with msg. It changes nothing if the
+// disrupt Operation has approved the node in the meantime, because from then on the Operation
+// writes the condition.
 func setPending(ctx context.Context, c client.Client, key client.ObjectKey, msg string) (bool, error) {
 	return setDisruptionUnless(ctx, c, key, metav1.ConditionTrue, DisruptionPending, msg, func(_ *v1.Machine, old *metav1.Condition) bool {
 		return old != nil && old.Status == metav1.ConditionTrue && (old.Reason == DisruptionApproved || old.Reason == DisruptionReturning)
 	})
 }
 
-// endDisruption sets the Machine's Disruption condition False with reason and msg at the end of
-// the disrupt Operation op, unless the condition is True while another disrupt Operation of the
-// Machine's cluster holds it: one that started and has not ended. The end of an older Operation
-// never overwrites the hold of a newer one; one that ended or never started holds nothing. The
-// Operations are read past the cache after the Machine, whose write conflicts if another
-// Operation wrote it since.
+// endDisruption sets the Machine's Disruption condition to False with reason and msg when the
+// disrupt Operation op ends.
+//
+// It changes nothing if another disrupt Operation of the Machine in the same cluster has started
+// and not ended. That Operation may be holding the node, and the end of an older one must not
+// overwrite this.
+//
+// The Operations are read past the cache and after the Machine. If another Operation writes the
+// Machine in between, the write here fails with a conflict and is retried.
 func endDisruption(ctx context.Context, c client.Client, reader client.Reader, key client.ObjectKey, op, reason, msg string) (bool, error) {
 	var listErr error
 	changed, err := setDisruptionUnless(ctx, c, key, metav1.ConditionFalse, reason, msg, func(m *v1.Machine, old *metav1.Condition) bool {
@@ -90,8 +96,8 @@ func endDisruption(ctx context.Context, c client.Client, reader client.Reader, k
 	return changed, errors.Join(err, listErr)
 }
 
-// setDisruptionUnless is setDisruption, which leaves alone a Machine and condition keep reports
-// true for.
+// setDisruptionUnless works like setDisruption, but changes nothing if keep returns true for the
+// Machine and its current condition.
 func setDisruptionUnless(ctx context.Context, c client.Client, key client.ObjectKey, status metav1.ConditionStatus, reason, msg string, keep func(*v1.Machine, *metav1.Condition) bool) (bool, error) {
 	changed := false
 	err := setMachineStatus(ctx, c, key, func(m *v1.Machine) {
@@ -105,14 +111,18 @@ func setDisruptionUnless(ctx context.Context, c client.Client, key client.Object
 	return changed, err
 }
 
-// disruption is the Machine reconciler's step for disrupt requests. A request on a Machine whose
-// node was never installed is approved at once: nothing is there to hold. Otherwise the step
-// creates the Operation <machine>-disrupt, which holds the node, hands it over and releases it,
-// and keeps the Machine's Disruption condition Pending until the Operation approved it, with a
-// message that follows the Operation. A request that clears while the Operation waits in the queue
-// deletes it; one that clears while it runs is the Operation's to see. A failed Operation is
-// deleted --run-retry after it finished, and one that succeeded when a new request comes, so the
-// next pass creates a new one.
+// disruption handles a Machine's disrupt request.
+//
+// If the node was never installed, there is nothing to hold and the request is approved
+// immediately. Otherwise it creates the Operation <machine>-disrupt, which holds the node, hands it
+// over and releases it. Until the Operation approves the disruption, the Machine's Disruption
+// condition is Pending and its message follows the Operation.
+//
+// If the request is withdrawn before the Operation has started, the Operation is deleted. Once it
+// runs, it notices the withdrawal itself.
+//
+// A failed Operation is deleted --run-retry after it finished, and a succeeded one when there is a
+// new request. The next reconcile then creates a new one.
 func (r *MachineReconciler) disruption(ctx context.Context, m *v1.Machine) (ctrl.Result, error) {
 	key := client.ObjectKeyFromObject(m)
 	reason := disruptRequest(m)
@@ -148,8 +158,8 @@ func (r *MachineReconciler) disruption(ctx context.Context, m *v1.Machine) (ctrl
 		if reason == "" {
 			return ctrl.Result{}, nil
 		}
-		// A request on the Machine as the API server has it now: the cache may still show the one
-		// the Operation saw clear.
+		// Read the request past the cache. The cache may still have the old request, whose
+		// withdrawal the Operation has already seen.
 		var now v1.Machine
 		if err := r.SecretReader.Get(ctx, key, &now); err != nil || disruptRequest(&now) == "" {
 			return ctrl.Result{}, client.IgnoreNotFound(err)
@@ -158,7 +168,8 @@ func (r *MachineReconciler) disruption(ctx context.Context, m *v1.Machine) (ctrl
 	case reason == "" && op.Status.Started == nil && (op.Status.Phase == "" || op.Status.Phase == v1.OperationPending):
 		return ctrl.Result{}, r.deleteDisruption(ctx, m, &op, metav1.ConditionFalse, DisruptionCancelled, "the request cleared before the Operation "+op.Name+" started")
 	case reason == "" || op.Status.Disruption != nil && op.Status.Disruption.Approved != nil:
-		// The Operation runs, or retries: it sees the request and writes the condition itself.
+		// The Operation is running or will retry. It watches the request and writes the condition
+		// itself.
 		return ctrl.Result{}, nil
 	case op.Status.Phase == v1.OperationPaused && op.Status.Retry != nil:
 		return ctrl.Result{}, r.heldBack(ctx, m, progressMessage(&op))
@@ -174,9 +185,9 @@ func (r *MachineReconciler) disruption(ctx context.Context, m *v1.Machine) (ctrl
 	return ctrl.Result{}, err
 }
 
-// disruptionFinished ends the Machine's Disruption condition with the outcome of its succeeded
-// Operation op while the condition is still True: an Operation whose write of the Machine failed,
-// or a controller that stopped before it, left the Machine behind.
+// disruptionFinished sets the Machine's Disruption condition to the outcome of its succeeded
+// Operation op, if the condition is still True. That happens when the Operation could not write the
+// Machine, or the controller stopped before it did.
 func (r *MachineReconciler) disruptionFinished(ctx context.Context, m *v1.Machine, cond *metav1.Condition, op *v1.Operation) error {
 	if cond == nil || cond.Status != metav1.ConditionTrue {
 		return nil
@@ -192,9 +203,9 @@ func (r *MachineReconciler) disruptionFinished(ctx context.Context, m *v1.Machin
 	return err
 }
 
-// disruptionWithout ends the Disruption condition of a Machine without a request or an Operation:
-// a node never installed was approved and is done; a request that waited for the cluster or the
-// replacement is cancelled.
+// disruptionWithout ends the Disruption condition of a Machine that has neither a request nor an
+// Operation. The outcome is Done if the disruption was approved because the node was never
+// installed. If the request was still waiting for the cluster or a replacement, it is Cancelled.
 func (r *MachineReconciler) disruptionWithout(ctx context.Context, m *v1.Machine, cond *metav1.Condition) error {
 	if cond == nil || cond.Status != metav1.ConditionTrue {
 		return nil
@@ -216,9 +227,9 @@ func (r *MachineReconciler) disruptionWithout(ctx context.Context, m *v1.Machine
 	return nil
 }
 
-// disruptionRequested acts on a request of a Machine without a disrupt Operation: it approves one
-// whose node was never installed, waits while the controller released the cluster or the Machine
-// is replaced, and creates the Operation otherwise.
+// disruptionRequested handles a request on a Machine without a disrupt Operation. It approves the
+// request if the node was never installed. It waits if the cluster does not exist or has been
+// released, or the Machine is being replaced. Otherwise it creates the Operation.
 func (r *MachineReconciler) disruptionRequested(ctx context.Context, m *v1.Machine, reason string) (ctrl.Result, error) {
 	key := client.ObjectKeyFromObject(m)
 	if !ranInstalled(m) {
@@ -264,8 +275,8 @@ func (r *MachineReconciler) disruptionRequested(ctx context.Context, m *v1.Machi
 	return ctrl.Result{}, err
 }
 
-// replaced reports whether the Machine is being replaced: it carries a replace request, or its
-// Provision recorded why its member is replaced.
+// replaced reports whether the Machine is being replaced: it has a replace request, or its
+// Provision has recorded a reason for replacing the member.
 func (r *MachineReconciler) replaced(ctx context.Context, m *v1.Machine) (bool, error) {
 	if replaceReason(m) != "" {
 		return true, nil
@@ -281,8 +292,8 @@ func (r *MachineReconciler) replaced(ctx context.Context, m *v1.Machine) (bool, 
 	return slices.ContainsFunc(p.Status.Members, func(pm api.ProvisionMember) bool { return pm.Name == m.Name && pm.ReplaceReason != "" }), nil
 }
 
-// heldBack sets the Machine's Disruption condition Pending with msg, which says why the hold
-// failed and when the controller tries again, and records DisruptionHeldBack once per message.
+// heldBack sets the Machine's Disruption condition to Pending. msg says why the hold failed and
+// when the controller tries again. The event DisruptionHeldBack is recorded once per message.
 func (r *MachineReconciler) heldBack(ctx context.Context, m *v1.Machine, msg string) error {
 	changed, err := setPending(ctx, r.Client, client.ObjectKeyFromObject(m), msg)
 	if changed && err == nil {
@@ -291,8 +302,8 @@ func (r *MachineReconciler) heldBack(ctx context.Context, m *v1.Machine, msg str
 	return err
 }
 
-// deleteDisruption deletes the Machine's disrupt Operation op and, when reason is set, ends the
-// Machine's Disruption condition with it, with the event Disruption<reason>.
+// deleteDisruption deletes the Machine's disrupt Operation op. If reason is set, it also updates
+// the Machine's Disruption condition and records the event Disruption<reason>.
 func (r *MachineReconciler) deleteDisruption(ctx context.Context, m *v1.Machine, op *v1.Operation, status metav1.ConditionStatus, reason, msg string) error {
 	if err := r.Client.Delete(ctx, op, client.Preconditions{UID: &op.UID}); client.IgnoreNotFound(err) != nil {
 		return err
@@ -307,7 +318,8 @@ func (r *MachineReconciler) deleteDisruption(ctx context.Context, m *v1.Machine,
 	return nil
 }
 
-// progressMessage is the message of op's Progressing condition, or its error: what it waits for.
+// progressMessage describes what op is waiting for or which error it had, from its Progressing
+// condition or its retry record.
 func progressMessage(op *v1.Operation) string {
 	if r := op.Status.Retry; r != nil && op.Status.Phase == v1.OperationPaused {
 		if c := meta.FindStatusCondition(op.Status.Conditions, v1.ConditionProgressing); c != nil && c.Reason == ops.ReasonRetryWait {
@@ -321,15 +333,15 @@ func progressMessage(op *v1.Operation) string {
 	return fmt.Sprintf("Operation %s waits for the cluster's Lease", op.Name)
 }
 
-// machineDisruption is the ops.Disruption of a disrupt Operation: it reads the request of the
-// Machine the Operation names past the cache, and writes the Machine's Disruption condition, its
-// events and the Operation's status.disruption.
+// machineDisruption implements ops.Disruption for a disrupt Operation. It reads the request from
+// the Machine past the cache, and writes the Machine's Disruption condition and events and the
+// Operation's status.disruption.
 type machineDisruption struct {
 	client   client.Client
 	reader   client.Reader
 	recorder events.EventRecorder
 	op       client.ObjectKey
-	// opUID is the UID of the Operation op the job started with.
+	// opUID is the UID of the Operation that the job was started for.
 	opUID   types.UID
 	machine client.ObjectKey
 	store   *ops.DisruptionStore
@@ -340,7 +352,7 @@ var _ ops.Disruption = (*machineDisruption)(nil)
 func (d *machineDisruption) Requested(ctx context.Context) (string, error) {
 	var m v1.Machine
 	if err := d.reader.Get(ctx, d.machine, &m); err != nil {
-		// A Machine that is gone asks for nothing.
+		// A deleted Machine has no request.
 		return "", client.IgnoreNotFound(err)
 	}
 	return disruptRequest(&m), nil
@@ -360,17 +372,19 @@ func (d *machineDisruption) State(ctx context.Context) (approved, returned time.
 	return approved, returned, nil
 }
 
-// Approve writes the Machine's condition before the Operation's status: an Operation that
-// records the approval, which a resume does not give again, has shown it to the class.
+// Approve writes the Machine's condition first and the Operation's status second. An approval is
+// not repeated when the Operation resumes, so the class must have seen it before it is recorded
+// there.
 func (d *machineDisruption) Approve(ctx context.Context, reason string) error {
 	return d.mark(ctx, DisruptionApproved, "DisruptionApproved", "the node is held; the infrastructure may interrupt it: "+reason,
 		func(s *v1.OperationDisruption, now *metav1.Time) { s.Approved = now })
 }
 
-// Recover stamps status.disruption.approved, unless it is there, when the Machine's Disruption
-// condition is Approved or Returning: the Operation resumes a run that held the node, and no other
-// Operation of the Machine runs, so the approval the Machine shows is the one it published before
-// it stopped. The stamp is the time of the recovery.
+// Recover returns the time of the approval that the Operation gave before it was interrupted, or
+// zero if there was none. It handles the case where the Machine's condition was written but
+// status.disruption.approved was not, and then sets the latter to the current time.
+//
+// The Machine's condition can be trusted because no other Operation runs for this Machine.
 func (d *machineDisruption) Recover(ctx context.Context) (time.Time, error) {
 	var m v1.Machine
 	if err := d.reader.Get(ctx, d.machine, &m); err != nil {
@@ -383,7 +397,8 @@ func (d *machineDisruption) Recover(ctx context.Context) (time.Time, error) {
 	var approved time.Time
 	err := operationDisruption{client: d.client, reader: d.reader, key: d.op, uid: d.opUID}.UpdateDisruption(ctx, func(s *v1.OperationDisruption) error {
 		if s.Approved == nil {
-			// To the second, as the status keeps it, so a later Recover returns the same time.
+			// Round to seconds, like the status does, so that a later Recover returns the same
+			// time.
 			now := metav1.Now().Rfc3339Copy()
 			s.Approved = &now
 		}
@@ -398,8 +413,8 @@ func (d *machineDisruption) Returned(ctx context.Context) error {
 		func(s *v1.OperationDisruption, now *metav1.Time) { s.Returned = now })
 }
 
-// mark sets the Machine's Disruption condition True with reason and msg, records the event on it,
-// and stamps status.disruption with set.
+// mark sets the Machine's Disruption condition to True with reason and msg, records the event on
+// the Machine, and updates status.disruption with set.
 func (d *machineDisruption) mark(ctx context.Context, reason, event, msg string, set func(*v1.OperationDisruption, *metav1.Time)) error {
 	if _, err := setDisruption(ctx, d.client, d.machine, metav1.ConditionTrue, reason, msg); err != nil {
 		return err
@@ -420,7 +435,7 @@ func (d *machineDisruption) Overdue(ctx context.Context, since time.Duration) er
 
 func (d *machineDisruption) Store() engine.Store { return d.store }
 
-// event records an event on the Machine; a Machine that cannot be read gets none.
+// event records an event on the Machine. If the Machine cannot be read, the event is dropped.
 func (d *machineDisruption) event(ctx context.Context, typ, reason, note string) {
 	var m v1.Machine
 	if err := d.reader.Get(ctx, d.machine, &m); err != nil {
@@ -429,18 +444,18 @@ func (d *machineDisruption) event(ctx context.Context, typ, reason, note string)
 	d.recorder.Eventf(&m, nil, typ, reason, "Disrupt", "%s", note)
 }
 
-// operationDisruption is an Operation's status.disruption, read and written past the cache, so a
-// save's version check sees the last save.
+// operationDisruption reads and writes an Operation's status.disruption past the cache, so that a
+// save's version check is made against the last save.
 type operationDisruption struct {
 	client client.Client
 	reader client.Reader
 	key    client.ObjectKey
-	// uid is the UID of the Operation the job started with: one that replaced it since counts as
-	// gone, NotFound.
+	// uid is the UID of the Operation that the job was started for. If another Operation has taken
+	// its name, the original counts as NotFound.
 	uid types.UID
 }
 
-// get reads the Operation of the job.
+// get reads the Operation that the job was started for.
 func (o operationDisruption) get(ctx context.Context, op *v1.Operation) error {
 	if err := o.reader.Get(ctx, o.key, op); err != nil {
 		return err
@@ -478,8 +493,8 @@ func (o operationDisruption) UpdateDisruption(ctx context.Context, change func(*
 	})
 }
 
-// disruptionEnded writes the end of a disrupt Operation that succeeded into its Machine: the
-// Disruption condition False with the outcome's reason, Done or Cancelled, and its event.
+// disruptionEnded updates the Machine after its disrupt Operation succeeded. It sets the Disruption
+// condition to False with the outcome's reason, Done or Cancelled, and records an event.
 func disruptionEnded(ctx context.Context, c client.Client, reader client.Reader, recorder events.EventRecorder, op *v1.Operation, out ops.Outcome) error {
 	key := client.ObjectKey{Namespace: op.Namespace, Name: op.Spec.Disrupt.Name}
 	if changed, err := endDisruption(ctx, c, reader, key, op.Name, out.Reason, out.Message); err != nil || !changed {

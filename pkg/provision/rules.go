@@ -7,14 +7,16 @@ import (
 	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
 )
 
-// membersPath is the list a class's Machines iterate, membersExpr the forEach expression of it.
+// membersPath is the list that a class's Machines must iterate. membersExpr is the matching forEach
+// expression.
 const (
 	membersPath = "schema.spec.chalkos.members"
 	membersExpr = "${" + membersPath + "}"
 )
 
-// machineRules checks the resources that make Machines: each iterates the members with one
-// forEach variable and names its Machine after the member, so the controller owns every name.
+// machineRules checks the resources that create Machines. Each must iterate the members with one
+// forEach variable and name its Machine after the member. This way the controller chooses every
+// name.
 func machineRules(class *api.ProvisionClass, machines []string) error {
 	for _, r := range class.Spec.Resources {
 		if !slices.Contains(machines, r.ID) {

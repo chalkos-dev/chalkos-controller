@@ -1,30 +1,28 @@
-# Releases chalkos-controller, as chalkos's release workflow releases chalkos. On every push to
-# main, release-please opens or updates the release pull request, as a draft, from the Conventional
-# Commits since the last release. Once a maintainer has marked that pull request ready for review
-# and merged it, release-please tags the release and creates its GitHub release. The same run then
-# publishes the release from the tagged commit: it pushes the image
-# ghcr.io/chalkos-dev/chalkos-controller:<tag>, signs it with cosign and attests its provenance and
-# its SBOM, pushes the Helm chart, which names the image by its digest, to
-# oci://ghcr.io/chalkos-dev/charts and signs and attests it too, uploads install.yaml, which names
-# the image by its digest as well, and the SBOM with their checksums, signatures and attestations,
-# and adds the image's digest and the install commands to the release notes.
+# Releases chalkos-controller.
 #
-# release-please acts with a GitHub App's token, from the secrets RELEASE_APP_ID and
-# RELEASE_APP_PRIVATE_KEY, because a pull request, a label, a tag or a return to draft that the
-# workflow's own token makes starts no workflow, and the release pull request must run ci. The
-# publishing job runs in this workflow for the same reason rather than on the tag. Every job runs
-# in chalkos-dev/chalkos-controller alone, so a fork neither releases nor publishes.
+# On every push to main, release-please opens or updates a draft release pull request. When a
+# maintainer marks it ready and merges it, release-please creates the tag and the GitHub release.
+# The same run then publishes:
 #
-# Started by hand with dry-run, the default, the workflow builds the image, the chart and the assets
-# of the ref it runs on and lists them with the image's digest, but pushes, signs and uploads
-# nothing; the assets and the chart are the run's artifact. Started by hand on main without dry-run, it does what a push does.
+# - the image ghcr.io/chalkos-dev/chalkos-controller:<tag>,
+# - the Helm chart in oci://ghcr.io/chalkos-dev/charts,
+# - install.yaml, the SBOM and the checksums as release assets.
 #
-# Once release-please has tagged a release, no later run reports it as created, so a release whose
-# run was cancelled or failed before plan publishes nothing on its own. Started by hand with tag,
-# such as v0.2.0, the workflow skips release-please and builds that tag's commit instead; plan
-# fails unless version.nix at the tag names the same version. With dry-run, the default, it only
-# lists the release. Without dry-run, started on main and for a tag with a GitHub release, it
-# publishes the image and assets of that release as the merge's run would have.
+# All of them are signed with cosign and have provenance attestations. The chart and install.yaml
+# refer to the image by digest.
+#
+# release-please uses a GitHub App's token (RELEASE_APP_ID, RELEASE_APP_PRIVATE_KEY). Events made
+# with the workflow's own token start no workflows, so CI would not run on the release pull request.
+# For the same reason, publishing happens in this run and not in one started by the tag.
+#
+# Starting it by hand:
+#
+# - With dry-run (the default) it builds everything and keeps the assets as an artifact, but
+#   publishes nothing.
+# - On main without dry-run it does the same as a push.
+# - With tag, such as v0.2.0, and dry-run off, it publishes an existing release again. Use this
+#   when a run failed or was cancelled after the tag was created, since later runs do not pick that
+#   release up.
 name: release
 
 on:
@@ -44,10 +42,9 @@ on:
 permissions: {}
 
 jobs:
-  # Only the newest push to main matters for the release pull request, so a newer run cancels
-  # an older one. A merged release pull request whose run is cancelled is released by the next
-  # push to main or by starting this workflow by hand without dry-run. Once release-please has
-  # tagged the release, only a run started by hand with its tag publishes it.
+  # A newer push cancels this job. If that hits the run of a merged release pull request before the
+  # tag exists, the next push to main makes the release. After that, start the workflow by hand with
+  # the tag.
   release-please:
     if: github.repository == 'chalkos-dev/chalkos-controller' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.dry-run && inputs.tag == ''))
     runs-on: ubuntu-latest
@@ -83,17 +80,15 @@ jobs:
           permission-contents: write
           permission-issues: write
           permission-pull-requests: write
-      # release-please-config.json and .release-please-manifest.json configure it.
+      # Configured in release-please-config.json and .release-please-manifest.json.
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         id: release
         with:
           token: ${{ steps.app.outputs.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
-      # release-please opens the release pull request as a draft, but keeps a ready one ready when
-      # it rebuilds it. Returning it to draft keeps a rebuilt pull request from merging until a
-      # maintainer marks it ready for review again, which runs ci on it. gh does nothing to a pull
-      # request that is already a draft.
+      # release-please does not turn a ready pull request back into a draft when it rebuilds it. Do
+      # that here, so that a maintainer has to look at the new content and CI runs again.
       - name: Return the release pull request to draft
         if: steps.release.outputs.prs_created == 'true'
         env:
@@ -105,11 +100,9 @@ jobs:
             gh pr ready --undo "$number"
           done
 
-  # The commit to build, its tag, v<version> of version.nix, which the image records, and whether
-  # the run publishes. A run started by hand with tag builds that tag's commit and publishes it
-  # unless it is a dry run.
-  # Publishes start one at a time and are never cancelled; dry runs queue by ref. The lock is on
-  # this job rather than the workflow, so a long publish or dry run never holds up release-please.
+  # Decides which commit to build, its tag, and whether to publish. Publishing runs one at a time
+  # and is never cancelled. The lock is on this job so that a long build does not hold up
+  # release-please.
   plan:
     needs: release-please
     if: ${{ !cancelled() && github.repository == 'chalkos-dev/chalkos-controller' && (needs.release-please.outputs.created == 'true' || (needs.release-please.result == 'skipped' && github.event_name != 'push')) }}
@@ -129,7 +122,7 @@ jobs:
         with:
           ref: ${{ needs.release-please.outputs.sha || (inputs.tag != '' && format('refs/tags/{0}', inputs.tag)) || github.sha }}
           persist-credentials: false
-          # main's history, to check that a published commit is on main.
+          # Full history, to check that the commit is on main.
           fetch-depth: 0
       - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9 # v32.0.0
       - name: Plan the release
@@ -158,7 +151,7 @@ jobs:
               publish=false
             else
               publish=true
-              # The signatures name the workflow on main, as the merge's run would.
+              # The signatures contain the workflow's ref, which verifiers expect to be main.
               if [ "$REF" != refs/heads/main ]; then
                 echo "::error title=Not main::a release is published from main, not from $REF; start the run on main"
                 exit 1
@@ -177,9 +170,8 @@ jobs:
           else
             publish=false
           fi
-          # GitHub serves a commit of any fork by its SHA. A published commit must be on main, but
-          # need not be main's head: release-please tags the merge of the release pull request,
-          # which a later push may have passed.
+          # GitHub also serves commits of forks by their SHA, so check that this one is on main. It
+          # may be older than main's tip.
           if [ "$publish" = true ] && ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
             echo "::error title=Not on main::$(git rev-parse HEAD) is not a commit of main; only a commit of main is published"
             exit 1
@@ -190,17 +182,15 @@ jobs:
             echo "publish=$publish"
           } >>"$GITHUB_OUTPUT"
 
-  # Builds the image, the chart, install.yaml and the SBOM and, when the run publishes, pushes the
-  # image, signs its digest and attests its provenance and its SBOM in the registry, pushes, signs
-  # and attests the chart, signs the assets, attests their provenance, uploads them to the release
-  # and adds the image and the chart to the release notes.
+  # Builds everything. When publishing, it also pushes, signs and attests the image and the chart,
+  # uploads the assets and completes the release notes.
   publish:
     needs: plan
     if: ${{ !cancelled() && github.repository == 'chalkos-dev/chalkos-controller' && needs.plan.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
-      # gh release upload and gh release edit.
+      # For gh release upload and gh release edit.
       contents: write
       # Hestia checks which cached packs GitHub has evicted.
       actions: read
@@ -218,13 +208,12 @@ jobs:
         with:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
-      # The release builds substitute from the cache but write nothing to it.
+      # Reads the binary cache but does not write to it.
       - uses: ./.github/actions/nix
         with:
           read-only: true
-      # The image archive, install.yaml and the chart, whose image is the archive's digest, which
-      # crane digest --tarball computes, and the CycloneDX SBOM of the controller's binary. The
-      # chart's version is the tag's without the v.
+      # The chart and install.yaml use the image's digest, computed from the archive with crane. The
+      # chart's version is the tag without the v.
       - name: Build the image, the chart and the assets
         id: build
         run: |
@@ -280,10 +269,9 @@ jobs:
           subject-name: ${{ env.REPOSITORY }}
           subject-digest: ${{ steps.build.outputs.digest }}
           push-to-registry: true
-          # Storage records are for organisations' repositories.
+          # Storage records only work for repositories of an organisation.
           create-storage-record: false
-      # The SBOM as two attestations in the registry: cosign's, which cosign verify-attestation
-      # --type cyclonedx finds, and GitHub's, which gh attestation verify finds.
+      # Attest twice: cosign verify-attestation finds the first, gh attestation verify the second.
       - name: Attest the SBOM with cosign
         if: env.PUBLISH == 'true'
         env:
@@ -297,8 +285,7 @@ jobs:
           sbom-path: sbom.cdx.json
           push-to-registry: true
           create-storage-record: false
-      # helm push names the digest of the chart's manifest, which must be the digest its tag
-      # resolves to in the registry.
+      # The digest helm push prints must be the one the tag resolves to in the registry.
       - name: Push the chart
         id: chart
         if: env.PUBLISH == 'true'
@@ -420,7 +407,7 @@ jobs:
             echo '```'
           } >section.md
           cat section.md >>"$GITHUB_STEP_SUMMARY"
-      # A run that publishes again replaces the section it added before.
+      # Publishing again replaces the section added before.
       - name: Add the section to the release notes
         if: env.PUBLISH == 'true'
         env:

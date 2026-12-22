@@ -34,17 +34,19 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/controllers"
 )
 
-// startImage and startDisk are the chalkos-k8s release before the one the KubeVirt example's
-// cluster.yaml pins, and its boot disk. With E2E_UPGRADE set the cluster starts on them and the
-// test upgrades it to the example's. Renovate moves the example's release; renovate-fixup.yml then
-// sets its boot disk, startImage and startDisk to match it, and moves docs/guides/kubevirt.md to
-// the same release, with .github/scripts/e2e-images.sh.
+// startImage and startDisk are the chalkos-k8s release before the one in the KubeVirt example's
+// cluster.yaml, and its boot disk. With E2E_UPGRADE set, the cluster starts with them, and the test
+// upgrades it to the example's release.
+//
+// Renovate updates the example's release. renovate-fixup.yml then runs
+// .github/scripts/e2e-images.sh, which updates the example's boot disk, startImage, startDisk and
+// docs/guides/kubevirt.md to match.
 const (
 	startImage = "ghcr.io/chalkos-dev/chalkos-k8s/k8s-1-37-kvm:v0.9.0@sha256:03bea8826bb59ade1b9ec76d8cfb9e5ad4b985a496ab107773cdc81ed57bc8b4"
 	startDisk  = "ghcr.io/chalkos-dev/chalkos-k8s/k8s-1-37-kvm-disk@sha256:a0daecc7430660a66f391b9885fb18f785b8572786017cd6b15916a49613ed75"
 )
 
-// timeSync is the document the config change adds to every node's config.
+// timeSync is the document that the config change adds to every node.
 var timeSync = func() v1.ConfigDocument {
 	var d v1.ConfigDocument
 	if err := json.Unmarshal([]byte(`{"apiVersion": "time.chalkos.dev/v1alpha1", "kind": "TimeSync", "metadata": {"name": "default"},
@@ -54,14 +56,19 @@ var timeSync = func() v1.ConfigDocument {
 	return d
 }()
 
-// TestProvisionedCluster applies the KubeVirt example's cluster, a Cluster, its two pools and
-// three Provisions of the example's classes, and checks that the controller makes a Kubernetes
-// cluster whose API answers through the load balancer's Endpoint. Then it scales the workers up
-// and down, drains the worker's host so that the worker is replaced on the other host, holds the
-// worker for maintenance and releases it, rolls a config change through both pools, and deletes
-// everything. With E2E_UPGRADE set, the cluster starts on startImage instead, and the test
-// upgrades it to the example's image in place of the scale, evacuate, maintenance and config
-// steps.
+// TestProvisionedCluster applies the cluster of the KubeVirt example: a Cluster, its two pools and
+// three Provisions that use the example's classes. It checks that the controller creates a
+// Kubernetes cluster whose API answers through the load balancer's Endpoint. Then it runs these
+// steps:
+//
+//   - scale the workers up and down
+//   - drain the worker's host, so the worker is replaced on the other host
+//   - hold the worker for maintenance and release it
+//   - roll a config change through both pools
+//   - delete everything
+//
+// With E2E_UPGRADE set, the cluster starts with startImage. An upgrade to the example's image then
+// replaces all steps except the last.
 func TestProvisionedCluster(t *testing.T) {
 	upgrading := os.Getenv("E2E_UPGRADE") != ""
 	objs := kustomize(t, example+"/cluster")
@@ -97,7 +104,7 @@ func TestProvisionedCluster(t *testing.T) {
 	}
 	waitNodes(t, prod, append(slices.Clone(cps), workers...))
 
-	// Each step works on the cluster the step before left, so a failed step ends the test.
+	// Each step uses the cluster as the previous step left it, so a failed step ends the test.
 	if !upgrading && !t.Run("scale the workers", func(t *testing.T) {
 		scale(t, "prod-workers", 2)
 		var added string
@@ -124,8 +131,8 @@ func TestProvisionedCluster(t *testing.T) {
 		return
 	}
 
-	// A drain of the worker's host makes kubevirt-node render a replace request; the replacement
-	// runs on the pool's other host, and the drain finishes once the old VM is gone.
+	// When the worker's host is drained, kubevirt-node renders a replace request. The replacement
+	// runs on the pool's other host. The drain finishes once the old VM is gone.
 	if !upgrading && !t.Run("evacuate the worker's host", func(t *testing.T) {
 		old := workers[0]
 		host := vmHost(t, old)
@@ -170,9 +177,9 @@ func TestProvisionedCluster(t *testing.T) {
 		return
 	}
 
-	// A disrupt request holds the node for maintenance in place: the controller cordons and drains
-	// it, holds the cluster's Lease while the infrastructure may take the node down, and releases
-	// the node once the request clears.
+	// A disrupt request asks to hold the node for maintenance in place. The controller cordons and
+	// drains the node and keeps the cluster's Lease while the infrastructure may take the node
+	// down. It releases the node once the request clears.
 	if !upgrading && !t.Run("hold the worker for maintenance", func(t *testing.T) {
 		m := workers[0]
 		annotate(t, m, api.AnnotationDisrupt, "e2e")
@@ -183,7 +190,7 @@ func TestProvisionedCluster(t *testing.T) {
 		if err := prod.Get(t.Context(), client.ObjectKey{Name: m}, &node); err != nil || !node.Spec.Unschedulable {
 			t.Fatalf("Node %s: unschedulable %v, %v", m, node.Spec.Unschedulable, err)
 		}
-		// The Lease's holder is controller/<pod>/<operation>#<pid>-<suffix>.
+		// The holder of the Lease is controller/<pod>/<operation>#<pid>-<suffix>.
 		var lease coordinationv1.Lease
 		if err := k8s.Get(t.Context(), client.ObjectKey{Namespace: ns, Name: enginekube.LeaseName("prod")}, &lease); err != nil ||
 			!strings.Contains(ptr.Deref(lease.Spec.HolderIdentity, ""), "/"+m+"-disrupt#") {
@@ -233,7 +240,7 @@ func TestProvisionedCluster(t *testing.T) {
 					return fmt.Errorf("Machine %s: phase %s, runs %s, desired %s", m.Name, m.Status.Phase, c.Running, c.Desired)
 				}
 			}
-			// The same machines run the change: nothing was replaced.
+			// The Machines must be the same as before, because a config change replaces none.
 			if want := slices.Sorted(maps.Keys(before)); !slices.Equal(slices.Sorted(slices.Values(got)), want) {
 				return fmt.Errorf("Machines %v, want %v", got, want)
 			}
@@ -255,8 +262,8 @@ func TestProvisionedCluster(t *testing.T) {
 	}
 
 	t.Run("delete", func(t *testing.T) {
-		// The whole cluster goes, so its Machines skip the remove phase and its Endpoint is no
-		// longer held.
+		// The whole cluster is deleted, so the Machines skip their remove phase and the Endpoint is
+		// released.
 		for _, o := range []client.Object{
 			&v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "prod", Namespace: ns}},
 			&api.Provision{ObjectMeta: metav1.ObjectMeta{Name: "prod-control-plane", Namespace: ns}},
@@ -311,9 +318,9 @@ func pin(t *testing.T, objs []*unstructured.Unstructured, start bool) string {
 	return image
 }
 
-// upgrade moves the Cluster prod's image k8s to image and waits until the controller's
-// upgrade run has succeeded and each of the machines, the same as before, runs the new image's
-// root hash. It logs when the run starts, when each node reaches the new image and the total.
+// upgrade sets the image k8s of the Cluster prod to image. It waits until the controller's upgrade
+// run has succeeded and the machines run the new image's root hash. The machines must be the same
+// as before. It logs when the run starts, when each node has the new image, and the total time.
 func upgrade(t *testing.T, image string, machines []string) {
 	t.Helper()
 	var c v1.Cluster
@@ -343,8 +350,8 @@ func upgrade(t *testing.T, image string, machines []string) {
 
 	patch := client.MergeFrom(c.DeepCopy())
 	c.Spec.Images["k8s"] = v1.Image{Source: v1.ImageSource{OCI: image}}
-	// The cluster has one control plane, whose reboot takes etcd's quorum and the API down, which
-	// an upgrade refuses unless the rollout allows the disruption.
+	// The cluster has only one control plane. Its reboot stops etcd's quorum and the API, and an
+	// upgrade refuses that unless the rollout allows disruption.
 	c.Spec.Rollout = &v1.Rollout{AllowDisruption: true}
 	if err := k8s.Patch(t.Context(), &c, patch); err != nil {
 		t.Fatal(err)
@@ -376,9 +383,9 @@ func upgrade(t *testing.T, image string, machines []string) {
 		}
 		var got []string
 		var errs []error
-		// Until the upgrade run starts, the Cluster's Progressing condition says why it does not,
-		// as when the run fails to start; without the time of its retry, which changes with each
-		// attempt.
+		// Until the upgrade run starts, the Cluster's Progressing condition says why it has not,
+		// for example because it failed to start. Leave out the time of the retry, because it
+		// changes with each attempt.
 		if run == "" {
 			if p := meta.FindStatusCondition(c.Status.Conditions, v1.ConditionProgressing); p != nil {
 				msg, _, _ := strings.Cut(p.Message, "; the controller tries again at")
@@ -402,7 +409,7 @@ func upgrade(t *testing.T, image string, machines []string) {
 				t.Logf("Machine %s runs the new image %s %s after the change", m.Name, o.RootHash, time.Since(start).Round(time.Second))
 			}
 		}
-		// The same machines run the new image: nothing was replaced.
+		// The Machines must be the same as before, because an upgrade replaces none.
 		if want := slices.Sorted(maps.Keys(before)); !slices.Equal(slices.Sorted(slices.Values(got)), want) {
 			return fmt.Errorf("Machines %v, want %v", got, want)
 		}
@@ -423,7 +430,7 @@ func upgrade(t *testing.T, image string, machines []string) {
 	t.Logf("the upgrade took %s", time.Since(start).Round(time.Second))
 }
 
-// scale sets the Provision's replicas through its scale subresource, as kubectl scale does.
+// scale sets the Provision's replicas through its scale subresource, like kubectl scale.
 func scale(t *testing.T, provision string, replicas int32) {
 	t.Helper()
 	p := &api.Provision{ObjectMeta: metav1.ObjectMeta{Name: provision, Namespace: ns}}
@@ -433,7 +440,7 @@ func scale(t *testing.T, provision string, replicas int32) {
 	}
 }
 
-// desired are the desired config versions of the namespace's Machines by name.
+// desired returns the desired config version of each Machine in the namespace, by name.
 func desired(t *testing.T) map[string]string {
 	t.Helper()
 	var l v1.MachineList
@@ -450,8 +457,8 @@ func desired(t *testing.T) map[string]string {
 	return out
 }
 
-// waitNodes waits until the chalkos cluster's Ready Kubernetes nodes, read through the load
-// balancer, are want.
+// waitNodes waits until want are the Ready Kubernetes nodes of the chalkos cluster. It reads them
+// through the load balancer.
 func waitNodes(t *testing.T, prod client.Client, want []string) {
 	t.Helper()
 	want = slices.Sorted(slices.Values(want))

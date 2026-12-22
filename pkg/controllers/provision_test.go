@@ -32,8 +32,8 @@ func jsonOf(t *testing.T, v any) *apiextensionsv1.JSON {
 	return &apiextensionsv1.JSON{Raw: raw}
 }
 
-// vmClass stands for kubevirt-node with ConfigMaps for VMs: a ConfigMap per member, the
-// members' Pods by the pool label, and a Machine per member with its Pod's address.
+// vmClass imitates kubevirt-node, with ConfigMaps in place of VMs. For each member it creates a
+// ConfigMap and a Machine with the address of the member's Pod, which it finds by the pool label.
 func vmClass(t *testing.T, name string) *api.ProvisionClass {
 	members := []map[string]string{{"m": "${schema.spec.chalkos.members}"}}
 	return &api.ProvisionClass{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: api.ProvisionClassSpec{
@@ -53,7 +53,7 @@ func vmClass(t *testing.T, name string) *api.ProvisionClass {
 		}}}
 }
 
-// classReady waits for the class's Ready condition.
+// classReady waits until the class has this Ready condition.
 func classReady(t *testing.T, name string, status metav1.ConditionStatus, reason, msg string) *api.ProvisionClass {
 	t.Helper()
 	var c api.ProvisionClass
@@ -66,8 +66,8 @@ func classReady(t *testing.T, name string, status metav1.ConditionStatus, reason
 	return &c
 }
 
-// A class that compiles is Ready and Permitted, and lists the kinds of fleet.chalkos.dev it
-// makes; one that names a namespace is not Ready.
+// A class that compiles is Ready and Permitted, and its status lists the fleet.chalkos.dev kinds it
+// creates. A class that sets a namespace is not Ready.
 func TestProvisionClassStatus(t *testing.T) {
 	suffix := utilrand.String(5)
 	good, bad := vmClass(t, "vm-"+suffix), vmClass(t, "bad-"+suffix)
@@ -82,8 +82,8 @@ func TestProvisionClassStatus(t *testing.T) {
 		"resource vms names a namespace; every object is in the Provision's namespace")
 }
 
-// The controller needs get, list and watch on an externalRef's resource: a controller that may
-// only get and list ConfigMaps misses watch.
+// The controller needs get, list and watch on the resource of an externalRef. With only get and
+// list on ConfigMaps, watch is reported as missing.
 func TestProvisionClassNeedsWatchOnRefs(t *testing.T) {
 	user := "refs-" + utilrand.String(5)
 	role := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: user}, Rules: []rbacv1.PolicyRule{{
@@ -103,7 +103,7 @@ func TestProvisionClassNeedsWatchOnRefs(t *testing.T) {
 	}
 }
 
-// A class of a kind the API server does not serve yet waits for it, and is Ready once its CRD is
+// A class that uses a kind the API server does not serve yet becomes Ready once the CRD is
 // installed.
 func TestProvisionClassWaitsForItsKind(t *testing.T) {
 	group := utilrand.String(5) + ".example.com"
@@ -124,7 +124,7 @@ func TestProvisionClassWaitsForItsKind(t *testing.T) {
 	classReady(t, class.Name, metav1.ConditionTrue, controllers.ReasonCompiled, "")
 }
 
-// launcher creates the running Pod that stands for a member's virt-launcher.
+// launcher creates a running Pod in place of a member's virt-launcher.
 func launcher(t *testing.T, ns, member, ip string) {
 	t.Helper()
 	p := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: member + "-launcher",
@@ -137,7 +137,7 @@ func launcher(t *testing.T, ns, member, ip string) {
 	}
 }
 
-// members waits for the Provision's n members and returns them.
+// members waits until the Provision has n members and returns them.
 func members(t *testing.T, ns, name string, n int) []api.ProvisionMember {
 	t.Helper()
 	var p api.Provision
@@ -153,7 +153,7 @@ func members(t *testing.T, ns, name string, n int) []api.ProvisionMember {
 	return p.Status.Members
 }
 
-// gone waits until none of the objects exists.
+// gone waits until all of the objects have been deleted.
 func gone(t *testing.T, ns string, objs map[string]client.Object) {
 	t.Helper()
 	eventually(t, func() error {
@@ -166,8 +166,8 @@ func gone(t *testing.T, ns string, objs map[string]client.Object) {
 	})
 }
 
-// A Provision of a pool keeps its replicas as Machines with their Pods' addresses; scaled in, it
-// removes the newest member's Machine and VM; deleted, it removes everything.
+// A Provision of a pool creates a Machine for each replica, with the address of its Pod. Scaling in
+// removes the newest member's Machine and VM. Deleting the Provision removes everything.
 func TestProvisionOfAPool(t *testing.T) {
 	ns := namespace(t)
 	class := vmClass(t, "vm-"+ns)
@@ -221,9 +221,9 @@ func TestProvisionOfAPool(t *testing.T) {
 	gone(t, ns, map[string]client.Object{ms[0].Name: &corev1.ConfigMap{}})
 }
 
-// A deleted Provision waits on an object of its inventory that is not its own, here a VM's
-// ConfigMap that replaced the one it made: it reports the object and keeps its finalizer until
-// someone deletes the object.
+// A deleted Provision must not remove an object that is not its own, here a ConfigMap that replaced
+// the one it created. It reports the object and keeps its finalizer until someone deletes the
+// object.
 func TestProvisionRemovalWaitsOnAConflict(t *testing.T) {
 	ns := namespace(t)
 	class := vmClass(t, "vm-"+ns)
@@ -243,7 +243,7 @@ func TestProvisionRemovalWaitsOnAConflict(t *testing.T) {
 		}
 		return nil
 	})
-	// The controller may make the ConfigMap again between the delete and the create.
+	// The controller may create the ConfigMap again between the delete and the create.
 	var repl corev1.ConfigMap
 	eventually(t, func() error {
 		var made corev1.ConfigMap
@@ -281,7 +281,8 @@ func TestProvisionRemovalWaitsOnAConflict(t *testing.T) {
 	gone(t, ns, map[string]client.Object{"w": &api.Provision{}})
 }
 
-// lbClass stands for service-lb: a Service of type LoadBalancer and an Endpoint with its address.
+// lbClass imitates service-lb: it creates a Service of type LoadBalancer and an Endpoint with its
+// address.
 func lbClass(t *testing.T, name string) *api.ProvisionClass {
 	return &api.ProvisionClass{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: api.ProvisionClassSpec{
 		Schema: jsonOf(t, map[string]any{"endpoint": "string | required=true"}),
@@ -297,13 +298,14 @@ func lbClass(t *testing.T, name string) *api.ProvisionClass {
 		}}}
 }
 
-// endpointDoc is the Endpoint document lbClass's Endpoint object gives its cluster's nodes.
+// endpointDoc is the document that the cluster's nodes get from lbClass's Endpoint.
 const endpointDoc = "apiVersion: chalkos.dev/v1alpha1\nkind: Endpoint\nmetadata: {name: api}\n" +
 	"spec: {addresses: [172.18.255.10], ports: [{name: apiserver, port: 6443}]}\n"
 
-// A Provision of a cluster waits for its load balancer's address, then makes the Endpoint with
-// it, which the cluster's nodes get as a document; deleted, it keeps the Endpoint while the
-// Cluster exists. A member names the Provision that made its Machine.
+// A Provision of a cluster waits for its load balancer's address and then creates the Endpoint with
+// it. The cluster's nodes get the Endpoint as a document. When the Provision is deleted, the
+// Endpoint stays while the Cluster exists. The Cluster's members show which Provision created their
+// Machine.
 func TestProvisionOfAnEndpoint(t *testing.T) {
 	ns := namespace(t)
 	class := lbClass(t, "lb-"+ns)
@@ -347,8 +349,9 @@ func TestProvisionOfAnEndpoint(t *testing.T) {
 		}
 		return ready(p.Status.Conditions, metav1.ConditionTrue, controllers.ReasonProvisioned, "")
 	})
-	// The Provision is Ready and resyncs only after an hour: removing its label from the
-	// Endpoint, which changes no generation, still evaluates it, and the label comes back.
+	// The Provision is Ready, so its next resync is an hour away. Removing its label from the
+	// Endpoint does not change the generation, but must still trigger an evaluation that restores
+	// the label.
 	update(t, ns, "c-api", &v1.Endpoint{}, func(e *v1.Endpoint) { delete(e.Labels, api.LabelProvision) })
 	eventually(t, func() error {
 		var e v1.Endpoint
@@ -393,7 +396,7 @@ func TestProvisionOfAnEndpoint(t *testing.T) {
 	gone(t, ns, map[string]client.Object{"c-api": &v1.Endpoint{}})
 }
 
-// A Provision of a class that is not Ready waits for it.
+// A Provision waits until its class is Ready.
 func TestProvisionWaitsForItsClass(t *testing.T) {
 	ns := namespace(t)
 	create(t, ns, &api.Provision{ObjectMeta: metav1.ObjectMeta{Name: "x"}, Spec: api.ProvisionSpec{
@@ -415,9 +418,9 @@ func TestProvisionWaitsForItsClass(t *testing.T) {
 	})
 }
 
-// A change of an object a class reads through an externalRef evaluates its Provisions at once, not
-// at the next resync, which the suite sets to an hour: the class renders a ConfigMap from a
-// labelled Pod's phase.
+// When an object that a class reads through an externalRef changes, the class's Provisions are
+// evaluated immediately. The resync is an hour away here. The class renders a ConfigMap from the
+// phase of a labelled Pod.
 func TestProvisionFollowsAWatchedRef(t *testing.T) {
 	ns := namespace(t)
 	class := &api.ProvisionClass{ObjectMeta: metav1.ObjectMeta{Name: "phase-" + ns}, Spec: api.ProvisionClassSpec{
@@ -462,9 +465,9 @@ func TestProvisionFollowsAWatchedRef(t *testing.T) {
 	eventually(t, phase(corev1.PodRunning))
 }
 
-// replaceClass renders a Machine per member without an address, so no node is read and a test
-// sets the Machines' status by hand. The members its values list under replace carry a class
-// replace request of the reason.
+// replaceClass renders a Machine without an address for each member, so that no node is read and
+// the test can set the Machines' status itself. Members listed under replace in its values get a
+// replace request from the class with the given reason.
 func replaceClass(t *testing.T, name string) *api.ProvisionClass {
 	members := []map[string]string{{"m": "${schema.spec.chalkos.members}"}}
 	return &api.ProvisionClass{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: api.ProvisionClassSpec{
@@ -481,12 +484,12 @@ func replaceClass(t *testing.T, name string) *api.ProvisionClass {
 		}}}
 }
 
-// replaceValues are the values of replaceClass that request the members' replacement.
+// replaceValues returns values for replaceClass that request the replacement of the members.
 func replaceValues(t *testing.T, reason string, members ...string) *apiextensionsv1.JSON {
 	return jsonOf(t, map[string]any{"replace": append([]string{}, members...), "reason": reason})
 }
 
-// setMachine changes the Machine's status, again after a conflict.
+// setMachine changes the Machine's status and retries after a conflict.
 func setMachine(t *testing.T, ns, name string, change func(*v1.Machine)) {
 	t.Helper()
 	eventually(t, func() error {
@@ -499,7 +502,7 @@ func setMachine(t *testing.T, ns, name string, change func(*v1.Machine)) {
 	})
 }
 
-// nodeRuns stands for a node that runs, and has joined when joined is set.
+// nodeRuns makes a Machine look as if its node is running and, if joined is set, has joined.
 func nodeRuns(joined bool) func(*v1.Machine) {
 	return func(m *v1.Machine) {
 		m.Status.Phase = v1.MachineRunning
@@ -509,7 +512,7 @@ func nodeRuns(joined bool) func(*v1.Machine) {
 	}
 }
 
-// provisionHas waits until check holds for the Provision, and returns it.
+// provisionHas waits until check succeeds for the Provision and returns it.
 func provisionHas(t *testing.T, ns, name string, check func(p *api.Provision) error) *api.Provision {
 	t.Helper()
 	var p api.Provision
@@ -522,7 +525,7 @@ func provisionHas(t *testing.T, ns, name string, check func(p *api.Provision) er
 	return &p
 }
 
-// memberOf is the member of the name, or the zero member.
+// memberOf returns the member name, or an empty member.
 func memberOf(p *api.Provision, name string) api.ProvisionMember {
 	for _, m := range p.Status.Members {
 		if m.Name == name {
@@ -532,7 +535,7 @@ func memberOf(p *api.Provision, name string) api.ProvisionMember {
 	return api.ProvisionMember{}
 }
 
-// surgeOf is the member that replaces old, or "".
+// surgeOf returns the name of the member that replaces old, or "".
 func surgeOf(p *api.Provision, old string) string {
 	for _, m := range p.Status.Members {
 		if m.Replaces == old {
@@ -555,8 +558,8 @@ func replacement(t *testing.T, ns, name string, status metav1.ConditionStatus, r
 	}
 }
 
-// A pool replaces one member at a time: the class requests two, the first surges, and the
-// second waits until the first's replacement joined and the first is removed.
+// A pool replaces one member at a time. The class requests two replacements. The second one waits
+// until the first replacement has joined and the first member is being removed.
 func TestProvisionReplacesOneMemberAtATime(t *testing.T) {
 	ns := namespace(t)
 	class := replaceClass(t, "replace-"+ns)
@@ -576,7 +579,7 @@ func TestProvisionReplacesOneMemberAtATime(t *testing.T) {
 	const reason = "evacuating from kind-worker2"
 	update(t, ns, "w", &api.Provision{}, func(p *api.Provision) { p.Spec.Values = replaceValues(t, reason, b, c) })
 
-	// One surge, for the oldest member flagged.
+	// Only one replacement starts, for the oldest member with a request.
 	p := provisionHas(t, ns, "w", func(p *api.Provision) error {
 		if surgeOf(p, b) == "" || memberOf(p, b).ReplaceReason != reason {
 			return fmt.Errorf("members %+v", p.Status.Members)
@@ -592,7 +595,7 @@ func TestProvisionReplacesOneMemberAtATime(t *testing.T) {
 	eventually(t, func() error { return eventSays(t, ns, "w", "Surge", d+" replaces "+b+": "+reason) })
 	eventually(t, func() error { return eventSays(t, ns, b, "ReplaceRequested", reason) })
 
-	// The surge runs, but has not joined: b stays.
+	// The replacement is running but has not joined, so b stays.
 	setMachine(t, ns, d, nodeRuns(false))
 	p = provisionHas(t, ns, "w", func(p *api.Provision) error {
 		if memberOf(p, d).State != api.MemberRunning {
@@ -604,7 +607,7 @@ func TestProvisionReplacesOneMemberAtATime(t *testing.T) {
 		t.Fatalf("%s removed before its replacement joined: %+v", b, p.Status.Members)
 	}
 
-	// The surge joined: b goes, and c surges.
+	// The replacement has joined, so b is removed and c is replaced next.
 	setMachine(t, ns, d, nodeRuns(true))
 	p = provisionHas(t, ns, "w", func(p *api.Provision) error {
 		if surgeOf(p, c) == "" {
@@ -623,8 +626,8 @@ func TestProvisionReplacesOneMemberAtATime(t *testing.T) {
 		return ready(p.Status.Conditions, metav1.ConditionFalse, controllers.ReasonReplacing, "replacing "+c+" ("+reason+"): "+e+" joins")
 	})
 
-	// The request clears, as when a restarted VM drops the signal: the replacement that started
-	// completes.
+	// The request disappears, for example because a VM restarted. A replacement that has started
+	// must still complete.
 	update(t, ns, "w", &api.Provision{}, func(p *api.Provision) { p.Spec.Values = replaceValues(t, "") })
 	setMachine(t, ns, e, nodeRuns(true))
 	provisionHas(t, ns, "w", func(p *api.Provision) error {
@@ -642,8 +645,8 @@ func TestProvisionReplacesOneMemberAtATime(t *testing.T) {
 	})
 }
 
-// A request that clears before its replacement surges cancels it: the Machine's Replacement
-// condition goes, and no member surges.
+// If a request is withdrawn before the replacement member exists, the replacement is cancelled. The
+// Machine's Replacement condition disappears and no new member is added.
 func TestProvisionReplaceRequestCancelled(t *testing.T) {
 	ns := namespace(t)
 	class := replaceClass(t, "cancel-"+ns)
@@ -656,7 +659,7 @@ func TestProvisionReplaceRequestCancelled(t *testing.T) {
 	a, b := ms[0].Name, ms[1].Name
 	setMachine(t, ns, a, nodeRuns(true))
 	setMachine(t, ns, b, nodeRuns(true))
-	// Both wait: a surges, b waits for it.
+	// Both are requested: a is replaced first, and b waits for it.
 	update(t, ns, "w", &api.Provision{}, func(p *api.Provision) { p.Spec.Values = replaceValues(t, "maintenance", a, b) })
 	eventually(t, replacement(t, ns, b, metav1.ConditionTrue, api.ReplacementRequested, "waits: "+a+" is being replaced"))
 	update(t, ns, "w", &api.Provision{}, func(p *api.Provision) { p.Spec.Values = replaceValues(t, "maintenance", a) })
@@ -674,7 +677,7 @@ func TestProvisionReplaceRequestCancelled(t *testing.T) {
 	}
 }
 
-// A replace request on a Machine no Provision made changes nothing but its Replacement condition
+// A replace request on a Machine that no Provision created only leads to a Replacement condition
 // and one event.
 func TestReplaceRequestOnAStaticMachine(t *testing.T) {
 	ns := namespace(t)
@@ -685,7 +688,7 @@ func TestReplaceRequestOnAStaticMachine(t *testing.T) {
 	eventually(t, func() error { return eventSays(t, ns, "n1", "ReplaceIgnored", "requested with "+api.AnnotationReplace) })
 }
 
-// addressClass renders a Machine per member at the address its values give.
+// addressClass renders a Machine for each member with the address from its values.
 func addressClass(t *testing.T, name string) *api.ProvisionClass {
 	members := []map[string]string{{"m": "${schema.spec.chalkos.members}"}}
 	return &api.ProvisionClass{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: api.ProvisionClassSpec{
@@ -701,8 +704,8 @@ func addressClass(t *testing.T, name string) *api.ProvisionClass {
 		}}}
 }
 
-// A class that renders another address for an installed node, as for a restarted VM, replaces
-// the member: the Machine keeps the address its node joined under, and a surge joins.
+// If a class renders another address for an installed node, for example after a VM restart, the
+// member is replaced. Its Machine keeps the old address, and a replacement member joins.
 func TestAnAddressChangeReplacesTheMember(t *testing.T) {
 	ns := namespace(t)
 	class := addressClass(t, "address-"+ns)

@@ -31,11 +31,11 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
 )
 
-// onC names the cluster c, which installCluster creates.
+// onC refers to the cluster c, which installCluster creates.
 var onC = v1.LocalRef{Name: "c"}
 
-// restingCluster creates in ns the cluster c of one installed node n1 that runs the config and the
-// image its objects give it: no run starts, so only the Operation acts.
+// restingCluster creates the cluster c in ns with one installed node n1 that already runs its
+// desired config and image. No run starts, so only the Operation does something.
 func restingCluster(t *testing.T, ns string) {
 	t.Helper()
 	secrets := nodetest.Secrets(t, "c")
@@ -45,13 +45,13 @@ func restingCluster(t *testing.T, ns string) {
 	atRest(t, ns)
 }
 
-// restingDocs are the documents installCluster gives its node, whose image is tag.
+// restingDocs returns the documents that installCluster gives its node for the image tag.
 func restingDocs(tag string) string {
 	return nodetest.SystemDisk + "---\n" + nodetest.Network + "---\n" + nodetest.InsecureRegistry(tag)
 }
 
-// atRest waits until the cluster c is up to date without having run: a run would race the
-// Operation of the test for the Lease.
+// atRest waits until the cluster c is up to date without a run. A run would compete with the test's
+// Operation for the Lease.
 func atRest(t *testing.T, ns string) {
 	t.Helper()
 	eventually(t, progressing(t, ns, metav1.ConditionFalse, runs.ReasonUpToDate, ""))
@@ -61,7 +61,7 @@ func atRest(t *testing.T, ns string) {
 	}
 }
 
-// phaseOf checks the Operation name's phase and the reason of its Progressing condition.
+// phaseOf checks the phase of the Operation name and the reason of its Progressing condition.
 func phaseOf(t *testing.T, ns, name string, phase v1.OperationPhase, reason string) func() error {
 	return func() error {
 		var o v1.Operation
@@ -90,35 +90,35 @@ func storeOf(t *testing.T, ns string) clustersecrets.Secrets {
 	return st.Secrets
 }
 
-// leaseAtEnd holds, for each Operation ns/name, who held its cluster's Lease when the OpRunner
-// first wrote it Succeeded or Failed: "" for no one.
+// leaseAtEnd stores who held the cluster's Lease when the OpRunner first wrote an Operation as
+// Succeeded or Failed, or "" if nobody did. The key is <namespace>/<name>.
 var leaseAtEnd sync.Map
 
-// released is what an Operation and its Machine showed when its job released the cluster's
-// Lease: the Operation's material versions and, for a disrupt Operation, the reason of the
-// Machine's Disruption condition.
+// released is the state of an Operation and its Machine when the job released the cluster's Lease:
+// the material versions and, for a disrupt Operation, the reason of the Machine's Disruption
+// condition.
 type released struct {
 	materials  []v1.MaterialVersion
 	disruption string
 }
 
-// atRelease holds, for each Operation ns/name, what it showed each time its job released the
-// cluster's Lease.
+// atRelease stores the state of an Operation at each release of the cluster's Lease. The key is
+// <namespace>/<name>.
 var atRelease = struct {
 	sync.Mutex
 	m map[string][]released
 }{m: map[string][]released{}}
 
-// endsWatched is the OpRunner's client: its status writes fill leaseAtEnd, and its releases of
-// a Lease atRelease.
+// endsWatched is the OpRunner's client. It fills leaseAtEnd on status writes and atRelease when a
+// Lease is released.
 type endsWatched struct{ client.Client }
 
 func (c endsWatched) Status() client.SubResourceWriter {
 	return statusWatched{SubResourceWriter: c.Client.Status()}
 }
 
-// Update reads, before an Operation's job releases the cluster's Lease, what the Operation and
-// its Machine show.
+// Update records the state of the Operation and its Machine right before the job releases the
+// cluster's Lease.
 func (c endsWatched) Update(ctx context.Context, obj client.Object, opts ...client.UpdateOption) error {
 	if l, ok := obj.(*coordinationv1.Lease); ok && l.Spec.HolderIdentity == nil {
 		var held coordinationv1.Lease
@@ -152,7 +152,7 @@ func (c endsWatched) Update(ctx context.Context, obj client.Object, opts ...clie
 
 type statusWatched struct{ client.SubResourceWriter }
 
-// Patch reads the Lease before the end it writes becomes visible.
+// Patch reads the Lease right before the end of an Operation is written.
 func (s statusWatched) Patch(ctx context.Context, obj client.Object, patch client.Patch, opts ...client.SubResourcePatchOption) error {
 	if o, ok := obj.(*v1.Operation); ok && (o.Status.Phase == v1.OperationSucceeded || o.Status.Phase == v1.OperationFailed) {
 		var lease coordinationv1.Lease
@@ -165,8 +165,8 @@ func (s statusWatched) Patch(ctx context.Context, obj client.Object, patch clien
 	return s.SubResourceWriter.Patch(ctx, obj, patch, opts...)
 }
 
-// releasedWith checks that the Operation name's job first released the cluster's Lease with its
-// status showing materials: a rotation that takes the Lease next finds what the job issued.
+// releasedWith checks that the Operation's status already had these materials when its job first
+// released the cluster's Lease. A rotation that takes the Lease next must see what the job issued.
 func releasedWith(t *testing.T, ns, name string, materials []v1.MaterialVersion) {
 	t.Helper()
 	got := releases(ns, name)
@@ -175,9 +175,9 @@ func releasedWith(t *testing.T, ns, name string, materials []v1.MaterialVersion)
 	}
 }
 
-// releasedDisruption checks that the Machine of the disrupt Operation name showed the reason of
-// its Disruption condition each time a job of it released the cluster's Lease: a disrupt Operation that
-// takes the Lease next approves after this one ended.
+// releasedDisruption checks that the Machine's Disruption condition already had this reason
+// whenever a job of the Operation name released the cluster's Lease. A disrupt Operation that takes
+// the Lease next must approve after the end of this one.
 func releasedDisruption(t *testing.T, ns, name, reason string) {
 	t.Helper()
 	got := releases(ns, name)
@@ -186,15 +186,15 @@ func releasedDisruption(t *testing.T, ns, name, reason string) {
 	}
 }
 
-// releases is what the Operation ns/name showed at each release of the cluster's Lease.
+// releases returns the state of the Operation ns/name at each release of the cluster's Lease.
 func releases(ns, name string) []released {
 	atRelease.Lock()
 	defer atRelease.Unlock()
 	return slices.Clone(atRelease.m[ns+"/"+name])
 }
 
-// freedBeforeEnd checks that no one held the cluster's Lease when the Operation name ended: one
-// that ended is done with the Lease, as chalkctl --here and cluster export expect.
+// freedBeforeEnd checks that nobody held the cluster's Lease any more when the Operation name was
+// written as ended. chalkctl --here and cluster export rely on this.
 func freedBeforeEnd(t *testing.T, ns, name string) {
 	t.Helper()
 	holder, ok := leaseAtEnd.Load(ns + "/" + name)
@@ -203,7 +203,8 @@ func freedBeforeEnd(t *testing.T, ns, name string) {
 	}
 }
 
-// holdLease has chalkctl/alice hold the cluster's Lease for an hour; the returned func frees it.
+// holdLease takes the cluster's Lease as chalkctl/alice for an hour. The returned function releases
+// it.
 func holdLease(t *testing.T, ns, cluster string) func() {
 	t.Helper()
 	now := metav1.NewMicroTime(time.Now())
@@ -214,8 +215,8 @@ func holdLease(t *testing.T, ns, cluster string) func() {
 	}
 }
 
-// A node issuer rotation runs from its begin to its end and takes a token in
-// the cluster's run record.
+// A rotation of the node issuer runs from beginning to end and takes a token in the cluster's run
+// record.
 func TestRotateTheNodeIssuerThroughAnOperation(t *testing.T) {
 	ns := namespace(t)
 	restingCluster(t, ns)
@@ -237,7 +238,7 @@ func TestRotateTheNodeIssuerThroughAnOperation(t *testing.T) {
 	eventually(t, func() error { return event(t, ns, "c-node-issuer", "OperationSucceeded") })
 }
 
-// The cluster CA's rotation runs to its finish and pauses at its clientCertificates guard, and
+// A rotation of the cluster CA pauses before its finish at the clientCertificates guard. It
 // finishes once finishNow is set.
 func TestTheCAWaitsAtItsGuardUntilFinishNow(t *testing.T) {
 	ns := namespace(t)
@@ -260,7 +261,7 @@ func TestTheCAWaitsAtItsGuardUntilFinishNow(t *testing.T) {
 	eventually(t, func() error { return event(t, ns, "c-ca", "GuardPassed") })
 }
 
-// A revoke writes the cutoff it recorded in the Operation, and the Cluster's trust shows it.
+// A revoke records its cutoff in the Operation, and the Cluster's trust shows it.
 func TestRevokeThroughAnOperation(t *testing.T) {
 	ns := namespace(t)
 	restingCluster(t, ns)
@@ -289,8 +290,8 @@ func TestRevokeThroughAnOperation(t *testing.T) {
 	})
 }
 
-// An Operation waits while its cluster is paused and runs once it is unpaused, before the run the
-// drifting node wants.
+// An Operation waits while its cluster is paused. Once unpaused, it runs before the run that the
+// drifting node needs.
 func TestAnOperationWaitsWhileTheClusterIsPaused(t *testing.T) {
 	ns := namespace(t)
 	driftingCluster(t, ns, true)
@@ -307,9 +308,8 @@ func TestAnOperationWaitsWhileTheClusterIsPaused(t *testing.T) {
 	}
 }
 
-// An Operation whose Lease chalkctl holds waits, and the cluster's run waits for it: a drifting
-// cluster starts no run before the Operation ran. While the cluster is paused, the Operation
-// waits for it.
+// An Operation waits while chalkctl holds the Lease, and while the cluster is paused. The cluster's
+// run must wait for the Operation, even if a node has drifted.
 func TestAQueuedOperationHoldsTheRunBack(t *testing.T) {
 	ns := namespace(t)
 	release := holdLease(t, ns, "c")
@@ -333,16 +333,16 @@ func TestAQueuedOperationHoldsTheRunBack(t *testing.T) {
 	}))
 }
 
-// After a crash right after the begin's save, the Operation goes on with the rotation the store
-// records: it begins none, and the rotation keeps its begin time.
+// If the controller crashes right after it saved the beginning of a rotation, the Operation
+// continues that rotation. It does not begin another one, and the rotation keeps its begin time.
 func TestAnOperationGoesOnWithTheRecordedRotation(t *testing.T) {
 	ns := namespace(t)
 	release := holdLease(t, ns, "c")
 	restingCluster(t, ns)
 	create(t, ns, op(ns, "c-node-issuer", v1.OperationSpec{ClusterRef: onC, Rotate: &v1.RotateOperation{Target: "node-issuer"}}))
 	eventually(t, phaseOf(t, ns, "c-node-issuer", v1.OperationPending, ops.ReasonLeaseHeld))
-	// What a controller that crashed after the begin's save leaves: the rotation in the store, and
-	// none in the Operation's status.
+	// The state after such a crash: the store records the rotation, but the Operation's status does
+	// not.
 	var cl v1.Cluster
 	if err := get(t, ns, "c", &cl); err != nil {
 		t.Fatal(err)
@@ -371,8 +371,8 @@ func TestAnOperationGoesOnWithTheRecordedRotation(t *testing.T) {
 	}
 }
 
-// A controller-made Operation goes once the history passed since it finished; one an operator
-// made stays.
+// Operations created by the controller are deleted when their history time has passed. Those
+// created by an operator stay.
 func TestTheControllersOperationsExpire(t *testing.T) {
 	ns := namespace(t)
 	finished := metav1.NewTime(time.Now().Add(-time.Hour))
@@ -397,8 +397,8 @@ func TestTheControllersOperationsExpire(t *testing.T) {
 	}
 }
 
-// flavoredCluster creates in ns the cluster c of one installed node n1 at rest, on the image of
-// the flavor fixture, whose store holds fixtureCA.
+// flavoredCluster creates the cluster c in ns with one installed node n1 that needs no run. It uses
+// the image of the flavor fixture, and its store contains fixtureCA.
 func flavoredCluster(t *testing.T, ns string) {
 	t.Helper()
 	secrets, err := clustersecrets.Generate("c", "fixture", time.Now())
@@ -414,7 +414,7 @@ func flavoredCluster(t *testing.T, ns string) {
 	atRest(t, ns)
 }
 
-// staleOf checks the Operation name's Stale condition.
+// staleOf checks the Stale condition of the Operation name.
 func staleOf(t *testing.T, ns, name string, status metav1.ConditionStatus, reason string) func() error {
 	return func() error {
 		var o v1.Operation
@@ -428,8 +428,8 @@ func staleOf(t *testing.T, ns, name string, status metav1.ConditionStatus, reaso
 	}
 }
 
-// issuedBy reports whether the certificate under key of the Secret name was issued by the CA of
-// the PEM certificate ca.
+// issuedBy reports whether the certificate under key in the Secret name was issued by the PEM
+// certificate ca.
 func issuedBy(t *testing.T, ns, name, key, ca string) bool {
 	t.Helper()
 	var sec corev1.Secret
@@ -447,11 +447,15 @@ func issuedBy(t *testing.T, ns, name, key, ca string) bool {
 	return leaf.CheckSignatureFrom(issuer) == nil
 }
 
-// A flavor operation whose outputs derive from a material records its versions and is Current. A
-// rotation of the material makes it stale once its accept phase is applied; the controller runs it
-// again, the rotation's finish waits for that and then finishes, and the finish makes the outputs
-// stale once more, which the controller refreshes too. The Secret ends up holding a certificate
-// of the new CA.
+// An Operation whose outputs derive from a material records the material's versions and is Current.
+// When that material is rotated:
+//
+//  1. The outputs become stale once the accept phase is applied, and the controller runs the
+//     Operation again.
+//  2. The rotation only finishes after that.
+//  3. The finish makes the outputs stale again, and the controller refreshes them once more.
+//
+// At the end, the Secret has a certificate of the new CA.
 func TestStaleOutputsAreRefreshedAroundARotation(t *testing.T) {
 	ns := namespace(t)
 	flavoredCluster(t, ns)
@@ -491,8 +495,8 @@ func TestStaleOutputsAreRefreshedAroundARotation(t *testing.T) {
 	}
 }
 
-// TestOperationStatusWritesBindTheUID writes a job's status to the Operation it started with
-// alone: one of the same name that replaced it counts as gone, and keeps its status.
+// TestOperationStatusWritesBindTheUID: a job writes its status only to the Operation it started
+// with, not to a later one of the same name.
 func TestOperationStatusWritesBindTheUID(t *testing.T) {
 	ns := namespace(t)
 	spec := v1.OperationSpec{ClusterRef: v1.LocalRef{Name: "nowhere"}, Revoke: &v1.RevokeOperation{Name: "w9"}}

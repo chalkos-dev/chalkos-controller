@@ -17,9 +17,9 @@ func listJob(spec v1.OperationSpec) ops.Job {
 	return ops.Job{Name: "op", UID: "uid-op", Spec: spec}
 }
 
-// A revoke records its cutoff in the Operation before it writes the store, writes it once, takes
-// a token and pushes the new trust to every node. A resumed job writes the cutoff it recorded,
-// which changes nothing.
+// A revoke records its cutoff in the Operation before it writes the store, and writes the store
+// once. It takes a token and pushes the new trust to every node. A resumed job uses the recorded
+// cutoff, so it changes nothing.
 func TestRevokeRecordsFirstAndWritesOnce(t *testing.T) {
 	testwait.Bubble(t, func(t *testing.T) {
 		l := newLab(t)
@@ -59,7 +59,7 @@ func TestRevokeRecordsFirstAndWritesOnce(t *testing.T) {
 	})
 }
 
-// Unrevoking a retired name, or one without a cutoff, is refused before anything is written.
+// An unrevoke of a name that is retired or has no cutoff is refused before anything is written.
 func TestUnrevokeIsRefusedBeforeTheWrite(t *testing.T) {
 	testwait.Bubble(t, func(t *testing.T) {
 		l := newLab(t)
@@ -76,7 +76,7 @@ func TestUnrevokeIsRefusedBeforeTheWrite(t *testing.T) {
 	})
 }
 
-// Unrevoking a revoked name drops its cutoff and pushes the new trust.
+// An unrevoke of a revoked name removes its cutoff and pushes the new trust.
 func TestUnrevoke(t *testing.T) {
 	testwait.Bubble(t, func(t *testing.T) {
 		l := newLab(t)
@@ -93,8 +93,8 @@ func TestUnrevoke(t *testing.T) {
 	})
 }
 
-// A job runs the pending revocations first: the lab has no revoke phase, so they succeed and
-// leave the store, and the prune that follows finds none pending.
+// A job runs the pending revocations first. The lab has no revoke phase, so they succeed and are
+// removed from the store. The prune that follows finds none pending.
 func TestPendingRevocationsRunFirst(t *testing.T) {
 	testwait.Bubble(t, func(t *testing.T) {
 		l := newLab(t)
@@ -114,8 +114,8 @@ func TestPendingRevocationsRunFirst(t *testing.T) {
 	})
 }
 
-// Removing a node retires its name; the lab's images declare no remove phase. A name the
-// cluster does not list is refused, as chalkctl node remove refuses it.
+// Removing a node retires its name. The lab's images have no remove phase. A name that is not in
+// the cluster is refused, like in chalkctl node remove.
 func TestRemoveRetires(t *testing.T) {
 	testwait.Bubble(t, func(t *testing.T) {
 		l := newLab(t)

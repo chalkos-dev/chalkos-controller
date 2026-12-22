@@ -20,8 +20,8 @@ func TestScrubRedactsSecretValues(t *testing.T) {
 	}
 }
 
-// TestScrubRedactsQuotedValues redacts a value as Go's %q and JSON quote it, escaped, as well as
-// it is: a multi-line PEM key and a value with a quote and a backslash.
+// TestScrubRedactsQuotedValues checks that a value is redacted both as it is and as escaped by Go's
+// %q and by JSON. The values are a multi-line PEM key and a value with a quote and a backslash.
 func TestScrubRedactsQuotedValues(t *testing.T) {
 	pem := "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIK1u\n-----END PRIVATE KEY-----\n"
 	odd := `a"b\c<d>`
@@ -47,7 +47,8 @@ func TestScrubRedactsQuotedValues(t *testing.T) {
 	}
 }
 
-// TestScrubReplacesOnce leaves the placeholder alone when a value is part of it.
+// TestScrubReplacesOnce checks that a value that is part of the placeholder is not replaced inside
+// the placeholder.
 func TestScrubReplacesOnce(t *testing.T) {
 	docs, err := config.Parse(strings.NewReader("apiVersion: chalkos.dev/v1alpha1\nkind: Secret\nmetadata: {name: k}\nspec: {data: {k: e, l: red}}\n"))
 	if err != nil {
@@ -58,8 +59,8 @@ func TestScrubReplacesOnce(t *testing.T) {
 	}
 }
 
-// TestScrubMergesOverlappingValues redacts the whole of two values that overlap, so no tail of
-// the longer one is left.
+// TestScrubMergesOverlappingValues checks that two overlapping values are redacted completely, so
+// the end of the longer one is not left over.
 func TestScrubMergesOverlappingValues(t *testing.T) {
 	docs, err := config.Parse(strings.NewReader("apiVersion: chalkos.dev/v1alpha1\nkind: Secret\nmetadata: {name: k}\nspec: {data: {k: xab, l: abcdef}}\n"))
 	if err != nil {

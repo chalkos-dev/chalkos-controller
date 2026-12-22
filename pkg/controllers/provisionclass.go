@@ -22,16 +22,16 @@ import (
 
 // Reasons of a ProvisionClass's conditions.
 const (
-	// ReasonCompiled: the class's graph compiles and keeps the controller's rules.
+	// ReasonCompiled: the class's graph compiles and follows the controller's rules.
 	ReasonCompiled = "Compiled"
 	// ReasonCompileFailed: the graph does not compile or breaks a rule.
 	ReasonCompileFailed = "CompileFailed"
-	// ReasonKindNotServed: the API server does not serve a kind the class names yet, as before
-	// its CRD is installed or while the API server publishes its schema.
+	// ReasonKindNotServed: the API server does not serve one of the class's kinds yet, because its
+	// CRD is not installed or its schema is not published yet.
 	ReasonKindNotServed = "KindNotServed"
-	// ReasonPermitted: the controller may make and read every object the class names.
+	// ReasonPermitted: the controller has permission to create and read all of the class's objects.
 	ReasonPermitted = "Permitted"
-	// ReasonNotPermitted: the controller lacks verbs on some of the class's resources.
+	// ReasonNotPermitted: the controller lacks permissions for some of the class's resources.
 	ReasonNotPermitted = "NotPermitted"
 )
 
@@ -39,13 +39,13 @@ const (
 // +kubebuilder:rbac:groups=fleet.chalkos.dev,resources=provisionclasses/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=authorization.k8s.io,resources=selfsubjectaccessreviews,verbs=create
 
-// ProvisionClassReconciler compiles each class and says whether the controller may make and read
-// every object it names.
+// ProvisionClassReconciler compiles each class and checks whether the controller has permission to
+// create and read all of its objects.
 type ProvisionClassReconciler struct {
 	Client client.Client
 	Engine *provision.Engine
-	// Retry is how soon a class that does not compile, or names objects the controller may not
-	// make, is checked again: a CRD or a ClusterRole it needs may come later.
+	// Retry is how soon a class is checked again if it does not compile or the controller lacks
+	// permissions. The missing CRD or ClusterRole may be created later.
 	Retry time.Duration
 }
 
@@ -53,8 +53,8 @@ func (r *ProvisionClassReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).Named("provisionclass").For(&api.ProvisionClass{}, specChanged).Complete(r)
 }
 
-// verbs are what the controller does with a resource's objects: it applies, reads and deletes a
-// template's, and reads and watches a ref's.
+// verbs returns the permissions the controller needs on a resource. It applies, reads and deletes
+// the objects of a template, and reads and watches those of an externalRef.
 func verbs(template bool) []string {
 	if template {
 		return []string{"get", "create", "patch", "update", "delete"}
@@ -62,8 +62,8 @@ func verbs(template bool) []string {
 	return []string{"get", "list", "watch"}
 }
 
-// notServed reports whether err says that the API server does not serve a kind, or its schema,
-// yet: a class naming it compiles once it does.
+// notServed reports whether err means that the API server does not serve a kind or its schema yet.
+// The class will compile once it does.
 func notServed(err error) bool {
 	return errors.Is(err, resolver.ErrSchemaNotFound) || meta.IsNoMatchError(err)
 }
@@ -108,8 +108,8 @@ func (r *ProvisionClassReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	return result, patchStatus(ctx, r.Client, &class, client.MergeFrom(before), before.Status, class.Status)
 }
 
-// missing are the verbs the controller lacks on the class's resources, as "<verb> <group>/<resource>",
-// with core for the empty group.
+// missing returns the permissions that the controller lacks for the class's resources, as "<verb>
+// <group>/<resource>". The empty group is written as core.
 func (r *ProvisionClassReconciler) missing(ctx context.Context, c provision.Checked) ([]string, error) {
 	var out []string
 	for _, n := range c.Nodes {

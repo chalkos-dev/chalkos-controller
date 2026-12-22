@@ -19,7 +19,7 @@ func provisionOf(t *testing.T, values map[string]any) *api.Provision {
 
 var chalkos = provision.Chalkos{Cluster: "prod", Pool: "w", Members: []provision.Member{{Name: "workers-abcde"}}}
 
-// The instance's spec is the class's defaults overlaid with the values, plus chalkos.
+// The instance's spec has the class's defaults overlaid with the values, plus chalkos.
 func TestInstance(t *testing.T) {
 	u, err := provision.Instance(nodesClass(t), provisionOf(t, map[string]any{"zone": "a"}), chalkos)
 	if err != nil {
@@ -35,7 +35,8 @@ func TestInstance(t *testing.T) {
 	}
 }
 
-// Missing required values, values the class does not declare and the reserved key are refused.
+// Instance refuses a missing required value, a value the class does not declare, and the reserved
+// key.
 func TestInstanceRefuses(t *testing.T) {
 	for want, values := range map[string]map[string]any{
 		"values.zone: Required value":             {},
@@ -49,7 +50,7 @@ func TestInstanceRefuses(t *testing.T) {
 	}
 }
 
-// A map value is accepted: its keys are not checked against properties the map does not have.
+// A map value is accepted. Its keys must not be checked against properties, because a map has none.
 func TestInstanceMapValue(t *testing.T) {
 	class := nodesClass(t)
 	class.Spec.Schema = js(t, map[string]any{"zone": "string | required=true", "nodeSelector": "map[string]string"})

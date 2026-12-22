@@ -1,19 +1,20 @@
-# service-lb: a Service of type LoadBalancer in front of the virt-launcher pods of one pool, and
-# the Endpoint of the cluster's config with the address the load balancer got. The Endpoint
-# exists from the moment the address does, before any backend is ready, so the first node's
-# certificates can carry it. Readiness of the launcher pods decides which of them get traffic.
+# service-lb creates a Service of type LoadBalancer in front of the virt-launcher pods of one pool,
+# and an Endpoint for the cluster's config with the address of the load balancer.
+#
+# The Endpoint is created as soon as the address is known, before any backend is ready. The first
+# node's certificates can therefore include the address. Only ready launcher pods get traffic.
 apiVersion: fleet.chalkos.dev/v1alpha1
 kind: ProvisionClass
 metadata:
   name: service-lb
 spec:
   schema:
-    # The Endpoint document's name, which the cluster's config names in endpointRef fields.
+    # Name of the Endpoint document. The cluster's config refers to it in endpointRef fields.
     endpoint: "string | required=true"
-    # The pool whose machines are the backends.
+    # The pool with the backend machines.
     pool: "string | required=true"
     ports: "[]endpointPort | required=true"
-    # The address to ask the load balancer for; empty lets it choose.
+    # The address to request from the load balancer. Empty lets it choose one.
     loadBalancerIP: "string | default=\"\""
   types:
     endpointPort:
@@ -49,7 +50,8 @@ spec:
             - "${svc.status.loadBalancer.ingress[0].ip}"
           ports: "${schema.spec.ports}"
 ---
-# What the controller needs for service-lb: its Services. Endpoints are the controller's own kind.
+# Permissions for service-lb: managing Services. Endpoints belong to the controller's own API, so it
+# already has access to them.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:

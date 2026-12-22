@@ -35,8 +35,8 @@ func admin(t *testing.T, s clustersecrets.Secrets) *tls.Certificate {
 	return cert
 }
 
-// TestObserveReadsTheInstalledNode reads the image an installed node runs, its certificate's
-// expiry and when it is due for renewal, verified by the cluster CA.
+// TestObserveReadsTheInstalledNode checks that Observe verifies an installed node with the cluster
+// CA and reads its image, its certificate's expiry and when that certificate is due for renewal.
 func TestObserveReadsTheInstalledNode(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
 	n := nodetest.Installed(t, secrets, "n1")
@@ -50,7 +50,7 @@ func TestObserveReadsTheInstalledNode(t *testing.T) {
 	}
 }
 
-// TestObserveAMaintenanceNode tells a node in maintenance mode by sdk.ErrNotInstalled.
+// TestObserveAMaintenanceNode checks that a node in maintenance mode returns sdk.ErrNotInstalled.
 func TestObserveAMaintenanceNode(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
 	n, _ := nodetest.Maintenance(t, secrets)
@@ -59,7 +59,7 @@ func TestObserveAMaintenanceNode(t *testing.T) {
 	}
 }
 
-// TestObserveAnotherNode tells a node installed under another name by sdk.ErrOtherNode.
+// TestObserveAnotherNode checks that a node installed under another name returns sdk.ErrOtherNode.
 func TestObserveAnotherNode(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
 	n := nodetest.Installed(t, secrets, "n2")
@@ -68,7 +68,8 @@ func TestObserveAnotherNode(t *testing.T) {
 	}
 }
 
-// TestObserveANodeOfAnotherCluster refuses a node whose certificate another cluster's CA issued.
+// TestObserveANodeOfAnotherCluster checks that a node with a certificate from another cluster's CA
+// is refused.
 func TestObserveANodeOfAnotherCluster(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
 	n := nodetest.Installed(t, nodetest.Secrets(t, "c"), "n1")
@@ -78,7 +79,8 @@ func TestObserveANodeOfAnotherCluster(t *testing.T) {
 	}
 }
 
-// TestObserveReadsTheRunningConfig reads the version of the config the node runs.
+// TestObserveReadsTheRunningConfig checks that Observe reads the version of the config the node
+// runs.
 func TestObserveReadsTheRunningConfig(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
 	n := nodetest.Running(t, secrets, "n1", "v1")
@@ -91,8 +93,8 @@ func TestObserveReadsTheRunningConfig(t *testing.T) {
 	}
 }
 
-// TestObserveASilentNode gives up on a node that accepts the connection and never answers once
-// the context ends.
+// TestObserveASilentNode checks that Observe gives up when the context ends, if a node accepts the
+// connection but never answers.
 func TestObserveASilentNode(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
 	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
@@ -107,8 +109,8 @@ func TestObserveASilentNode(t *testing.T) {
 	}
 }
 
-// lab is the cluster c, whose pool p runs the image ref and lists n1 at addr, with n1's own
-// documents docs and a Registry that lets ref's registry serve plain HTTP.
+// lab returns the cluster c. Its pool p runs the image ref and lists n1 at addr. n1 has the
+// documents docs, plus a Registry that allows plain HTTP to ref's registry.
 func lab(t *testing.T, ref, addr, docs string) *deliver.Cluster {
 	t.Helper()
 	docs += "---\n" + nodetest.InsecureRegistry(ref)
@@ -127,9 +129,9 @@ func lab(t *testing.T, ref, addr, docs string) *deliver.Cluster {
 	return deliver.NewCluster(fc, nil, nil)
 }
 
-// request is an install of n1 at addr, pinned on first use unless fingerprint is set, whose
-// Pinned records the fingerprint, and which fails the test when the node got an install before
-// Pinned or Sending.
+// request returns an install of n1 at addr. It trusts the first certificate unless fingerprint is
+// set, and Pinned stores the fingerprint in pinned. The test fails if the node gets an install
+// before Pinned or Sending was called.
 func request(t *testing.T, secrets clustersecrets.Secrets, c *deliver.Cluster, addr, fingerprint string, installs *nodetest.Installs, pinned *string) node.InstallRequest {
 	return node.InstallRequest{
 		Address: addr, Node: "n1", Cluster: c, Secrets: secrets, Certificate: admin(t, secrets),
@@ -153,8 +155,9 @@ func request(t *testing.T, secrets clustersecrets.Secrets, c *deliver.Cluster, a
 
 const docs = nodetest.SystemDisk + "---\n" + nodetest.Network
 
-// TestInstallPinsTheFirstFingerprint trusts the certificate the node presents first, says so
-// before the node gets anything, and sends the pool's image by digest and n1's config.
+// TestInstallPinsTheFirstFingerprint checks that the first certificate the node presents is trusted
+// and reported before anything is sent to the node. The install then has the pool's image by digest
+// and n1's config.
 func TestInstallPinsTheFirstFingerprint(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
 	tag, digest := nodetest.Image(t, strings.Repeat("cd", 32))
@@ -176,8 +179,8 @@ func TestInstallPinsTheFirstFingerprint(t *testing.T) {
 	}
 }
 
-// TestInstallTheRunningImageInPlace installs a node that runs the pool's image already with that
-// image, without a pull.
+// TestInstallTheRunningImageInPlace checks that a node that already runs the pool's image installs
+// it without a pull.
 func TestInstallTheRunningImageInPlace(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
 	tag, _ := nodetest.Image(t, nodetest.RootHash)
@@ -192,8 +195,8 @@ func TestInstallTheRunningImageInPlace(t *testing.T) {
 	}
 }
 
-// TestInstallOntoTheInstallersDisk installs the pool's image by digest onto the system disk the
-// config names, from a node that runs the installer.
+// TestInstallOntoTheInstallersDisk checks that a node that runs the installer installs the pool's
+// image, by digest, onto the system disk from the config.
 func TestInstallOntoTheInstallersDisk(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
 	tag, digest := nodetest.Image(t, strings.Repeat("cd", 32))
@@ -208,9 +211,9 @@ func TestInstallOntoTheInstallersDisk(t *testing.T) {
 	}
 }
 
-// TestInstallThroughTheNodesMirror installs an image named by its canonical reference in
-// registry.invalid, which does not resolve, from the mirror n1's own documents name, as the node
-// would pull it.
+// TestInstallThroughTheNodesMirror checks that the image is read from the mirror in n1's own
+// documents, as the node would pull it. The image's reference is in registry.invalid, which does
+// not resolve.
 func TestInstallThroughTheNodesMirror(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
 	plain := ocitest.Registry(t)
@@ -230,8 +233,8 @@ func TestInstallThroughTheNodesMirror(t *testing.T) {
 	}
 }
 
-// TestInstallTakesAPresetFingerprint installs a node whose fingerprint the operator wrote down in
-// any form the console shows, and refuses another before the node gets anything.
+// TestInstallTakesAPresetFingerprint checks that a preset fingerprint is accepted in every form the
+// console shows. A different fingerprint is refused before anything is sent to the node.
 func TestInstallTakesAPresetFingerprint(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
 	tag, _ := nodetest.Image(t, strings.Repeat("cd", 32))
@@ -246,7 +249,7 @@ func TestInstallTakesAPresetFingerprint(t *testing.T) {
 	if !strings.Contains(e.Error(), n.Fingerprint) {
 		t.Errorf("message %q does not name the fingerprint the node presents", e.Error())
 	}
-	// The connection pinned to another fingerprint fails at the handshake: the node got no call.
+	// The handshake fails on the wrong fingerprint, so the node got no call.
 	if got := installs.Infos(); got != 0 {
 		t.Errorf("the node of another fingerprint got %d Info calls", got)
 	}
@@ -258,8 +261,8 @@ func TestInstallTakesAPresetFingerprint(t *testing.T) {
 	}
 }
 
-// TestInstallRefusesAnotherBootstrapCA refuses for good a node whose image's Bootstrap CA issued
-// none of the controller's client certificates, and sends nothing.
+// TestInstallRefusesAnotherBootstrapCA checks that the install fails permanently and sends nothing
+// if the image's Bootstrap CA issued none of the controller's client certificates.
 func TestInstallRefusesAnotherBootstrapCA(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
 	tag, _ := nodetest.Image(t, strings.Repeat("cd", 32))
@@ -272,8 +275,8 @@ func TestInstallRefusesAnotherBootstrapCA(t *testing.T) {
 	}
 }
 
-// TestBootstrapRefusedNamesTheCAAndTheRemedy names the Bootstrap CA the node asks for, and says
-// to add a client of it to spec.bootstrapClients.
+// TestBootstrapRefusedNamesTheCAAndTheRemedy checks that the error names the Bootstrap CA the node
+// asks for, and says to add one of its clients to spec.bootstrapClients.
 func TestBootstrapRefusedNamesTheCAAndTheRemedy(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
 	tag, _ := nodetest.Image(t, strings.Repeat("cd", 32))
@@ -292,7 +295,7 @@ func TestBootstrapRefusedNamesTheCAAndTheRemedy(t *testing.T) {
 	}
 }
 
-// bootstrapClient is a bootstrap client of ca, of the name, held in the Secret of that name.
+// bootstrapClient returns a bootstrap client issued by ca. Its name is also the name of its Secret.
 func bootstrapClient(t *testing.T, ca pki.CertKey, name string) node.BootstrapClient {
 	t.Helper()
 	ck := nodetest.BootstrapClient(t, ca, name, time.Now())
@@ -303,8 +306,9 @@ func bootstrapClient(t *testing.T, ca pki.CertKey, name string) node.BootstrapCl
 	return c
 }
 
-// TestInstallPresentsTheBootstrapClient presents to a node whose image carries a Bootstrap CA the
-// bootstrap client that CA issued, ahead of the admin certificate, and says which one it was.
+// TestInstallPresentsTheBootstrapClient checks that a node whose image has a Bootstrap CA is shown
+// the client that CA issued, not the admin certificate, and that Presented reports which client it
+// was.
 func TestInstallPresentsTheBootstrapClient(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
 	tag, _ := nodetest.Image(t, strings.Repeat("cd", 32))
@@ -328,8 +332,8 @@ func TestInstallPresentsTheBootstrapClient(t *testing.T) {
 	}
 }
 
-// TestInstallWithoutABootstrapCAPresentsNoBootstrapClient presents the admin certificate to a
-// node whose image carries the cluster CA, and reports no bootstrap client.
+// TestInstallWithoutABootstrapCAPresentsNoBootstrapClient checks that a node whose image has the
+// cluster CA is shown the admin certificate, and that no bootstrap client is reported.
 func TestInstallWithoutABootstrapCAPresentsNoBootstrapClient(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
 	tag, _ := nodetest.Image(t, strings.Repeat("cd", 32))
@@ -342,8 +346,8 @@ func TestInstallWithoutABootstrapCAPresentsNoBootstrapClient(t *testing.T) {
 	}
 }
 
-// TestParseBootstrapClient refuses a Secret that holds no certificate and key of one pair, and a
-// certificate that expired.
+// TestParseBootstrapClient checks that a Secret without a matching certificate and key is refused,
+// and so is an expired certificate.
 func TestParseBootstrapClient(t *testing.T) {
 	ca := nodetest.BootstrapCA(t, "acme bootstrap 2027")
 	ck := nodetest.BootstrapClient(t, ca, "prod-installer", time.Now())
@@ -370,8 +374,8 @@ func TestParseBootstrapClient(t *testing.T) {
 	}
 }
 
-// TestInstallRefusesConfigTheImageRefuses refuses for good a config its image refuses, without a
-// Secret's value in the message, and sends nothing.
+// TestInstallRefusesConfigTheImageRefuses checks that a config the image refuses fails permanently,
+// sends nothing, and leaves Secret values out of the message.
 func TestInstallRefusesConfigTheImageRefuses(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
 	tag, _ := nodetest.Image(t, strings.Repeat("cd", 32))
@@ -389,8 +393,8 @@ func TestInstallRefusesConfigTheImageRefuses(t *testing.T) {
 	}
 }
 
-// TestInstallRefusesAPasswordFallback refuses a config whose storage falls back to a password,
-// which the controller cannot ask for.
+// TestInstallRefusesAPasswordFallback checks that a config whose storage falls back to a password
+// is refused, because the controller cannot ask for one.
 func TestInstallRefusesAPasswordFallback(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
 	tag, _ := nodetest.Image(t, strings.Repeat("cd", 32))
@@ -404,7 +408,7 @@ func TestInstallRefusesAPasswordFallback(t *testing.T) {
 	}
 }
 
-// TestInstallStopsWhenTheStoreMovedOn sends nothing when the recheck refuses.
+// TestInstallStopsWhenTheStoreMovedOn checks that nothing is sent when Recheck refuses.
 func TestInstallStopsWhenTheStoreMovedOn(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
 	tag, _ := nodetest.Image(t, strings.Repeat("cd", 32))
@@ -423,7 +427,7 @@ func TestInstallStopsWhenTheStoreMovedOn(t *testing.T) {
 	}
 }
 
-// TestInstallUnreachable is a passing failure.
+// TestInstallUnreachable checks that an unreachable node is not a permanent error.
 func TestInstallUnreachable(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
 	tag, _ := nodetest.Image(t, strings.Repeat("cd", 32))
@@ -435,8 +439,9 @@ func TestInstallUnreachable(t *testing.T) {
 	}
 }
 
-// TestInstallTakesInstalledAndRebootsAsSuccess takes the node's answer that it installed and
-// reboots, as a node that got the same install a moment earlier gives, for an install.
+// TestInstallTakesInstalledAndRebootsAsSuccess checks that the install succeeds when the node
+// answers that it is installed and reboots. A node gives that answer if it got the same install a
+// moment earlier.
 func TestInstallTakesInstalledAndRebootsAsSuccess(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
 	tag, _ := nodetest.Image(t, strings.Repeat("cd", 32))
@@ -452,8 +457,9 @@ func TestInstallTakesInstalledAndRebootsAsSuccess(t *testing.T) {
 	}
 }
 
-// TestInstallANodeThatTurnsNormal is a passing failure when the node answers in normal mode on
-// the pinned connection, as one that rebooted into an install between the two dials does.
+// TestInstallANodeThatTurnsNormal checks that the error is not permanent when the node answers in
+// normal mode on the pinned connection. This happens if it reboots into an install between the two
+// connections.
 func TestInstallANodeThatTurnsNormal(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
 	tag, _ := nodetest.Image(t, strings.Repeat("cd", 32))
@@ -467,8 +473,8 @@ func TestInstallANodeThatTurnsNormal(t *testing.T) {
 	}
 }
 
-// TestInstallStopsWhenPinnedFails sends nothing when recording the fingerprint fails, and returns
-// that error as it is.
+// TestInstallStopsWhenPinnedFails checks that nothing is sent when Pinned fails, and that its error
+// is returned unchanged.
 func TestInstallStopsWhenPinnedFails(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
 	tag, _ := nodetest.Image(t, strings.Repeat("cd", 32))
@@ -482,8 +488,8 @@ func TestInstallStopsWhenPinnedFails(t *testing.T) {
 	}
 }
 
-// TestInstallStopsWhenSendingFails sends nothing when Sending fails, and returns that error as
-// it is.
+// TestInstallStopsWhenSendingFails checks that nothing is sent when Sending fails, and that its
+// error is returned unchanged.
 func TestInstallStopsWhenSendingFails(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
 	tag, _ := nodetest.Image(t, strings.Repeat("cd", 32))
@@ -497,8 +503,8 @@ func TestInstallStopsWhenSendingFails(t *testing.T) {
 	}
 }
 
-// TestObserveABootstrapNode tells a node in maintenance mode whose image carries a Bootstrap CA,
-// which refuses the admin certificate, by UnknownCertificate.
+// TestObserveABootstrapNode checks that UnknownCertificate recognises a node in maintenance mode
+// whose image has a Bootstrap CA. Such a node refuses the admin certificate.
 func TestObserveABootstrapNode(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
 	n, _ := nodetest.Bootstrap(t, nodetest.BootstrapCA(t, "acme bootstrap 2027"))

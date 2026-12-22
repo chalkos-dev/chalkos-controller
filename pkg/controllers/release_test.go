@@ -23,7 +23,7 @@ func releaseCluster(t *testing.T, ns string) {
 	update(t, ns, "c", &v1.Cluster{}, func(c *v1.Cluster) { metav1.SetMetaDataAnnotation(&c.ObjectMeta, v1.AnnotationRelease, "true") })
 }
 
-// unfinalized checks that the Machine name of ns holds no remove finalizer.
+// unfinalized checks that the Machine name in ns does not have the remove finalizer.
 func unfinalized(t *testing.T, ns, name string) func() error {
 	return func() error {
 		return machine(t, ns, name, func(m *v1.Machine) error {
@@ -35,8 +35,8 @@ func unfinalized(t *testing.T, ns, name string) func() error {
 	}
 }
 
-// goneAndKept deletes the Machine name of ns, waits until it is gone, and checks that no remove
-// Operation is left and that its name is not retired.
+// goneAndKept deletes the Machine name in ns and waits until it is gone. It then checks that there
+// is no remove Operation and that the name has not been retired.
 func goneAndKept(t *testing.T, ns, name string) {
 	t.Helper()
 	if err := k8sClient.Delete(t.Context(), &v1.Machine{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}}); err != nil {
@@ -56,8 +56,8 @@ func goneAndKept(t *testing.T, ns, name string) {
 	}
 }
 
-// A released Cluster's Machines lose the remove finalizer, and deleting one creates no remove
-// Operation and retires no name.
+// The Machines of a released Cluster lose the remove finalizer. Deleting one creates no remove
+// Operation and does not retire its name.
 func TestAReleasedClusterLetsGoOfItsMachines(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
@@ -72,8 +72,8 @@ func TestAReleasedClusterLetsGoOfItsMachines(t *testing.T) {
 	goneAndKept(t, ns, "w3")
 }
 
-// A Machine deleted on a paused cluster waits with its remove Operation; releasing the cluster
-// deletes that Operation and lets the Machine go without the remove phase.
+// A Machine that was deleted while its cluster was paused waits for its remove Operation. Releasing
+// the cluster deletes the Operation and lets the Machine go without the remove phase.
 func TestReleaseDropsAWaitingRemove(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
@@ -91,7 +91,8 @@ func TestReleaseDropsAWaitingRemove(t *testing.T) {
 	goneAndKept(t, ns, "w3")
 }
 
-// Removing the annotation takes the Cluster back: the next read adds the finalizer again.
+// Removing the annotation gives the Cluster back to the controller, and the next read adds the
+// finalizer again.
 func TestUnreleasingTakesTheMachinesBack(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
@@ -116,13 +117,14 @@ func releasedCondition(t *testing.T, ns string, status metav1.ConditionStatus, r
 	}
 }
 
-// A paused Cluster with the annotation is Released once no Machine holds the remove finalizer; one
-// that is not paused says NotPaused and goes on; without the annotation the condition goes.
+// A paused Cluster with the annotation is Released once none of its Machines has the remove
+// finalizer. If the Cluster is not paused, the reason is NotPaused and the controller continues as
+// usual. Without the annotation, the condition is removed.
 func TestTheReleasedCondition(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
 	tag, _ := nodetest.Image(t, nodetest.RootHash)
-	// n1 runs the config and the image it is given, so no run starts once the cluster is unpaused.
+	// n1 already runs its desired config and image, so no run starts when the cluster is unpaused.
 	n1 := nodetest.Delivered(t, secrets, "n1", version(t, restingDocs(tag)), tag, restingDocs(tag))
 	installCluster(t, ns, tag, secrets, v1.MachineSettings{Address: n1.Addr}, true)
 	eventually(t, finalized(t, ns, "n1"))
@@ -148,9 +150,9 @@ func TestTheReleasedCondition(t *testing.T) {
 	})
 }
 
-// A Machine deleted on a paused cluster finds its remove Operation's name taken by a revoke
-// someone created. Releasing the cluster deletes that Operation not: the Machine waits with
-// RemoveNameTaken and goes once the Operation is gone.
+// A Machine is deleted while its cluster is paused, and the name of its remove Operation is taken
+// by a revoke that a user created. Releasing the cluster must not delete that Operation. The
+// Machine waits with RemoveNameTaken and goes once the Operation is gone.
 func TestReleaseLeavesAnotherOperationOfTheRemoveName(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")

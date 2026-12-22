@@ -17,18 +17,21 @@ import (
 	"github.com/chalkos-dev/chalkos/pkg/sdk/operation"
 )
 
-// MaxStatusOutput bounds an output written into the Operation's status; a larger one goes to a
-// Secret.
+// MaxStatusOutput is the largest output, in bytes, that can go into the Operation's status. Larger
+// outputs need a Secret.
 const MaxStatusOutput = 32 << 10
 
-// Run runs an operation the descriptor of the cluster's images declares, as chalkctl run does,
-// with its outputs written to the Secrets and the status the spec maps them to, and returns the
-// versions of the materials it derives from and its certificate's expiry. An operation that
-// calls a hook that writes takes the cluster's token first. It refuses an operation the images do
-// not declare, and outputs mapped wrong, before anything runs. An operation that fails once it ran
-// is not run again: its hooks may have acted, so the Operation fails. A refresh (job.Refresh) is
-// the same run into the same outputs; one that fails is tried again, as an operation with
-// derivesFrom only reads, and one the images can no longer run ends with *NotRefreshable.
+// Run runs an operation from the descriptor of the cluster's images, like chalkctl run. It writes
+// the outputs to the Secrets and status fields in the spec, and returns the versions of the
+// materials the operation derives from and the expiry of its certificate.
+//
+// Before anything runs, it refuses an unknown operation or a wrong mapping of outputs. An operation
+// with a hook that writes takes the cluster's token first. If the operation fails after it started,
+// the Operation fails and is not retried, because its hooks may already have changed something.
+//
+// A refresh (job.Refresh) does the same for existing outputs. It can be retried, because operations
+// with derivesFrom only read. It returns *NotRefreshable if the images do not offer the operation
+// any more.
 func Run(ctx context.Context, env *Env, job Job) (Outcome, error) {
 	var out Outcome
 	refuse := func(err error) (Outcome, error) {
@@ -98,16 +101,16 @@ func Run(ctx context.Context, env *Env, job Job) (Outcome, error) {
 	return out, nil
 }
 
-// NotRefreshable is the error of a refresh the cluster's images can no longer run: they no longer
-// declare the operation, its outputs as the spec maps them, or its derivesFrom. The Operation
-// stays Succeeded with Stale NotRefreshable.
+// NotRefreshable means that the cluster's images have dropped the operation, one of its mapped
+// outputs or its derivesFrom, so its outputs cannot be refreshed. The Operation stays Succeeded.
 type NotRefreshable struct{ Err error }
 
 func (e *NotRefreshable) Error() string { return e.Err.Error() }
 func (e *NotRefreshable) Unwrap() error { return e.Err }
 
-// Refreshable checks that a run Operation's operation can still be run again for stale outputs:
-// it derives from the cluster's materials, and the spec maps its outputs as CheckOutputs wants.
+// Refreshable checks that a run Operation can run again to refresh stale outputs. The operation
+// must derive from the cluster's materials, and the spec must map its outputs as CheckOutputs
+// requires.
 func Refreshable(name string, op orchestration.Operation, outputs map[string]v1.OperationOutput) error {
 	if len(op.DerivesFrom) == 0 {
 		return fmt.Errorf("%s declares no derivesFrom any more", name)
@@ -115,7 +118,7 @@ func Refreshable(name string, op orchestration.Operation, outputs map[string]v1.
 	return CheckOutputs(name, op, outputs)
 }
 
-// APIVersions are the SDK's material versions as the API records them.
+// APIVersions converts material versions from the SDK's type to the API's.
 func APIVersions(vs []operation.MaterialVersion) []v1.MaterialVersion {
 	var out []v1.MaterialVersion
 	for _, v := range vs {
@@ -124,7 +127,7 @@ func APIVersions(vs []operation.MaterialVersion) []v1.MaterialVersion {
 	return out
 }
 
-// SDKVersions are recorded material versions as the SDK compares them.
+// SDKVersions converts recorded material versions from the API's type to the SDK's.
 func SDKVersions(vs []v1.MaterialVersion) []operation.MaterialVersion {
 	var out []operation.MaterialVersion
 	for _, v := range vs {
@@ -133,8 +136,8 @@ func SDKVersions(vs []v1.MaterialVersion) []operation.MaterialVersion {
 	return out
 }
 
-// CheckOutputs checks that outputs map every output the operation declares and no other, and send
-// each credential to a Secret.
+// CheckOutputs checks that outputs maps exactly the outputs the operation declares, and that every
+// credential goes to a Secret.
 func CheckOutputs(name string, op orchestration.Operation, outputs map[string]v1.OperationOutput) error {
 	declared := map[string]string{}
 	for _, st := range op.Steps {
@@ -160,7 +163,8 @@ func CheckOutputs(name string, op orchestration.Operation, outputs map[string]v1
 	return errors.Join(errs...)
 }
 
-// outputs is the operation's Sink: each output to the Secret or the status the spec maps it to.
+// outputs is the operation's Sink. It writes each output to the Secret or status field that the
+// spec maps it to.
 type outputs struct {
 	ctx     context.Context
 	mapping map[string]v1.OperationOutput
@@ -187,7 +191,7 @@ func (o *outputs) Write(out orchestration.Output, text string, failed bool) (str
 	return "status.outputs." + out.Name, nil
 }
 
-// lineWriter says each line of the operation's trail and keeps the last.
+// lineWriter reports each line of the operation's trail and remembers the last one.
 type lineWriter struct {
 	say  func(format string, args ...any)
 	last *string

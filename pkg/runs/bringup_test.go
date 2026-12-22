@@ -24,8 +24,8 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
 )
 
-// bootstrapDescriptor bootstraps the cluster on cp1 and has the other nodes join, as chalkos's
-// bring-up tests do.
+// bootstrapDescriptor bootstraps the cluster on cp1 and lets the other nodes join, like the
+// descriptor in chalkos's bring-up tests.
 const bootstrapDescriptor = `{"apiVersion": "orchestration.chalkos.dev/v1alpha1", "flavor": "chalktest",
 	"facts": {"hook": "facts"},
 	"roles": {"coordinator": "node.name.startsWith('cp')"},
@@ -34,15 +34,15 @@ const bootstrapDescriptor = `{"apiVersion": "orchestration.chalkos.dev/v1alpha1"
 	"join": {"order": [{"select": "role.coordinator", "maxParallel": 1}, {"select": "!role.coordinator"}],
 		"joined": "node.status.chalktest.joined", "timeout": "1ns"}}`
 
-// clusterFacts are what the descriptor's hooks answer of a node.
+// clusterFacts is what the descriptor's hooks return about a node.
 type clusterFacts struct {
 	ID     string `json:"id"`
 	Joined bool   `json:"joined"`
 }
 
-// upLab is a job's environment over the uninitialized cluster lab of cp1 and w1, whose image
-// declares a bootstrap. The secrets store the controller would write back is stored, which
-// UpdateSecrets reads and writes as a Kubernetes Secret would be.
+// upLab is a job's environment for the cluster lab with cp1 and w1. The cluster is not initialised
+// yet, and its image declares a bootstrap. stored is the secrets store. UpdateSecrets reads and
+// writes it like the controller does with a Kubernetes Secret.
 type upLab struct {
 	env    runs.Env
 	sim    *simnode.Cluster
@@ -120,8 +120,8 @@ func (l *upLab) bootstrapped() bool {
 	return false
 }
 
-// A bring-up alone bootstraps the cluster and records it through UpdateSecrets: in the store it
-// writes back and in the secrets the run cuts the joining nodes' materials from.
+// A job without a kind bootstraps the cluster and records this through UpdateSecrets. The record
+// must be in the stored secrets and in the ones the run uses for the joining nodes.
 func TestExecuteBringsUpAndRecordsTheBootstrap(t *testing.T) {
 	testwait.Bubble(t, func(t *testing.T) {
 		l := newUpLab(t)
@@ -141,8 +141,8 @@ func TestExecuteBringsUpAndRecordsTheBootstrap(t *testing.T) {
 	})
 }
 
-// Only a new delivery and a bring-up alone bring the cluster up, as chalkctl config apply does: an
-// upgrade and a resume reach the nodes they change only, so a node that is down stops neither.
+// A bring-up reaches every node, so an upgrade or a resume must not start one: a node that is down
+// would stop them. Only a new delivery and a job without a kind do.
 func TestExecuteBringsUpOnlyForANewDelivery(t *testing.T) {
 	stopped := &engine.Record{ID: "lab-1", Cluster: "lab", Kind: engine.KindDeliver, Executor: runs.ExecutorPrefix + "test",
 		State: engine.Stopped, Inputs: engine.Inputs{Nodes: []string{"cp1", "w1"}, MaxUnavailable: 1}}
@@ -160,7 +160,8 @@ func TestExecuteBringsUpOnlyForANewDelivery(t *testing.T) {
 			testwait.Bubble(t, func(t *testing.T) {
 				l := newUpLab(t)
 				tc.job.All = []string{"cp1", "w1"}
-				// The upgrade and the resume may fail past the bring-up: only whether it ran counts.
+				// The upgrade and the resume may fail later. The test only checks whether the
+				// bring-up ran.
 				_, _ = runs.Execute(t.Context(), l.env, tc.job)
 				if got := l.bootstrapped(); got != tc.want {
 					t.Errorf("bootstrapped %t, want %t", got, tc.want)
@@ -170,8 +171,9 @@ func TestExecuteBringsUpOnlyForANewDelivery(t *testing.T) {
 	}
 }
 
-// A bring-up calls no node once the Lease lapsed, or when nothing writes the bootstrap back to the
-// secrets store, which would leave the cluster initialized but not recorded.
+// A bring-up calls no node after the Lease has lapsed. It also calls none if the bootstrap cannot
+// be written to the secrets store, because the cluster would then be initialised without a record
+// of it.
 func TestBringUpRefusesBeforeCallingANode(t *testing.T) {
 	for _, tc := range []struct {
 		name, want string
@@ -195,8 +197,8 @@ func TestBringUpRefusesBeforeCallingANode(t *testing.T) {
 	}
 }
 
-// A bring-up reports each node it found joined through OnJoined: the one that bootstrapped and
-// the one that joined.
+// A bring-up calls OnJoined for each node that has joined, here the node that bootstrapped and the
+// one that joined it.
 func TestBringUpReportsJoinedNodes(t *testing.T) {
 	testwait.Bubble(t, func(t *testing.T) {
 		l := newUpLab(t)
@@ -211,8 +213,8 @@ func TestBringUpReportsJoinedNodes(t *testing.T) {
 	})
 }
 
-// A later bring-up reports a node that holds materials already only when Await names it, as a
-// replacement whose report a stopped bring-up lost.
+// A later bring-up only reports a node that already has materials if the node is in Await. This
+// covers a replacement whose report was lost when a bring-up stopped.
 func TestBringUpAwaitsNodesWithMaterials(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

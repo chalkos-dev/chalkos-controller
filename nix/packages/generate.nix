@@ -1,18 +1,18 @@
-# chalkos-controller-generate writes what the controller generates from its API types: chalkos's
-# Go package github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1 at the version go.mod requires,
-# the controller's own package pkg/api/v1alpha1 of the same group, and the RBAC markers of the Go
-# code. It writes the deepcopy code of the controller's package, the CRDs and their kustomization
-# (config/crd/), the controller's ClusterRole (config/rbac/role.yaml) and the API reference of the
-# docs (docs/reference/api.md), and copies the CRDs and the ClusterRole into the Helm chart
-# (charts/chalkos-controller/crds/ and files/role.yaml), so the chart installs what config/ does. The deepcopy code of chalkos's package is generated in chalkos.
-# nix run .#generate runs it in the repository's root, and the check generated runs it on the
-# source and fails when the tracked files differ.
+# nix run .#generate, run from the repository's root, regenerates everything derived from the API
+# types and the RBAC markers:
+#
+# - the deepcopy code of pkg/api/v1alpha1,
+# - the CRDs in config/crd/ and the ClusterRole config/rbac/role.yaml,
+# - their copies in charts/chalkos-controller/,
+# - docs/reference/api.md.
+#
+# The API types come from pkg/api/v1alpha1 and from chalkos at the version in go.mod. The check
+# generated fails when a tracked file is out of date.
 { pkgs, crd-ref-docs }:
 let
   api = "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1";
   own = "./pkg/api/v1alpha1";
-  # The list kinds and the embedded TypeMeta, whose apiVersion and kind each kind's table
-  # names already, stay out of the reference.
+  # Leave out the list kinds, and TypeMeta, whose fields each kind's table already shows.
   crdRefDocsConfig = pkgs.writeText "crd-ref-docs.yaml" ''
     processor:
       ignoreTypes:
@@ -49,22 +49,19 @@ pkgs.writeShellApplication {
         echo "  - ''${crd#config/crd/}"
       done
     } >config/crd/kustomization.yaml
-    # The ClusterRole alone: the ServiceAccount, its binding and the kustomization beside it are
-    # written by hand.
+    # The other files in config/rbac are written by hand.
     rm -f config/rbac/role.yaml
     controller-gen rbac:roleName=chalkos-controller paths=./... output:rbac:artifacts:config=config/rbac
 
-    # The chart's copies: its crds/, which helm install applies, and the ClusterRole whose rules
-    # its template clusterrole.yaml reads.
+    # Copy the CRDs and the ClusterRole into the chart.
     chart=charts/chalkos-controller
     rm -rf "$chart/crds"
     mkdir -p "$chart/crds" "$chart/files"
     cp "''${crds[@]}" "$chart/crds/"
     cp config/rbac/role.yaml "$chart/files/role.yaml"
 
-    # crd-ref-docs reads the packages of a directory of the main module, so it reads copies of
-    # the two API packages, chalkos's from the module cache or from vendor/ in a Nix build, in
-    # .crd-ref-docs/, which .gitignore names.
+    # crd-ref-docs only reads packages of the main module, so copy both API packages into
+    # .crd-ref-docs/, which git ignores.
     src=$(go list -f '{{.Dir}}' ${api})
     tmp=.crd-ref-docs
     rm -rf "$tmp"

@@ -13,56 +13,60 @@ import (
 	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
 )
 
-// action is what the loop does with one object.
+// action is what the loop does with an object.
 type action int
 
 const (
-	// create: no object of the name lives; apply makes it.
+	// create: there is no live object with this name, so apply creates it.
 	create action = iota
 	// update: apply the rendered object over the live one.
 	update
-	// retain: the live object is as the Provision last applied it; nothing is written.
+	// retain: the live object is still as the Provision last applied it, so nothing is written.
 	retain
-	// conflict: the live object is not the Provision's, such as one that replaced it; the loop
-	// leaves it alone.
+	// conflict: the live object belongs to someone else, for example because it replaced the
+	// Provision's. The loop does not touch it.
 	conflict
-	// gone: the object someone deleted is not made again, and its entry goes.
+	// gone: someone deleted the object. It is not created again, and its inventory entry is
+	// removed.
 	gone
 	// remove: delete the live object.
 	remove
-	// wait: the object stays for now: it is being deleted already.
+	// wait: the object is already being deleted.
 	wait
 )
 
-// decision is what the loop does with one object, and why.
+// decision is what the loop does with an object, and why.
 type decision struct {
 	action action
-	// uid is the uid the live object must have for a write or a delete; empty for a create.
+	// uid is the uid the live object must have for a write or delete. It is empty for a create.
 	uid types.UID
-	// reason says why, for a conflict.
+	// reason explains a conflict.
 	reason string
 }
 
-// owner is who the loop acts for: the Provision whose name its objects' label carries, and its
-// field manager.
+// owner identifies the Provision the loop acts for: its name, which is in the label of its objects,
+// and its field manager.
 type owner struct{ provision, manager string }
 
 func ownerOf(p *api.Provision) owner { return owner{provision: p.Name, manager: fieldManager(p)} }
 
-// owns reports whether the Provision applied live: it carries the Provision's label and fields of
-// its field manager. A copy of the object, such as one restored from a backup, carries the label
-// alone.
+// owns reports whether the Provision applied the live object. The label is not enough, because a
+// copy, for example from a backup, has it too. The object must also have fields of the Provision's
+// field manager.
 func (o owner) owns(live *unstructured.Unstructured) bool {
 	return live.GetLabels()[api.LabelProvision] == o.provision &&
 		slices.ContainsFunc(live.GetManagedFields(), func(f metav1.ManagedFieldsEntry) bool { return f.Manager == o.manager })
 }
 
-// identify decides whether live is the object the inventory entry names, nil for none. It returns
-// the uid the loop writes against, or why live is not the Provision's. The entry's uid decides;
-// an object of another uid is the Provision's only if the loop made it again after its object
-// was deleted, before it recorded the new uid. An entry without a uid, as an older controller
-// wrote it, names no object. An object without an entry, which the loop applied before it
-// recorded it, takes the live object's uid if the Provision owns it.
+// identify decides whether live is the Provision's object. prev is its inventory entry, or nil if
+// there is none. It returns the uid to write against, or the reason why the object is not the
+// Provision's.
+//
+// If the entry has the uid of the live object, it is the Provision's. With a different uid, it is
+// only the Provision's if the loop created it again after a deletion and did not get to record the
+// new uid. An entry without a uid, written by an older controller, matches no object. If there is
+// no entry, the loop may have applied the object without recording it, so the object counts if the
+// Provision owns it.
 func (o owner) identify(gk schema.GroupKind, prev *api.ProvisionObject, live *unstructured.Unstructured) (types.UID, string) {
 	uid := live.GetUID()
 	switch {
@@ -78,7 +82,7 @@ func (o owner) identify(gk schema.GroupKind, prev *api.ProvisionObject, live *un
 	return uid, ""
 }
 
-// rendered is what the graph rendered for one object.
+// rendered is an object as the graph rendered it.
 type rendered struct {
 	gk schema.GroupKind
 	// hash is the SHA-256 of the object the loop would apply.
@@ -87,8 +91,8 @@ type rendered struct {
 	object map[string]any
 }
 
-// decideApply decides what the loop does with an object the graph rendered, given the
-// inventory's entry of it (nil for none) and the live object (nil for none).
+// decideApply decides what to do with an object that the graph rendered. prev is its inventory
+// entry and live the current object. Either can be nil.
 func decideApply(o owner, want rendered, prev *api.ProvisionObject, live *unstructured.Unstructured) decision {
 	switch {
 	case prev != nil && !recreated(want.gk) && (live == nil || live.GetDeletionTimestamp() != nil):
@@ -107,8 +111,8 @@ func decideApply(o owner, want rendered, prev *api.ProvisionObject, live *unstru
 	return decision{action: update, uid: uid}
 }
 
-// decideRemove decides what the loop does with an inventory entry that left the graph, given
-// the live object (nil for none). An object that is not the entry's is left alone.
+// decideRemove decides what to do with an inventory entry that is not in the graph any more. live
+// is the current object, or nil. Objects that belong to someone else are not removed.
 func decideRemove(o owner, entry api.ProvisionObject, live *unstructured.Unstructured) decision {
 	if live == nil {
 		return decision{action: gone}
@@ -123,24 +127,25 @@ func decideRemove(o owner, entry api.ProvisionObject, live *unstructured.Unstruc
 	return decision{action: remove, uid: uid}
 }
 
-// gkOf is the group and kind of an inventory entry.
+// gkOf returns the group and kind of an inventory entry.
 func gkOf(o api.ProvisionObject) schema.GroupKind {
 	gv, _ := schema.ParseGroupVersion(o.APIVersion)
 	return schema.GroupKind{Group: gv.Group, Kind: o.Kind}
 }
 
-// drifted reports whether the live object lost a field the loop applies, or holds it otherwise,
-// such as a label someone removed or data someone edited: a change that leaves the generation as
-// it was. Fields only the live object has, another manager's, defaults and status, are not drift.
+// drifted reports whether a field the loop applies is missing from the live object or has a
+// different value, for example because someone removed a label or edited data. Such changes do not
+// always raise the generation. Fields that only the live object has are not drift, such as
+// defaults, status and the fields of other managers.
 func drifted(gk schema.GroupKind, live, want map[string]any) bool {
 	owned := maps.Clone(want)
 	delete(owned, "status")
 	return !covers(gk, live, owned, nil)
 }
 
-// covers reports whether live holds every field of want at path, as the API server returns it: a
-// number of either type, and a missing struct field where want's is empty. A map's entries are
-// never missing.
+// covers reports whether live has every field of want at path. It allows for how the API server
+// returns objects: numbers can have another type, and an empty struct field can be missing. An
+// entry of a map must always be there.
 func covers(gk schema.GroupKind, live, want any, path []string) bool {
 	switch w := want.(type) {
 	case map[string]any:
@@ -172,10 +177,9 @@ func covers(gk schema.GroupKind, live, want any, path []string) bool {
 	return live == want
 }
 
-// holdsEntries reports whether the field at path of an object of the kind is a map of entries,
-// which the API server keeps whatever their value, rather than a struct, whose empty fields it may
-// drop: labels and annotations, an object's and those of a template it holds, and a ConfigMap's or
-// a Secret's data.
+// holdsEntries reports whether the field at path is a map with arbitrary keys: labels, annotations,
+// or the data of a ConfigMap or Secret. The API server keeps empty values in those, but may drop
+// empty fields of a struct.
 func holdsEntries(gk schema.GroupKind, path []string) bool {
 	n := len(path)
 	switch {
@@ -187,7 +191,7 @@ func holdsEntries(gk schema.GroupKind, path []string) bool {
 	return false
 }
 
-// number is v as a float64, if v is a number.
+// number returns v as a float64 if it is a number.
 func number(v any) (float64, bool) {
 	switch n := v.(type) {
 	case int64:
@@ -200,8 +204,8 @@ func number(v any) (float64, bool) {
 	return 0, false
 }
 
-// empty reports whether v is a value the API server may drop: nil, or an empty string, map or
-// list, or false or zero.
+// empty reports whether v is a value the API server may drop: nil, false, zero, or an empty string,
+// map or list.
 func empty(v any) bool {
 	switch e := v.(type) {
 	case nil:

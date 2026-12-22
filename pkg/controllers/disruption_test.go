@@ -19,8 +19,8 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/ops"
 )
 
-// disruptionIs checks the Machine m's Disruption condition; a msg that is not empty must be part of
-// its message.
+// disruptionIs checks the Disruption condition of the Machine m. If msg is not empty, the
+// condition's message must contain it.
 func disruptionIs(t *testing.T, ns, m string, status metav1.ConditionStatus, reason, msg string) func() error {
 	return func() error {
 		return machine(t, ns, m, func(m *v1.Machine) error {
@@ -33,9 +33,9 @@ func disruptionIs(t *testing.T, ns, m string, status metav1.ConditionStatus, rea
 	}
 }
 
-// disruptLab creates in a new namespace the Cluster c, paused unless running, so no disrupt
-// Operation starts, and the Machine m of it with the annotations, installed when installed. It
-// returns the namespace.
+// disruptLab creates a new namespace with the Cluster c and its Machine m with the annotations, and
+// returns the namespace. The Cluster is paused so that no disrupt Operation starts. installed makes
+// the Machine look installed.
 func disruptLab(t *testing.T, installed bool, annotations map[string]string) string {
 	t.Helper()
 	ns := namespace(t)
@@ -56,7 +56,8 @@ func disruptLab(t *testing.T, installed bool, annotations map[string]string) str
 	return ns
 }
 
-// annotate sets the annotations on the Machine m, "" removes one, and has change change it too.
+// annotate sets the annotations on the Machine m and applies change to it as well. An empty value
+// removes the annotation.
 func annotate(t *testing.T, ns string, annotations map[string]string, change func(*v1.Machine)) {
 	t.Helper()
 	update(t, ns, "m", &v1.Machine{}, func(m *v1.Machine) {
@@ -73,8 +74,9 @@ func annotate(t *testing.T, ns string, annotations map[string]string, change fun
 	})
 }
 
-// reconciled clears the Machine m's request and gives it an address in one change, and waits for
-// the Machine reconciler to have read the address: the disruption step ran by then too.
+// reconciled withdraws the Machine m's request and sets an address in the same update. It then
+// waits until the Machine reconciler has processed the address, which means that its disruption
+// step has run too.
 func reconciled(t *testing.T, ns string) {
 	t.Helper()
 	annotate(t, ns, map[string]string{api.AnnotationDisrupt: ""}, func(m *v1.Machine) { m.Spec.Address = "192.0.2.1:50000" })
@@ -85,8 +87,8 @@ func reconciled(t *testing.T, ns string) {
 	})
 }
 
-// requested annotates the Machine m with a disrupt request, waits for the Operation m-disrupt the
-// Machine reconciler creates for it, and sets the Operation's status with status. It returns the
+// requested adds a disrupt request to the Machine m, waits until the Machine reconciler has created
+// the Operation m-disrupt, and changes the Operation's status with status. It returns the
 // Operation's UID.
 func requested(t *testing.T, ns string, status func(*v1.Operation)) types.UID {
 	t.Helper()
@@ -99,8 +101,8 @@ func requested(t *testing.T, ns string, status func(*v1.Operation)) types.UID {
 	return o.UID
 }
 
-// disruptOpIs checks the Operation m-disrupt: it exists unless uid is "gone", and it is another
-// Operation than one of the uid when other.
+// disruptOpIs checks the Operation m-disrupt. If uid is "gone", it must not exist. If other is set,
+// its UID must differ from uid.
 func disruptOpIs(t *testing.T, ns string, uid types.UID, other bool) func() error {
 	return func() error {
 		var o v1.Operation
@@ -124,8 +126,8 @@ func disruptOpIs(t *testing.T, ns string, uid types.UID, other bool) func() erro
 
 const disrupt = api.AnnotationDisrupt
 
-// TestDisruptionStep drives the Machine reconciler's disruption step through its table, with the
-// Operation's status written by hand on a paused cluster, where no Operation starts.
+// TestDisruptionStep covers the cases of the Machine reconciler's disruption step. The cluster is
+// paused, so no Operation starts and the test can write the Operation's status itself.
 func TestDisruptionStep(t *testing.T) {
 	t.Run("never installed", func(t *testing.T) {
 		ns := disruptLab(t, false, map[string]string{disrupt: "fw"})
@@ -154,7 +156,7 @@ func TestDisruptionStep(t *testing.T) {
 			if name != "installed" {
 				return
 			}
-			// Cleared while it waits in the queue.
+			// Withdrawn while the Operation is still queued.
 			annotate(t, ns, map[string]string{disrupt: ""}, nil)
 			eventually(t, disruptOpIs(t, ns, "gone", false))
 			eventually(t, disruptionIs(t, ns, "m", metav1.ConditionFalse, controllers.DisruptionCancelled, ""))
@@ -192,7 +194,7 @@ func TestDisruptionStep(t *testing.T) {
 		})
 		eventually(t, disruptOpIs(t, ns, uid, true))
 	})
-	// The request that stands once the Operation succeeded is a new one.
+	// A request that exists after the Operation has succeeded is a new one.
 	t.Run("new request after done", func(t *testing.T) {
 		ns := disruptLab(t, true, nil)
 		uid := requested(t, ns, func(o *v1.Operation) {
@@ -202,8 +204,8 @@ func TestDisruptionStep(t *testing.T) {
 		})
 		eventually(t, disruptOpIs(t, ns, uid, true))
 	})
-	// The Operation records its success before it writes the Machine: a controller that stopped
-	// between the two leaves the Machine True, which the step ends from the Operation.
+	// The Operation records its success before it writes the Machine. If the controller stops in
+	// between, the Machine's condition stays True, and this step has to end it.
 	t.Run("succeeded before the Machine was written", func(t *testing.T) {
 		ns := disruptLab(t, true, nil)
 		requested(t, ns, func(o *v1.Operation) {
@@ -227,8 +229,8 @@ func TestDisruptionStep(t *testing.T) {
 		eventually(t, disruptionIs(t, ns, "m", metav1.ConditionFalse, controllers.DisruptionDone, done))
 		eventually(t, func() error { return eventNote(t, ns, "m", "DisruptionDone", done) })
 	})
-	// Approve writes the Machine before it stamps the Operation: a controller that stopped between
-	// the two leaves an approval only the Machine shows, which Recover stamps once.
+	// Approve writes the Machine before the Operation's status. If the controller stops in between,
+	// only the Machine shows the approval. Recover must then record it in the Operation, once.
 	t.Run("approval shown before the stamp", func(t *testing.T) {
 		ns := disruptLab(t, true, nil)
 		requested(t, ns, func(o *v1.Operation) {
@@ -285,9 +287,9 @@ func TestDisruptionStep(t *testing.T) {
 	})
 }
 
-// A disruption of an installed node runs end to end: the request makes the controller hold the
-// node and approve it; once the request cleared, the node is released, the Operation succeeds with
-// a token the cluster's record took too, and the Lease is free again.
+// A complete disruption of an installed node: after the request, the controller holds the node and
+// approves. After the request is withdrawn, it releases the node and the Operation succeeds. The
+// Operation's token must also be in the cluster's run record, and the Lease must be free again.
 func TestDisruptAMachineEndToEnd(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")

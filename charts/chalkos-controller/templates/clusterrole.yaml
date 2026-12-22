@@ -1,5 +1,5 @@
-# The controller's ClusterRole, with the rules of the generated config/rbac/role.yaml, which nix
-# run .#generate copies to files/role.yaml, and its binding.
+# The controller's ClusterRole and its binding. The rules come from files/role.yaml, which nix run
+# .#generate copies from config/rbac/role.yaml.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:

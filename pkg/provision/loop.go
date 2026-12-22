@@ -25,49 +25,50 @@ import (
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 )
 
-// Loop applies a Provision's evaluation: it creates and updates the objects the graph renders
-// with server-side apply, keeps the objects of pending resources as they are, and removes what
-// left the graph in order.
+// Loop applies the result of evaluating a Provision. It creates and updates the rendered objects
+// with server-side apply, does not touch the objects of pending resources, and removes objects that
+// left the graph, in order.
 type Loop struct {
 	// Client writes the objects.
 	Client client.Client
-	// Reader reads them past any cache, so no informer starts for the kinds a class names.
+	// Reader reads the objects without a cache, so that no informer is started for the kinds in a
+	// class.
 	Reader client.Reader
-	// Discovery tells which versions the API server serves now, for removal, which reads an
-	// object through a served one once its recorded version is retired.
+	// Discovery says which API versions are served now. Removal needs it when the recorded version
+	// of an object is no longer served.
 	Discovery discovery.DiscoveryInterface
 }
 
-// Result is what one pass of the loop did.
+// Result is the outcome of one pass of the loop.
 type Result struct {
 	// Inventory is the Provision's inventory after the pass.
 	Inventory []api.ProvisionObject
-	// Pending and NotReady are the graph's resources as WalkGraph reports them.
+	// Pending and NotReady are resources of the graph, as reported by WalkGraph.
 	Pending, NotReady []string
 	// Removing is how many objects are being removed.
 	Removing int
-	// Held are why objects that left the graph stay.
+	// Held says why objects that left the graph have to stay.
 	Held []string
-	// Gone are Machines someone else deleted, which the loop does not make again.
+	// Gone lists Machines that someone else deleted. The loop does not create them again.
 	Gone []string
-	// Conflicts are objects of a name the graph renders, or of an entry being removed, that are
-	// not the Provision's, which the loop leaves alone: "<Kind> <name> (<why>)". A conflict of an
-	// entry being removed holds the removal.
+	// Conflicts lists objects that have a name the graph uses, or that an entry being removed had,
+	// but belong to someone else: "<Kind> <name> (<why>)". The loop does not touch them. A conflict
+	// on a removal blocks that removal.
 	Conflicts []string
-	// AddressChanged are installed Machines whose class rendered another address; each keeps
-	// its address, and its member is replaced.
+	// AddressChanged lists installed Machines for which the class rendered a different address.
+	// Each keeps its address, and its member is replaced.
 	AddressChanged []AddressChange
 }
 
-// AddressChange is a Machine whose class rendered another address for its installed node.
+// AddressChange is an installed Machine for which the class rendered a different address.
 type AddressChange struct{ Machine, From, To string }
 
-// fieldManager is the field manager of a Provision's objects.
+// fieldManager returns the field manager for a Provision's objects.
 func fieldManager(p *api.Provision) string { return "fleet.chalkos.dev/provision/" + p.Name }
 
-// key identifies an object of the inventory: its group, kind and name. The version is how the
-// loop reads the object, not which object it is: a class that moves an object to another served
-// version of its kind names the same object.
+// key identifies an object of the inventory by group, kind and name. The version is left out,
+// because it only says how the loop reads the object. If a class changes to another served version
+// of the kind, it still means the same object.
 type key struct {
 	gk   schema.GroupKind
 	name string
@@ -75,8 +76,8 @@ type key struct {
 
 func keyOf(o api.ProvisionObject) key { return key{gkOf(o), o.Name} }
 
-// Reconcile evaluates rt, applies what resolved, and removes what is in last but not in the
-// evaluation, unless its resource is pending.
+// Reconcile evaluates rt and applies the resources that could be resolved. It then removes the
+// objects in last that are no longer in the evaluation, unless their resource is pending.
 func (l *Loop) Reconcile(ctx context.Context, p *api.Provision, rt *krort.Runtime, last []api.ProvisionObject) (Result, error) {
 	var res Result
 	lastByKey := map[key]api.ProvisionObject{}
@@ -90,8 +91,8 @@ func (l *Loop) Reconcile(ctx context.Context, p *api.Provision, rt *krort.Runtim
 		}
 		var live []*unstructured.Unstructured
 		for _, obj := range desired {
-			// KRO aligns a collection's live objects to what it rendered by apiVersion, kind,
-			// namespace and name: the rendered object gets the namespace the live one has.
+			// KRO matches a collection's live objects to the rendered ones by apiVersion, kind,
+			// namespace and name. The rendered object therefore needs the live object's namespace.
 			obj.SetNamespace(p.Namespace)
 			got, entry, err := l.apply(ctx, p, n.ID(), obj.DeepCopy(), lastByKey, &res)
 			if err != nil {
@@ -113,7 +114,8 @@ func (l *Loop) Reconcile(ctx context.Context, p *api.Provision, rt *krort.Runtim
 		applied[k] = e
 	}
 	if err != nil {
-		// Resources that cannot render keep their objects: they count as pending for removal.
+		// The objects of a resource that failed to render must stay, so count the resource as
+		// pending.
 		for _, o := range last {
 			if _, ok := applied[keyOf(o)]; !ok && !slices.Contains(res.Pending, o.Node) {
 				res.Pending = append(res.Pending, o.Node)
@@ -143,7 +145,7 @@ func (l *Loop) Reconcile(ctx context.Context, p *api.Provision, rt *krort.Runtim
 	return res, errors.Join(err, rerr)
 }
 
-// Remove removes every object of the inventory, as for a deleted Provision.
+// Remove removes every object of the inventory. It is used when the Provision is deleted.
 func (l *Loop) Remove(ctx context.Context, p *api.Provision, last []api.ProvisionObject) (Result, error) {
 	var res Result
 	objs := slices.Clone(last)
@@ -155,7 +157,8 @@ func (l *Loop) Remove(ctx context.Context, p *api.Provision, last []api.Provisio
 	return res, err
 }
 
-// read reads a ref's objects in the Provision's namespace: one by name, or a list by selector.
+// read reads the objects of a ref in the Provision's namespace, either one by name or a list by
+// selector.
 func (l *Loop) read(ctx context.Context, p *api.Provision, ref *unstructured.Unstructured) ([]*unstructured.Unstructured, error) {
 	if name := ref.GetName(); name != "" {
 		live := &unstructured.Unstructured{}
@@ -190,11 +193,11 @@ func (l *Loop) read(ctx context.Context, p *api.Provision, ref *unstructured.Uns
 	return out, nil
 }
 
-// apply makes one rendered object live, with the provision label and, on Machines and
-// Endpoints, the cluster label. decideApply decides whether it creates, updates, retains or
-// refuses the object; apply reads the live object for it and makes the write. It returns the live
-// object, nil when the loop leaves it out of this pass, and the inventory entry, nil when the
-// object leaves the inventory.
+// apply creates or updates one rendered object as decideApply decides. It sets the provision label
+// and, on Machines and Endpoints, the cluster label.
+//
+// It returns the live object, or nil if this pass leaves the object out. It also returns the
+// inventory entry, or nil if the object is no longer in the inventory.
 func (l *Loop) apply(ctx context.Context, p *api.Provision, node string, obj *unstructured.Unstructured, last map[key]api.ProvisionObject, res *Result) (*unstructured.Unstructured, *api.ProvisionObject, error) {
 	lbls := obj.GetLabels()
 	if lbls == nil {
@@ -224,8 +227,8 @@ func (l *Loop) apply(ctx context.Context, p *api.Provision, node string, obj *un
 		rendered, _, _ := unstructured.NestedString(obj.Object, "spec", "address")
 		was, _, _ := unstructured.NestedString(live.Object, "spec", "address")
 		if rendered != "" && was != "" && rendered != was && ranInstalled(live) {
-			// The Machine keeps the address its node was installed and joined under, which a
-			// restarted VM may have lost; the member is replaced instead.
+			// Keep the address the node was installed and joined with. A restarted VM may have lost
+			// it, so the member is replaced instead.
 			if err := unstructured.SetNestedField(obj.Object, was, "spec", "address"); err != nil {
 				return nil, nil, err
 			}
@@ -248,8 +251,8 @@ func (l *Loop) apply(ctx context.Context, p *api.Provision, node string, obj *un
 		if prev == nil {
 			return nil, nil, nil
 		}
-		// The entry stays, so the object that replaced the Provision's is never adopted, and the
-		// Provision's is made again once the replacement is gone.
+		// Keep the entry. The replacement is then never adopted, and the Provision's object is
+		// created again once the replacement is gone.
 		kept := *prev
 		kept.Node, kept.Removing = node, false
 		return nil, &kept, nil
@@ -261,10 +264,9 @@ func (l *Loop) apply(ctx context.Context, p *api.Provision, node string, obj *un
 		entry.UID, entry.Generation = d.uid, live.GetGeneration()
 		return live, &entry, nil
 	}
-	// The uid makes the apply fail, rather than take over, if another object took the name
-	// since the read.
+	// With the uid set, the apply fails if another object has taken the name since the read.
 	obj.SetUID(d.uid)
-	// Apply decodes the server's answer into obj, which is then the live object.
+	// Apply decodes the server's answer into obj, so obj is the live object afterwards.
 	if err := l.Client.Apply(ctx, client.ApplyConfigurationFromUnstructured(obj), client.FieldOwner(fieldManager(p)), client.ForceOwnership); err != nil {
 		return nil, nil, fmt.Errorf("apply %s %s: %w", obj.GetKind(), obj.GetName(), err)
 	}
@@ -272,9 +274,8 @@ func (l *Loop) apply(ctx context.Context, p *api.Provision, node string, obj *un
 	return obj, &entry, nil
 }
 
-// ranInstalled reports whether the controller ever read the Machine's node as an installed node,
-// by the same rule as the Machine reconciler's: its status has a root hash or a certificate
-// expiry.
+// ranInstalled reports whether the controller has ever read the Machine's node as installed. It
+// uses the same rule as the Machine reconciler: the status has a root hash or a certificate expiry.
 func ranInstalled(m *unstructured.Unstructured) bool {
 	root, _, _ := unstructured.NestedString(m.Object, "status", "os", "rootHash")
 	_, expires, _ := unstructured.NestedFieldNoCopy(m.Object, "status", "os", "certificateNotAfter")

@@ -1,8 +1,8 @@
 //go:build e2e
 
-// Package e2e runs against the kind cluster that nix run .#e2e makes with the KubeVirt example's
-// run.sh: KubeVirt, CDI, cloud-provider-kind, the controller and the example's classes. Tests
-// wait on the API, never on sleeps.
+// Package e2e runs against the kind cluster that nix run .#e2e creates with the KubeVirt example's
+// run.sh. The cluster has KubeVirt, CDI, cloud-provider-kind, the controller and the example's
+// classes. Tests wait for state in the API and never for a fixed time.
 package e2e
 
 import (
@@ -38,16 +38,17 @@ import (
 	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
 )
 
-// ns is the namespace the tests work in, the KubeVirt example's.
+// ns is the namespace of the KubeVirt example, which the tests use.
 const ns = "prod"
 
-// example is the KubeVirt example, whose cluster the tests apply.
+// example is the directory of the KubeVirt example, whose cluster the tests apply.
 const example = "../../examples/kubevirt"
 
 var k8s client.Client
 
 func TestMain(m *testing.M) {
-	// The clients log nothing worth reading; without a logger controller-runtime prints a stack.
+	// The clients' logs are not useful here. Without a logger, controller-runtime prints a stack
+	// trace.
 	log.SetLogger(logr.Discard())
 	scheme := runtime.NewScheme()
 	if err := errors.Join(clientgoscheme.AddToScheme(scheme), v1.AddToScheme(scheme), api.AddToScheme(scheme)); err != nil {
@@ -112,8 +113,8 @@ func apply(t *testing.T, objs []*unstructured.Unstructured) {
 	}
 }
 
-// waitFor polls check every 5 s until it returns nil, and fails the test with its last error
-// after timeout. It logs each new error, so a long wait shows where it stands.
+// waitFor calls check every 5 s until it returns nil. After timeout it fails the test with the last
+// error. It logs each new error, so the log of a long wait shows the progress.
 func waitFor(t *testing.T, timeout time.Duration, what string, check func(context.Context) error) {
 	t.Helper()
 	var last error
@@ -130,8 +131,8 @@ func waitFor(t *testing.T, timeout time.Duration, what string, check func(contex
 	}
 }
 
-// running are the names of the pool's Machines, once there are want of them and each runs the
-// config it should; it fails while any Machine of the pool does not.
+// running returns the names of the pool's Machines. It returns an error unless there are want of
+// them and all run their desired config.
 func running(ctx context.Context, pool string, want int) ([]string, error) {
 	var l v1.MachineList
 	if err := k8s.List(ctx, &l, client.InNamespace(ns)); err != nil {
@@ -154,7 +155,7 @@ func running(ctx context.Context, pool string, want int) ([]string, error) {
 	return names, nil
 }
 
-// clusterReady fails until the Cluster prod is Ready and its bootstrap ran.
+// clusterReady returns an error until the Cluster prod is Ready and has been bootstrapped.
 func clusterReady(ctx context.Context) error {
 	var c v1.Cluster
 	if err := k8s.Get(ctx, client.ObjectKey{Namespace: ns, Name: "prod"}, &c); err != nil {
@@ -168,8 +169,8 @@ func clusterReady(ctx context.Context) error {
 	return nil
 }
 
-// removed fails while the machine's Machine or VirtualMachine exists, or while the Cluster prod
-// has not retired its name.
+// removed returns an error while the Machine or the VirtualMachine called name exists, or while the
+// Cluster prod has not retired the name.
 func removed(ctx context.Context, name string) error {
 	if err := k8s.Get(ctx, client.ObjectKey{Namespace: ns, Name: name}, &v1.Machine{}); !apierrors.IsNotFound(err) {
 		return fmt.Errorf("Machine %s: still there (%v)", name, err)
@@ -190,8 +191,8 @@ func removed(ctx context.Context, name string) error {
 	return nil
 }
 
-// kubeconfig applies the example's Operation prod-kubeconfig, which runs the k8s flavor's
-// kubeconfig operation, and returns the admin kubeconfig it wrote into a Secret.
+// kubeconfig applies the example's Operation prod-kubeconfig, which runs the kubeconfig operation
+// of the k8s flavor. It returns the admin kubeconfig that the Operation wrote to a Secret.
 func kubeconfig(t *testing.T) []byte {
 	t.Helper()
 	apply(t, read(t, example+"/cluster/kubeconfig.yaml"))
@@ -212,7 +213,7 @@ func kubeconfig(t *testing.T) []byte {
 	return s.Data["kubeconfig"]
 }
 
-// nodes are the names of the chalkos cluster's Ready Kubernetes nodes, sorted.
+// nodes returns the sorted names of the chalkos cluster's Ready Kubernetes nodes.
 func nodes(ctx context.Context, c client.Client) ([]string, error) {
 	var l corev1.NodeList
 	if err := c.List(ctx, &l); err != nil {
@@ -230,7 +231,7 @@ func nodes(ctx context.Context, c client.Client) ([]string, error) {
 	return out, nil
 }
 
-// gone fails while an object of the kind exists in the namespace.
+// gone returns an error while an object of the kind exists in the namespace.
 func gone(ctx context.Context, apiVersion, kind string) error {
 	l := &unstructured.UnstructuredList{}
 	l.SetAPIVersion(apiVersion)
@@ -244,7 +245,7 @@ func gone(ctx context.Context, apiVersion, kind string) error {
 	return nil
 }
 
-// annotate sets the annotation on the Machine, or removes it when value is empty.
+// annotate sets the annotation on the Machine, or removes it if value is empty.
 func annotate(t *testing.T, machine, key, value string) {
 	t.Helper()
 	var v any = value
@@ -261,7 +262,7 @@ func annotate(t *testing.T, machine, key, value string) {
 	}
 }
 
-// machineCondition fails unless the Machine's condition typ has the reason.
+// machineCondition returns an error unless the Machine's condition typ has the given reason.
 func machineCondition(ctx context.Context, machine, typ, reason string) error {
 	var m v1.Machine
 	if err := k8s.Get(ctx, client.ObjectKey{Namespace: ns, Name: machine}, &m); err != nil {
@@ -274,7 +275,7 @@ func machineCondition(ctx context.Context, machine, typ, reason string) error {
 	return nil
 }
 
-// vmHost is the kind node the machine's VMI runs on.
+// vmHost returns the kind node that the machine's VMI runs on.
 func vmHost(t *testing.T, machine string) string {
 	t.Helper()
 	vmi := &unstructured.Unstructured{}
@@ -290,8 +291,7 @@ func vmHost(t *testing.T, machine string) string {
 	return host
 }
 
-// kubectl runs kubectl against the kind cluster, as KUBECONFIG names it, and returns its
-// combined output.
+// kubectl runs kubectl against the kind cluster from KUBECONFIG and returns its combined output.
 func kubectl(ctx context.Context, args ...string) (string, error) {
 	out, err := exec.CommandContext(ctx, "kubectl", args...).CombinedOutput()
 	return string(out), err

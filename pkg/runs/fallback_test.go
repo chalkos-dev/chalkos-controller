@@ -10,8 +10,8 @@ import (
 	"github.com/chalkos-dev/chalkos/pkg/storage"
 )
 
-// A new encrypted volume gets the node's recovery key of the secrets store, none without a
-// fallback, and no password.
+// A new encrypted volume gets the node's recovery key from the secrets store, or no secret if it
+// has no fallback. A password is refused.
 func TestFallback(t *testing.T) {
 	secrets := secretstest.Cluster(t, "lab", time.Now())
 	env := Env{Secrets: &secrets}

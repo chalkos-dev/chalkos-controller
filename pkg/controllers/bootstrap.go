@@ -14,10 +14,10 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/node"
 )
 
-// bootstrapClients reads the bootstrap clients of the Secrets that c's spec.bootstrapClients
-// names, in order, from c's namespace; it skips entries that name files, which are chalkctl's and
-// which the API server refuses. A Secret that is missing, holds no key pair or holds a
-// certificate that expired is a permanent *node.Error; another error is the API server's.
+// bootstrapClients reads the bootstrap clients from the Secrets listed in c's
+// spec.bootstrapClients, in order. It skips entries that refer to files, which only chalkctl uses
+// and the API server refuses. A Secret that is missing, has no key pair or has an expired
+// certificate is a permanent *node.Error. Other errors come from the API server.
 func bootstrapClients(ctx context.Context, r client.Reader, c *v1.Cluster, now time.Time) ([]node.BootstrapClient, error) {
 	var out []node.BootstrapClient
 	for _, b := range c.Spec.BootstrapClients {

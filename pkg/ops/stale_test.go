@@ -15,7 +15,7 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/ops"
 )
 
-// kubeconfigOp is alice's kubeconfig Operation of prod, which recorded the versions of ca in s.
+// kubeconfigOp returns alice's kubeconfig Operation of prod, with the versions of ca in s recorded.
 func kubeconfigOp(t *testing.T, s clustersecrets.Secrets) ops.Op {
 	t.Helper()
 	v, err := operation.Versions(s, []string{"ca"})
@@ -28,10 +28,10 @@ func kubeconfigOp(t *testing.T, s clustersecrets.Secrets) ops.Op {
 	return o
 }
 
-// Stale is False while the recorded versions match the store's, and True once the accept phase
-// of a rotation of ca is applied, naming what ca issues from now and the rotation; a reason the
-// refresh set stays while the versions still differ. An Operation without recorded versions has
-// no Stale condition.
+// Stale is False while the recorded versions match the store. It becomes True once the accept phase
+// of a rotation of ca is applied, and the message then has the new issuer and the rotation. A
+// reason set by a refresh stays while the versions differ. An Operation without recorded versions
+// has no Stale condition.
 func TestStaleOf(t *testing.T) {
 	s := secretstest.Cluster(t, "prod", at)
 	o := kubeconfigOp(t, s)
@@ -61,8 +61,8 @@ func TestStaleOf(t *testing.T) {
 	}
 }
 
-// A run Operation is tracked with its versions and expiry once it recorded them; the Outputs
-// guard's outputs are current again once each listed Operation is gone or no longer stale.
+// An Operation is tracked once it has recorded versions and an expiry. The guard's outputs are
+// current when each listed Operation is deleted or not stale.
 func TestTrackedAndOutputsCurrent(t *testing.T) {
 	o := kubeconfigOp(t, secretstest.Cluster(t, "prod", at))
 	expires := metav1.NewTime(at.Add(720 * time.Hour))

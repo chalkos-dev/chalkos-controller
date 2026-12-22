@@ -1,6 +1,5 @@
-# The binaries envtest runs, kube-apiserver and etcd, in one directory: the go-test check and the
-# development shell set KUBEBUILDER_ASSETS to it. They come from nixpkgs, so the tests run offline
-# and without setup-envtest.
+# kube-apiserver and etcd for envtest, from nixpkgs so that the tests run offline.
+# KUBEBUILDER_ASSETS points here.
 { pkgs }:
 pkgs.linkFarm "envtest-assets" [
   {

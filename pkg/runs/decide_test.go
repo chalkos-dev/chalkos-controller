@@ -18,7 +18,7 @@ var (
 	now  = time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
 )
 
-// current is a reached, unlocked member that runs its desired image and config.
+// current returns a member that is reached, not locked, and runs its desired image and config.
 func current(name string) runs.Member {
 	return runs.Member{Name: name, Reached: true, Config: "v1", DesiredConfig: "v1", Image: img1, DesiredImage: img1}
 }
@@ -75,7 +75,8 @@ func TestDecide(t *testing.T) {
 	}
 }
 
-// A bring-up's job awaits the unreported replacements among the nodes it reaches.
+// The job of a bring-up waits for the unreported replacements among the nodes the controller
+// reaches.
 func TestDecideAwaitsUnreportedNodes(t *testing.T) {
 	surge, far := current("n2"), current("n3")
 	surge.Unreported = true
@@ -88,8 +89,8 @@ func TestDecideAwaitsUnreportedNodes(t *testing.T) {
 	}
 }
 
-// A job that runs is stopped when its cluster is paused or its target changed, and left
-// alone otherwise.
+// A running job is stopped when its cluster is paused or its target changes, and otherwise
+// continues.
 func TestDecideWithAJobRunning(t *testing.T) {
 	s := state(current("n1"))
 	s.Active = &runs.Job{Target: s.Target}
@@ -106,20 +107,23 @@ func TestDecideWithAJobRunning(t *testing.T) {
 	}
 }
 
-// The controller resumes its own unfinished run of the same target, a failed or paused one after
-// RetryAfter, unless every node it reaches was read running its desired image and config since
-// the run ended and no trial of the run is open; it waits for the trial an unfinished run of
-// another target left open to end; it never resumes or replaces an unfinished run chalkctl left
-// until the operator marks it abandoned;
-// a delivery whose trial rolled back is not tried again for the same target; a run that succeeded
-// starts no other until its nodes were read again; and a run that failed to start waits
-// RetryAfter before it is tried again.
+// What the controller does after a run:
+//
+//   - It resumes its own unfinished run of the same target, after RetryAfter if the run failed or
+//     paused. It does not if every node it reaches has since been read with its desired image and
+//     config, and no trial is open.
+//   - If the target has changed, it waits until the open trial of the unfinished run ends.
+//   - It never resumes or replaces an unfinished run of chalkctl until the operator marks it as
+//     abandoned.
+//   - It does not repeat a delivery for the same target after its trial was rolled back.
+//   - After a successful run, it starts no other until the nodes have been read again.
+//   - A run that failed to start waits for RetryAfter.
 func TestDecideAfterARun(t *testing.T) {
 	run := func(state engine.RunState, executor string, updated time.Time) *engine.Record {
 		return &engine.Record{ID: "c-20261208-3", Kind: engine.KindDeliver, Executor: executor, State: state, Updated: updated,
 			Policies: map[string]engine.PolicySelection{"": {Source: "running"}}}
 	}
-	// older is a run as a controller recorded it that knew no policies.
+	// older returns a run as recorded by a controller that did not know policies yet.
 	older := func(state engine.RunState, node engine.NodeRecord) *engine.Record {
 		r := run(state, "controller/c-0", now.Add(-time.Minute))
 		r.Policies, r.Plan = nil, []engine.Stage{{Stage: "deliver", Nodes: map[string]*engine.NodeRecord{"n1": &node}}}
@@ -149,12 +153,14 @@ func TestDecideAfterARun(t *testing.T) {
 		last      *engine.Record
 		target    string
 		abandoned string
-		// attempt is the last attempt that failed to start a run; observed when the node was read.
+		// attempt is the last attempt that failed to start a run. observed is when the node was
+		// read.
 		attempt  *runs.Attempt
 		observed time.Time
-		// converged has the node run its desired config, as after the operator delivered it with
-		// chalkctl; bringUp leaves the cluster to bring up; neverRead has the controller not read
-		// the node at all, as a Machine replaced under its name.
+		// converged means the node runs its desired config, for example because the operator
+		// delivered it with chalkctl. bringUp means the cluster still needs a bring-up. neverRead
+		// means the controller has not read the node, for example because its Machine was replaced
+		// under the same name.
 		converged, bringUp, neverRead bool
 		action                        runs.Action
 		reason                        string
@@ -271,8 +277,8 @@ func TestDecideAfterARun(t *testing.T) {
 	}
 }
 
-// The target changes with a node's desired image, desired config or lock, and not with what the
-// node runs.
+// The target changes with a node's desired image, desired config or lock. It does not change with
+// what the node runs.
 func TestTargetOf(t *testing.T) {
 	a := []runs.Member{current("n1"), current("n2")}
 	b := []runs.Member{current("n2"), current("n1")}
@@ -299,8 +305,8 @@ func TestTargetOf(t *testing.T) {
 	}
 }
 
-// A queued Operation goes first: a run that goes on stops at its next safe point, and none
-// starts, on a paused cluster too.
+// A queued Operation goes first. A running job stops at its next safe point and no new one starts,
+// even on a paused cluster.
 func TestAQueuedOperationGoesFirst(t *testing.T) {
 	m := runs.Member{Name: "n1", Reached: true, Config: "a", DesiredConfig: "b", Image: img1, DesiredImage: img1, Observed: now}
 	s := runs.State{Members: []runs.Member{m}, Now: now, Queued: "cp2-disk-replaced"}
@@ -317,9 +323,9 @@ func TestAQueuedOperationGoesFirst(t *testing.T) {
 	}
 }
 
-// With nothing to deliver, a cluster renews the due certificates of the nodes it reaches, once
-// each was read after the last renewal, and runs its pending revocations at most once per
-// RetryAfter; a paused cluster does neither.
+// If there is nothing to deliver, the controller renews the due certificates of the nodes it
+// reaches, once each has been read after the last renewal. It runs pending revocations at most once
+// per RetryAfter. It does neither on a paused cluster.
 func TestMaintenanceJobs(t *testing.T) {
 	m := func(name string, renewAt time.Time) runs.Member {
 		c := current(name)
@@ -355,7 +361,7 @@ func TestMaintenanceJobs(t *testing.T) {
 	}
 }
 
-// A drift goes before maintenance.
+// Drift is fixed before maintenance runs.
 func TestMaintenanceAfterDrift(t *testing.T) {
 	n1 := current("n1")
 	n1.Config, n1.RenewAt = "v0", now.Add(-time.Hour)

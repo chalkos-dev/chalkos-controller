@@ -22,7 +22,7 @@ import (
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 )
 
-// ns creates a namespace of its own for the test.
+// ns creates a separate namespace for the test.
 func ns(t *testing.T) string {
 	t.Helper()
 	useEnv(t)
@@ -33,8 +33,8 @@ func ns(t *testing.T) string {
 	return n.Name
 }
 
-// machinesClass makes a ConfigMap standing for each member's VM and a Machine with the address of
-// the member's running Pod.
+// machinesClass creates a ConfigMap for each member, in place of its VM, and a Machine with the
+// address of the member's running Pod.
 func machinesClass(t *testing.T) *api.ProvisionClass {
 	c := nodesClass(t)
 	c.Name = "machines"
@@ -51,7 +51,7 @@ func machinesClass(t *testing.T) *api.ProvisionClass {
 	return c
 }
 
-// runPod creates a running Pod of the member with the address.
+// runPod creates a running Pod for the member with the given address.
 func runPod(t *testing.T, namespace, member, ip string) {
 	t.Helper()
 	p := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: member + "-launcher", Namespace: namespace,
@@ -66,8 +66,7 @@ func runPod(t *testing.T, namespace, member, ip string) {
 	}
 }
 
-// pass runs one evaluation and application of the class for the members, as the reconciler
-// does, and returns the result.
+// pass evaluates and applies the class once for the members, as the reconciler does.
 func pass(t *testing.T, l *provision.Loop, p *api.Provision, class *api.ProvisionClass, members ...string) provision.Result {
 	t.Helper()
 	c := provision.Chalkos{Cluster: "prod", Pool: "w"}
@@ -100,7 +99,7 @@ func provisionIn(t *testing.T, namespace string) *api.Provision {
 	return p
 }
 
-// inventory is the inventory as "<Kind>/<name>@<wave>".
+// inventory returns the inventory as "<Kind>/<name>@<wave>".
 func inventory(res provision.Result) []string {
 	var out []string
 	for _, o := range res.Inventory {
@@ -109,8 +108,8 @@ func inventory(res provision.Result) []string {
 	return out
 }
 
-// The loop applies the resolved objects with the provision label, keeps a pending resource's
-// objects as they are, and records what it applied.
+// The loop applies the resolved objects with the provision label and records them. It does not
+// change the objects of a pending resource.
 func TestLoopApplies(t *testing.T) {
 	namespace := ns(t)
 	p, l, class := provisionIn(t, namespace), loop(), machinesClass(t)
@@ -142,7 +141,8 @@ func TestLoopApplies(t *testing.T) {
 	}
 }
 
-// An object of the name that the Provision did not make is left alone and reported.
+// An object that has the right name but was not created by the Provision is reported and not
+// changed.
 func TestLoopRefusesForeignObjects(t *testing.T) {
 	namespace := ns(t)
 	if err := k8sClient.Create(t.Context(), &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: namespace}}); err != nil {
@@ -158,7 +158,7 @@ func TestLoopRefusesForeignObjects(t *testing.T) {
 	}
 }
 
-// Later resources read a collection's live objects, such as the uid the API server gave them.
+// Later resources can read a collection's live objects, for example the uid from the API server.
 func TestLoopPublishesLiveObjects(t *testing.T) {
 	namespace := ns(t)
 	class := machinesClass(t)
@@ -179,8 +179,8 @@ func TestLoopPublishesLiveObjects(t *testing.T) {
 	}
 }
 
-// A member that leaves takes its Machine first; its other objects go once the Machine is gone,
-// which a finalizer holds here as the remove phase does.
+// When a member is removed, its Machine goes first. Its other objects are only deleted once the
+// Machine is gone. Here a finalizer delays that, like the remove phase does.
 func TestLoopRemovesMachinesFirst(t *testing.T) {
 	namespace := ns(t)
 	p, l, class := provisionIn(t, namespace), loop(), machinesClass(t)
@@ -220,7 +220,8 @@ func TestLoopRemovesMachinesFirst(t *testing.T) {
 	}
 }
 
-// An Endpoint whose Cluster exists stays when the Provision goes, and goes with its Cluster.
+// When the Provision is deleted, an Endpoint stays while its Cluster exists. It is removed once the
+// Cluster is deleted.
 func TestLoopHoldsEndpointsInUse(t *testing.T) {
 	namespace := ns(t)
 	cluster := &v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "prod", Namespace: namespace}}
@@ -252,7 +253,7 @@ func TestLoopHoldsEndpointsInUse(t *testing.T) {
 	}
 }
 
-// setPodIP moves the member's Pod to another address, as a restarted VM's launcher.
+// setPodIP gives the member's Pod a new address, as happens when a VM restarts.
 func setPodIP(t *testing.T, namespace, member, ip string) {
 	t.Helper()
 	var p corev1.Pod
@@ -265,8 +266,8 @@ func setPodIP(t *testing.T, namespace, member, ip string) {
 	}
 }
 
-// A Machine whose node was installed keeps the address it was installed and joined under, and
-// the loop reports the change; one that was never installed takes the new address.
+// A Machine with an installed node keeps the address it was installed and joined with, and the loop
+// reports the change. A Machine that was never installed gets the new address.
 func TestLoopKeepsAnInstalledMachinesAddress(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -304,8 +305,8 @@ func TestLoopKeepsAnInstalledMachinesAddress(t *testing.T) {
 	}
 }
 
-// replace deletes the namespace's ConfigMap a and makes another of the name, with the labels of
-// the one it replaces and its data, and returns it.
+// replace deletes the ConfigMap a in the namespace and returns a new one with the same name, labels
+// and data.
 func replace(t *testing.T, namespace string) *corev1.ConfigMap {
 	t.Helper()
 	key := client.ObjectKey{Namespace: namespace, Name: "a"}
@@ -326,7 +327,7 @@ func replace(t *testing.T, namespace string) *corev1.ConfigMap {
 	return repl
 }
 
-// untouched fails t unless the ConfigMap is as it was.
+// untouched fails t if the ConfigMap has changed.
 func untouched(t *testing.T, cm *corev1.ConfigMap) {
 	t.Helper()
 	var now corev1.ConfigMap
@@ -338,7 +339,7 @@ func untouched(t *testing.T, cm *corev1.ConfigMap) {
 	}
 }
 
-// entryOf is the inventory's entry of the kind and name.
+// entryOf returns the inventory entry with the given kind and name.
 func entryOf(t *testing.T, inv []api.ProvisionObject, kind, name string) api.ProvisionObject {
 	t.Helper()
 	i := slices.IndexFunc(inv, func(o api.ProvisionObject) bool { return o.Kind == kind && o.Name == name })
@@ -348,9 +349,9 @@ func entryOf(t *testing.T, inv []api.ProvisionObject, kind, name string) api.Pro
 	return inv[i]
 }
 
-// An object that took the name of one the Provision made, with its labels and generation, is
-// neither applied nor removed: the loop reports it, keeps the entry of the object it made, and
-// makes that object again once the replacement is gone.
+// Someone may replace an object of the Provision with one that has the same name, labels and
+// generation. The loop reports the replacement but does not apply or remove it. It keeps the entry
+// of its own object and creates that object again once the replacement is gone.
 func TestLoopLeavesAReplacementAlone(t *testing.T) {
 	t.Run("before a spec change", func(t *testing.T) {
 		namespace := ns(t)
@@ -405,10 +406,10 @@ func TestLoopLeavesAReplacementAlone(t *testing.T) {
 	})
 }
 
-// Removal waits on an object of an entry that is not the Provision's, such as someone's own
-// Machine that replaced the Provision's: it neither deletes it nor goes on to the objects the
-// Machine needs, such as its VM. It reports the object and keeps every entry, until someone
-// deletes the object.
+// Removal waits if an entry's object belongs to someone else, for example a user's own Machine that
+// replaced the Provision's. The loop does not delete it, and it does not delete what the Machine
+// needs, such as its VM. It reports the object and keeps every entry until someone deletes the
+// object.
 func TestLoopRemovalWaitsOnAConflict(t *testing.T) {
 	namespace := ns(t)
 	p, l, class := provisionIn(t, namespace), loop(), machinesClass(t)
@@ -457,9 +458,9 @@ func TestLoopRemovalWaitsOnAConflict(t *testing.T) {
 	}
 }
 
-// A pass whose result is lost, as when the controller stops between applying and writing the
-// status, leaves objects the inventory does not name or names by an older uid. The next pass
-// takes them over: it makes no other object and removes none.
+// The result of a pass can be lost if the controller stops after applying and before writing the
+// status. The inventory then lacks some objects or has their old uids. The next pass must take
+// these objects over without creating or removing any.
 func TestLoopConvergesAfterALostPass(t *testing.T) {
 	namespace := ns(t)
 	p, l, class := provisionIn(t, namespace), loop(), machinesClass(t)
@@ -478,7 +479,7 @@ func TestLoopConvergesAfterALostPass(t *testing.T) {
 	if e := entryOf(t, res.Inventory, "ConfigMap", "a"); e.UID != vm.UID {
 		t.Fatalf("entry uid %s, want %s", e.UID, vm.UID)
 	}
-	// Someone deletes the VM's ConfigMap; the pass that makes it again is lost.
+	// Someone deletes the VM's ConfigMap. The result of the pass that creates it again is lost.
 	if err := k8sClient.Delete(t.Context(), &vm); err != nil {
 		t.Fatal(err)
 	}
@@ -494,7 +495,7 @@ func TestLoopConvergesAfterALostPass(t *testing.T) {
 	}
 }
 
-// gadgetClass makes one Gadget of the version.
+// gadgetClass creates one Gadget in the given API version.
 func gadgetClass(t *testing.T, version string) *api.ProvisionClass {
 	return &api.ProvisionClass{ObjectMeta: metav1.ObjectMeta{Name: "gadgets"}, Spec: api.ProvisionClassSpec{
 		Schema: js(t, map[string]any{"zone": "string"}),
@@ -506,7 +507,7 @@ func gadgetClass(t *testing.T, version string) *api.ProvisionClass {
 	}}
 }
 
-// gadget reads the namespace's Gadget g.
+// gadget reads the Gadget g from the namespace.
 func gadget(t *testing.T, namespace string) (*unstructured.Unstructured, error) {
 	t.Helper()
 	u := &unstructured.Unstructured{}
@@ -515,8 +516,8 @@ func gadget(t *testing.T, namespace string) (*unstructured.Unstructured, error) 
 	return u, k8sClient.Get(t.Context(), client.ObjectKey{Namespace: namespace, Name: "g"}, u)
 }
 
-// A class that moves an object to another served version of its kind keeps the object: the
-// inventory keeps one entry of the same uid, under the new version, and nothing is removed.
+// When a class switches an object to another served version of its kind, the object stays. The
+// inventory still has one entry with the same uid, now under the new version.
 func TestLoopKeepsAnObjectAcrossVersions(t *testing.T) {
 	namespace := ns(t)
 	p, l := provisionIn(t, namespace), loop()
@@ -541,8 +542,8 @@ func TestLoopKeepsAnObjectAcrossVersions(t *testing.T) {
 	}
 }
 
-// An entry of a version the API server no longer serves, as an older class's, is still removed:
-// the loop reads and deletes the object through a version it serves.
+// An object recorded under an API version that is not served any more can still be removed, through
+// a version that is.
 func TestLoopRemovesAnObjectOfARetiredVersion(t *testing.T) {
 	namespace := ns(t)
 	p, l := provisionIn(t, namespace), loop()
@@ -562,11 +563,11 @@ func TestLoopRemovesAnObjectOfARetiredVersion(t *testing.T) {
 	}
 }
 
-// serve sets whether the API server serves the version of the CRD, and waits until its discovery
-// says so.
+// serve turns serving of a version of the CRD on or off, and waits until discovery shows the
+// change.
 func serve(t *testing.T, crd, version string, served bool) {
 	t.Helper()
-	// Without the test's cancel, to serve the version again in a cleanup.
+	// A cleanup also calls this, after the test's context has been cancelled.
 	ctx := context.WithoutCancel(t.Context())
 	u := &unstructured.Unstructured{}
 	u.SetAPIVersion("apiextensions.k8s.io/v1")
@@ -602,10 +603,9 @@ func serve(t *testing.T, crd, version string, served bool) {
 	}
 }
 
-// A client that read an object through a version before the API server stopped serving it still
-// maps the kind to that version, and reading through it answers NotFound rather than no match.
-// Removal reads the object again through a version the API server serves before it takes the
-// object for gone, and deletes it.
+// A client may have cached an API version that the server has since stopped serving. Reading
+// through it returns NotFound even though the object exists. Before the loop treats the object as
+// gone, it must read it again through a served version.
 func TestLoopRemovesAnObjectOfAVersionRetiredSinceItsRead(t *testing.T) {
 	namespace := ns(t)
 	w := &unstructured.Unstructured{}
@@ -635,9 +635,9 @@ func TestLoopRemovesAnObjectOfAVersionRetiredSinceItsRead(t *testing.T) {
 	}
 }
 
-// A pass restores the fields the Provision applies when someone changed them, though the
-// generation stayed: a removed label and edited data. It keeps another manager's fields, and
-// writes nothing for a change of status alone.
+// The loop restores a removed label or edited data, even though such changes do not raise the
+// generation. It keeps the fields of other managers and writes nothing when only the status
+// changed.
 func TestLoopRestoresDrift(t *testing.T) {
 	namespace := ns(t)
 	p, l, class := provisionIn(t, namespace), loop(), machinesClass(t)
@@ -684,16 +684,16 @@ func TestLoopRestoresDrift(t *testing.T) {
 	}
 }
 
-// failingDiscovery is discovery that cannot reach the API server.
+// failingDiscovery is a discovery client that cannot reach the API server.
 type failingDiscovery struct{ discovery.DiscoveryInterface }
 
 var errDiscovery = errors.New("discovery is down")
 
 func (failingDiscovery) ServerGroups() (*metav1.APIGroupList, error) { return nil, errDiscovery }
 
-// An object that reads as NotFound may still exist through another version, which only discovery
-// tells. When discovery fails, removal keeps the entry and fails, so the Provision keeps its
-// finalizer and removal tries again.
+// An object that reads as NotFound may still exist in another version, and only discovery can tell.
+// If discovery fails, the removal fails too and keeps the entry. The Provision then keeps its
+// finalizer, and the removal is tried again.
 func TestLoopKeepsAnEntryWhenDiscoveryFails(t *testing.T) {
 	namespace := ns(t)
 	last := []api.ProvisionObject{{APIVersion: "test.chalkos.dev/v1beta1", Kind: "Widget", Name: "w", UID: "u1", Node: "widget"}}

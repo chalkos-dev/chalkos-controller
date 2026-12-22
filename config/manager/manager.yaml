@@ -1,6 +1,5 @@
-# The controller: one replica, which takes the Lease chalkos-controller.fleet.chalkos.dev in its
-# namespace before it acts, so a second replica during a rollout waits. Health and readiness are
-# served on :8081; the metrics endpoint is off.
+# The controller runs as one replica. During a rollout, a second one waits for the Lease
+# chalkos-controller.fleet.chalkos.dev. Health and readiness are served on :8081.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

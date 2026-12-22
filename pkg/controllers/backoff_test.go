@@ -10,8 +10,8 @@ import (
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 )
 
-// TestBackoff waits Retry after a first failure, then as long as the node has been unreachable,
-// up to Observe.
+// TestBackoff: the wait is Retry after the first failure, then as long as the node has been
+// unreachable, up to Observe.
 func TestBackoff(t *testing.T) {
 	r := &MachineReconciler{Timing: Timing{Retry: 30 * time.Second, Observe: 2 * time.Minute}}
 	unreachableFor := func(d time.Duration) *v1.Machine {

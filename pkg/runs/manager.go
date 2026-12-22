@@ -11,22 +11,24 @@ import (
 	"github.com/chalkos-dev/chalkos/pkg/sdk/engine"
 )
 
-// Manager runs at most one job per cluster, each in a goroutine of its own: the engine runs a run
-// to its end, so a reconcile only starts and stops jobs. It is a controller-runtime Runnable that
-// runs on the leader alone; when the controller stops leading, it cancels every job, whose run
-// records where it stopped, and waits for them. J is the job's type: a Job, or an Operation's.
+// Manager runs at most one job per cluster, each in its own goroutine, because the engine blocks
+// until a run ends. Reconciles only start and stop jobs. J is the type of the job: a Job or an
+// Operation's.
+//
+// It is a controller-runtime Runnable for the leader. When the controller loses leadership, the
+// manager cancels all jobs and waits until their runs have recorded where they stopped.
 type Manager[J any] struct {
-	// Execute runs a job of the cluster key to its end. ctx carries the job's engine.Stopper and
-	// ends when the manager stops.
+	// Execute runs a job of the cluster key until it ends. ctx has the job's engine.Stopper and is
+	// cancelled when the manager stops.
 	Execute func(ctx context.Context, key client.ObjectKey, job J) error
-	// Ended, when set, hears each job that ended and its error, as the Cluster reconciler's
-	// channel does.
+	// Ended is optional. It is called with each job that ended and its error. The Cluster
+	// reconciler uses it to trigger a reconcile.
 	Ended func(key client.ObjectKey, job J, err error)
 
 	mu  sync.Mutex
 	ctx context.Context
-	// stopped is set once Start waits for the jobs, after which Run starts none: a job it added
-	// then could start after the wait ended.
+	// stopped is set when Start begins to wait for the jobs. Run then starts no more jobs, because
+	// the wait could end before such a job started.
 	stopped bool
 	jobs    map[client.ObjectKey]*running[J]
 	last    map[client.ObjectKey]ended
@@ -45,10 +47,10 @@ type ended struct {
 
 var _ manager.LeaderElectionRunnable = (*Manager[Job])(nil)
 
-// NeedLeaderElection runs the manager on the leader alone.
+// NeedLeaderElection makes the manager run only on the leader.
 func (*Manager[J]) NeedLeaderElection() bool { return true }
 
-// Start lets jobs run until ctx ends, then waits for them to end.
+// Start allows jobs to run until ctx ends, and then waits until they have ended.
 func (m *Manager[J]) Start(ctx context.Context) error {
 	m.mu.Lock()
 	m.ctx = ctx
@@ -61,8 +63,8 @@ func (m *Manager[J]) Start(ctx context.Context) error {
 	return nil
 }
 
-// Run starts job on the cluster key and reports whether it did: not while a job runs there, nor
-// before Start or after the manager stopped.
+// Run starts job for the cluster key and reports whether it did. It does not start a job while
+// another one runs for the cluster, before Start, or after the manager has stopped.
 func (m *Manager[J]) Run(key client.ObjectKey, job J) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -94,8 +96,8 @@ func (m *Manager[J]) Run(key client.ObjectKey, job J) bool {
 	return true
 }
 
-// Stop asks the job on the cluster key to stop at its next safe point, and reports whether a run
-// listened. A job that has not reached its run yet stops after its first wave.
+// Stop asks the cluster's job to stop at its next safe point, and reports whether a run received
+// the request. A job that has not reached its run yet stops after the run's first wave.
 func (m *Manager[J]) Stop(key client.ObjectKey) bool {
 	m.mu.Lock()
 	r, ok := m.jobs[key]
@@ -103,7 +105,7 @@ func (m *Manager[J]) Stop(key client.ObjectKey) bool {
 	return ok && r.stopper.Stop()
 }
 
-// Active is the job that runs on the cluster key.
+// Active returns the job that runs for the cluster key, if any.
 func (m *Manager[J]) Active(key client.ObjectKey) (J, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -115,8 +117,8 @@ func (m *Manager[J]) Active(key client.ObjectKey) (J, bool) {
 	return r.job, true
 }
 
-// Last is when the cluster's last job ended and the error it ended with; zero values before one
-// ended, and while one runs.
+// Last returns when the cluster's last job ended, and its error. Both are zero if no job has ended
+// yet or while one runs.
 func (m *Manager[J]) Last(key client.ObjectKey) (time.Time, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

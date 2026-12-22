@@ -18,12 +18,13 @@ import (
 	"github.com/chalkos-dev/chalkos/pkg/sdk/runsetup"
 )
 
-// Rotate steps the rotation of the job's target until its finish guards hold it, a node stops it
-// or it ends, as chalkctl rotate does: under the cluster's token, after its pending
-// revocations, over its nodes, coordinators first. A rotation of materials generates them from
-// the declarations of the cluster's images. It refuses what cannot start, as a target the images
-// do not declare, before the store records anything; once the rotation began, every failure is
-// tried again.
+// Rotate steps the rotation of the job's target until it ends, waits at its finish guards, or a
+// node stops it. Like chalkctl rotate, it takes the cluster's token, runs the pending revocations
+// and goes over the nodes with coordinators first. New materials are generated from the
+// declarations of the cluster's images.
+//
+// A rotation that cannot start is refused before the store records anything, for example if the
+// images do not declare the target. Once the rotation has begun, every failure is retried.
 func Rotate(ctx context.Context, env *Env, job Job) (Outcome, error) {
 	out := Outcome{Rotation: job.Status.Rotation.DeepCopy()}
 	spec, c := job.Spec.Rotate, env.Cluster
@@ -31,8 +32,8 @@ func Rotate(ctx context.Context, env *Env, job Job) (Outcome, error) {
 	if err != nil {
 		return out, &Refused{Err: err}
 	}
-	// The finish waits for the outputs the cluster's run Operations derive from the rotated
-	// materials while they are stale.
+	// The finish waits while outputs that the cluster's run Operations derived from the rotated
+	// materials are stale.
 	req := rotation.Request{Target: t, Begin: job.Begin, FinishNow: spec.FinishNow, Outputs: env.Outputs}
 	if !t.IsCA() && !t.IsNodeIssuer() {
 		d, _, err := deliver.ClusterDeclarations(c.Fleet(), false)
@@ -57,7 +58,7 @@ func Rotate(ctx context.Context, env *Env, job Job) (Outcome, error) {
 	if err != nil {
 		return out, err
 	}
-	// The driver's calls carry the token ctx carries.
+	// ctx has the token, so the driver's calls are made with it.
 	d := &rotation.Driver{Flavors: c.Flavors(), Timeout: env.Timeout, Say: env.say, Call: env.Call}
 	waits := rotate.NewWaits(env.Timeout, min(10*env.Poll, env.Timeout))
 	begun := !job.Begin
@@ -68,8 +69,8 @@ func Rotate(ctx context.Context, env *Env, job Job) (Outcome, error) {
 		}
 		out.Rotation = rotationStatus(t, p, out.Rotation)
 		if p.Saved == rotation.TransitionBegin {
-			// Once begun, no later Step begins another: a rotation that ended outside meanwhile
-			// is not started again.
+			// Do not begin a second time. If someone else ends the rotation in the meantime, it
+			// must not start again.
 			begun, req.Begin = true, false
 		}
 		var stop error
@@ -87,7 +88,8 @@ func Rotate(ctx context.Context, env *Env, job Job) (Outcome, error) {
 			out.Phase, out.Reason, out.Message = v1.OperationSucceeded, ReasonSucceeded, "rotation "+t.String()+" is finished: "+out.Rotation.Finished
 			return out, nil
 		case len(p.WaitingFor.Guards) > 0:
-			// The job releases the Lease at its guards; Decide asks them again.
+			// The job ends and releases the Lease while the guards block. Decide says when to ask
+			// them again.
 			out.Phase, out.Reason = v1.OperationPaused, ReasonGuard
 			if slices.ContainsFunc(out.Rotation.Guards, func(g v1.RotationGuard) bool { return g.Overdue }) {
 				out.Reason = ReasonGuardOverdue
@@ -109,15 +111,16 @@ func Rotate(ctx context.Context, env *Env, job Job) (Outcome, error) {
 	}
 }
 
-// refusal reports whether a Step's error before the rotation began says the rotation cannot
-// start, rather than that the store, the Lease, a node or the context failed, or that another
-// rotation of the cluster began meanwhile, which Decide waits for.
+// refusal reports whether err means that the rotation is not allowed to start. Failures of the
+// store, the Lease, a node or the context do not count, and neither does another rotation that
+// began in the meantime, since Decide waits for that one.
 func refusal(ctx context.Context, err error) bool {
 	_, other := errors.AsType[*clustersecrets.ErrRotationRuns](err)
 	return ctx.Err() == nil && !other && !errors.Is(err, rotation.ErrConflict) && !errors.Is(err, ErrUnavailable) && !runsetup.Unreachable(err)
 }
 
-// rotationStatus is the rotation's status after a Step's progress p, over prev.
+// rotationStatus returns the rotation's status after a Step with progress p. Values that p does not
+// have come from prev.
 func rotationStatus(t clustersecrets.Target, p rotation.Progress, prev *v1.OperationRotation) *v1.OperationRotation {
 	r := &v1.OperationRotation{Target: t.String()}
 	if prev != nil {

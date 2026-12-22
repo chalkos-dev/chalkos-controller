@@ -1,6 +1,4 @@
-# The chalkos-controller documentation site, built with Zensical: nix build .#docs builds it, and
-# nix flake check builds it strictly as the check docs. It is published at controller.chalkos.dev;
-# the theme is chalkos.lib.docs.theme, whose header links the other chalkos sites.
+# Configuration of the documentation site, controller.chalkos.dev. Build it with nix build .#docs.
 [project]
 site_name = "chalkos-controller"
 site_description = "chalkos-controller: a Kubernetes controller that manages chalkos clusters"
@@ -8,7 +6,7 @@ site_url = "https://controller.chalkos.dev/"
 repo_url = "https://github.com/chalkos-dev/chalkos-controller"
 repo_name = "chalkos-dev/chalkos-controller"
 docs_dir = "docs"
-# Files that pages include as snippets, which are no pages of their own.
+# Snippets that other pages include.
 exclude_docs = """
 includes/
 """
@@ -57,13 +55,12 @@ nav = [
   ] },
 ]
 
-# The theme of the chalkos sites, chalkos.lib.docs.theme, which sets the logo, the palette, the
-# features and the header's switcher between the sites; chalkos.lib.docs.mkSite places it here.
+# chalkos.lib.docs.mkSite puts chalkos's shared theme in this directory.
 [project.theme]
 custom_dir = "chalkos-theme"
 
-# Zensical's default Markdown extensions, which setting any replaces, and snippets, which include
-# the files of examples/ in the pages that show them; a missing file fails the build.
+# Setting any extension replaces Zensical's defaults, so they are all listed here. The snippets
+# extension includes the example files; a missing file fails the build.
 [project.markdown_extensions]
 abbr = {}
 admonition = {}

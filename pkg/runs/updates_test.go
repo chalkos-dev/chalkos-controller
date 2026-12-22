@@ -9,8 +9,8 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
 )
 
-// Each node gets its record of the last stage that took it; a stage that has not reached it
-// yet leaves it where an earlier stage put it.
+// Each node gets its record from the last stage that worked on it. A later stage that has not
+// reached the node yet does not count.
 func TestUpdates(t *testing.T) {
 	sent := time.Date(2026, 12, 8, 10, 2, 40, 0, time.UTC)
 	rec := &engine.Record{ID: "c-20261208-4", Plan: []engine.Stage{

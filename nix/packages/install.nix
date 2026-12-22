@@ -1,7 +1,6 @@
-# install.yaml, the release asset that installs the controller: kustomize build config/default with
-# the image named by its tag and its digest, which crane digest --tarball computes from the image
-# archive. config/manager must name the image by exactly that tag already. digest holds the digest
-# alone, for the release workflow, which checks that crane push gives the image the same digest.
+# install.yaml: config/default with the image pinned by tag and digest. The digest comes from the
+# image archive. The release workflow reads the attribute digest and checks that the pushed image
+# has it too.
 {
   lib,
   runCommand,
@@ -22,7 +21,7 @@ runCommand "chalkos-controller-install"
   }
   ''
     cp -r --no-preserve=mode $src config
-    # config/manager names the image by the tag of version.nix, which release-please sets in both.
+    # release-please keeps this tag equal to version.nix.
     kustomize build config/default >unpinned.yaml
     sed -nE 's/^ *(- )?image: //p' unpinned.yaml | grep -qxF "${image.repository}:${image.tag}" || {
       echo "error: config/manager does not name the image ${image.repository}:${image.tag}" >&2

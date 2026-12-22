@@ -43,10 +43,10 @@ func TestKindsAndSubresources(t *testing.T) {
 	}
 }
 
-// at is the time the tests decide at.
+// at is the current time in the tests.
 var at = time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
 
-// opOf is an Operation of prod created age minutes after at, in phase with reason.
+// opOf returns an Operation of prod in the given phase and reason, created age minutes after at.
 func opOf(name string, age int, phase v1.OperationPhase, reason string) ops.Op {
 	o := ops.Op{Name: name, UID: "uid-" + name, Created: at.Add(time.Duration(age) * time.Minute),
 		Spec: v1.OperationSpec{ClusterRef: prod, Revoke: &v1.RevokeOperation{Name: "n1"}}}
@@ -54,8 +54,8 @@ func opOf(name string, age int, phase v1.OperationPhase, reason string) ops.Op {
 	return o
 }
 
-// staleRun is a run Operation of prod that succeeded, created age minutes after at, whose Stale
-// condition has the reason; "" is current.
+// staleRun returns a succeeded run Operation of prod, created age minutes after at. reason is the
+// reason of its Stale condition, or "" if its outputs are current.
 func staleRun(name string, age int, reason string) ops.Op {
 	o := opOf(name, age, v1.OperationSucceeded, ops.ReasonSucceeded)
 	o.Spec = v1.OperationSpec{ClusterRef: prod, Run: &v1.RunOperation{Operation: "k8s/kubeconfig"}}
@@ -63,10 +63,10 @@ func staleRun(name string, age int, reason string) ops.Op {
 	return o
 }
 
-// Queued is the oldest Operation of the cluster that waits for its Lease or holds it, a run
-// Operation whose stale outputs wait for their refresh among them; one at its guards, one waiting
-// for a recorded rotation, one of another cluster, one that ended with current outputs and one
-// whose outputs cannot be refreshed do not count.
+// Queued returns the oldest Operation of the cluster that has its Lease or waits for it. This
+// includes a run Operation whose stale outputs wait for a refresh. It does not count Operations of
+// another cluster, rotations at their guards or waiting for a recorded rotation, or ended
+// Operations whose outputs are current or cannot be refreshed.
 func TestQueued(t *testing.T) {
 	edge := opOf("edge-only", 3, v1.OperationRunning, ops.ReasonRunning)
 	edge.Spec.ClusterRef = v1.LocalRef{Name: "edge"}
@@ -91,8 +91,8 @@ func TestQueued(t *testing.T) {
 	}
 }
 
-// An Operation held back by its paused cluster still wants the Lease: once the cluster is
-// unpaused it goes before a run and before younger Operations.
+// An Operation that waits for its paused cluster still wants the Lease. Once the cluster is
+// unpaused, it goes before a run and before younger Operations.
 func TestQueuedWhilePaused(t *testing.T) {
 	list := []ops.Op{
 		opOf("young", 5, v1.OperationPending, ops.ReasonQueued),
@@ -103,8 +103,8 @@ func TestQueuedWhilePaused(t *testing.T) {
 	}
 }
 
-// OpOf reads the reasons of the Progressing and of a True Stale condition, and the label of a
-// controller-made Operation.
+// OpOf reads the reason of the Progressing condition, the reason of a True Stale condition, and the
+// label of an Operation the controller created.
 func TestOpOf(t *testing.T) {
 	o := &v1.Operation{ObjectMeta: metav1.ObjectMeta{Name: "w3-remove", Labels: map[string]string{ops.LabelCreatedBy: ops.CreatedBy}}}
 	o.Status.Conditions = []metav1.Condition{
@@ -120,7 +120,8 @@ func TestOpOf(t *testing.T) {
 	}
 }
 
-// A controller-made Operation expires the history after it finished; an operator's never does.
+// An Operation the controller created expires once history has passed since it finished. One that a
+// user created never expires.
 func TestExpired(t *testing.T) {
 	finished := metav1.NewTime(at.Add(-time.Hour))
 	o := opOf("w3-remove", 0, v1.OperationSucceeded, ops.ReasonSucceeded)

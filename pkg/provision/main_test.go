@@ -44,10 +44,9 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// useEnv starts, on its first call, an API server that serves the controller's CRDs and the stubs
-// of KubeVirt's for the tests that apply, and builds an Engine whose compiler reads its discovery.
-// It fails t if the server does not start. The tests that read k8sClient call it, through ns; the
-// others run without an API server.
+// useEnv starts an API server on its first call and builds an Engine that uses its discovery. The
+// API server has the controller's CRDs and stubs of KubeVirt's. If it does not start, t fails.
+// Tests that use k8sClient call useEnv through ns. The other tests run without an API server.
 func useEnv(t testing.TB) {
 	t.Helper()
 	envOnce.Do(func() { envErr = startEnv() })
@@ -56,7 +55,7 @@ func useEnv(t testing.TB) {
 	}
 }
 
-// liveEngine is the Engine whose compiler reads the envtest API server's discovery.
+// liveEngine returns the Engine whose compiler uses the discovery of the envtest API server.
 func liveEngine(t testing.TB) *provision.Engine {
 	t.Helper()
 	useEnv(t)
@@ -71,7 +70,8 @@ func startEnv() error {
 		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "config", "crd"), filepath.Join("..", "..", "test", "crds")},
 		ErrorIfCRDPathMissing: true,
 	}
-	// As in pkg/controllers: a Nix build's sandbox has no default route to advertise.
+	// As in pkg/controllers, a Nix build's sandbox has no default route from which to pick an
+	// address to advertise.
 	args := env.ControlPlane.GetAPIServer().Configure()
 	args.Set("advertise-address", "127.0.0.1")
 	args.Set("endpoint-reconciler-type", "none")
@@ -115,9 +115,8 @@ func setup(cfg *rest.Config) error {
 	return nil
 }
 
-// servesOpenAPI waits until the API server publishes the OpenAPI v3 schemas of the group
-// versions, which KRO's compiler reads: it publishes a CRD's a moment after the CRD is
-// established.
+// servesOpenAPI waits until the API server publishes the OpenAPI v3 schemas of the group versions.
+// KRO's compiler reads them, but they only appear a moment after a CRD is established.
 func servesOpenAPI(cfg *rest.Config, gvs ...string) error {
 	dc, err := discovery.NewDiscoveryClientForConfig(cfg)
 	if err != nil {

@@ -1,6 +1,6 @@
-# Who may create which kind of Operation: RBAC grants each kind as a virtual subresource of
-# operations, which this policy checks with the API server's authorizer. The kinds are
-# core.rotate, core.revoke, core.retire, core.unrevoke, core.prune-revoked, core.remove,
+# Controls who may create which kind of Operation. RBAC grants each kind as a virtual subresource of
+# operations, and this policy asks the API server's authorizer whether the user has it. The kinds
+# are core.rotate, core.revoke, core.retire, core.unrevoke, core.prune-revoked, core.remove,
 # core.renew, core.disrupt, and <flavor>.<operation> for spec.run.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -15,7 +15,8 @@ spec:
         operations: [CREATE, UPDATE]
         resources: [operations]
   matchConditions:
-    # Status writes go through the status subresource; this skips metadata-only updates too.
+    # Skip updates that only change metadata. Status updates use the status subresource and do not
+    # reach this policy.
     - name: spec-changes
       expression: "request.operation == 'CREATE' || object.spec != oldObject.spec"
   variables:

@@ -20,7 +20,7 @@ var (
 	clusterB = client.ObjectKey{Namespace: "fleet", Name: "b"}
 )
 
-// started starts m until the test ends and waits until it runs.
+// started starts m and waits until it runs. m stops when the test ends.
 func started(t *testing.T, m *runs.Manager[runs.Job]) (stop func()) {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
@@ -34,8 +34,8 @@ func started(t *testing.T, m *runs.Manager[runs.Job]) (stop func()) {
 	}
 }
 
-// A cluster runs one job at a time; another cluster runs its own beside it; a job that ended
-// frees its cluster and is heard by Ended.
+// A cluster runs one job at a time, while another cluster can run its own. When a job ends, Ended
+// is called and the cluster can run the next one.
 func TestManagerRunsOneJobPerCluster(t *testing.T) {
 	testwait.Bubble(t, func(t *testing.T) {
 		release := make(chan struct{})
@@ -73,8 +73,8 @@ func TestManagerRunsOneJobPerCluster(t *testing.T) {
 	})
 }
 
-// Stop asks the job's Stopper, which a run listens to; the manager's end cancels every job and
-// waits for it.
+// Stop calls the job's Stopper, which a run listens to. When the manager ends, it cancels every job
+// and waits for it.
 func TestManagerStopsJobs(t *testing.T) {
 	testwait.Bubble(t, func(t *testing.T) {
 		var cancelled bool
@@ -103,7 +103,7 @@ func TestManagerStopsJobs(t *testing.T) {
 	})
 }
 
-// The error a job ended with stays known for its cluster until the next job starts.
+// The error of a cluster's last job is kept until the next job starts.
 func TestManagerKeepsTheLastError(t *testing.T) {
 	testwait.Bubble(t, func(t *testing.T) {
 		failed := errors.New("the Lease is held")
@@ -132,7 +132,7 @@ func TestManagerKeepsTheLastError(t *testing.T) {
 	})
 }
 
-// Ended hears the job that ended with its error.
+// Ended is called with the job that ended and its error.
 func TestEndedHearsTheJob(t *testing.T) {
 	testwait.Bubble(t, func(t *testing.T) {
 		ended := make(chan runs.Job, 1)

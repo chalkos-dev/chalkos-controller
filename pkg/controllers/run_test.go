@@ -29,8 +29,8 @@ import (
 	"github.com/chalkos-dev/chalkos-controller/pkg/runs"
 )
 
-// leaseFree checks that no one holds the Lease of the cluster. The engine writes a run's end into
-// status.run before the run releases the Lease, so a test that waited for that end polls the Lease.
+// leaseFree checks that nobody holds the cluster's Lease. The end of a run appears in status.run
+// before the Lease is released, so tests that waited for the end must poll the Lease.
 func leaseFree(t *testing.T, ns, cluster string) func() error {
 	return func() error {
 		var lease coordinationv1.Lease
@@ -61,7 +61,7 @@ func runOf(t *testing.T, ns string, check func(run *v1.ClusterRun) error) func()
 	}
 }
 
-// recordOf is the JSON of run's record, for messages.
+// recordOf returns the JSON of the run's record, for messages.
 func recordOf(run *v1.ClusterRun) string {
 	if run.Record == nil {
 		return "none"
@@ -84,8 +84,7 @@ func progressing(t *testing.T, ns string, status metav1.ConditionStatus, reason,
 	}
 }
 
-// driftingCluster creates in ns the cluster c of a node n1 that runs another config than its
-// desired one, paused when paused.
+// driftingCluster creates the cluster c in ns with a node n1 that does not run its desired config.
 func driftingCluster(t *testing.T, ns string, paused bool) {
 	t.Helper()
 	secrets := nodetest.Secrets(t, "c")
@@ -94,8 +93,8 @@ func driftingCluster(t *testing.T, ns string, paused bool) {
 	installCluster(t, ns, tag, secrets, v1.MachineSettings{Address: n.Addr}, paused)
 }
 
-// desiredOf waits until the controller knows n1's desired config and image, and what it runs,
-// and returns the Machine.
+// desiredOf waits until the controller knows n1's desired and running config and image, and returns
+// the Machine.
 func desiredOf(t *testing.T, ns string) v1.Machine {
 	t.Helper()
 	var m v1.Machine
@@ -111,14 +110,14 @@ func desiredOf(t *testing.T, ns string) v1.Machine {
 	return m
 }
 
-// setRun writes rec, planned from target, into the Cluster c's status.run.
+// setRun writes rec with the given target to the Cluster c's status.run.
 func setRun(t *testing.T, ns string, rec *engine.Record, target string) {
 	t.Helper()
 	raw, err := json.Marshal(rec)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The reconciler writes the Cluster's conditions meanwhile, so a write may conflict.
+	// The reconciler writes the Cluster's conditions at the same time, so there may be a conflict.
 	eventually(t, func() error {
 		var c v1.Cluster
 		if err := get(t, ns, "c", &c); err != nil {
@@ -129,9 +128,9 @@ func setRun(t *testing.T, ns string, rec *engine.Record, target string) {
 	})
 }
 
-// A node that runs another config than its desired one gets it in a run of the controller under
-// the cluster's Lease: the run's record says it succeeded, the Machine says where the node
-// stands and that it is up to date, and the Lease is free again.
+// If a node does not run its desired config, the controller delivers it in a run under the
+// cluster's Lease. Afterwards the record says that the run succeeded, the Machine shows its
+// progress and is up to date, and the Lease is free.
 func TestAConfigDriftIsDelivered(t *testing.T) {
 	ns := namespace(t)
 	driftingCluster(t, ns, false)
@@ -155,9 +154,8 @@ func TestAConfigDriftIsDelivered(t *testing.T) {
 	eventually(t, func() error { return event(t, ns, "c", "RunSucceeded") })
 }
 
-// A Machine whose node a run changed is up to date as soon as the run succeeded: the run's end
-// has the controller read the node again rather than wait for its next observe, which in
-// observeHourly is an hour away.
+// After a run succeeds, the controller reads the changed nodes right away, so their Machines are up
+// to date without waiting for the next observe, which is an hour away here.
 func TestAMachineIsUpToDateOnceItsRunSucceeded(t *testing.T) {
 	useEnv(t)
 	ns := observeHourly
@@ -176,9 +174,9 @@ func TestAMachineIsUpToDateOnceItsRunSucceeded(t *testing.T) {
 	})
 }
 
-// emptyObserveHourly deletes what a test made in observeHourly and waits until it is gone, so the
-// next test there, as under -count=2, starts from an empty namespace. The Cluster goes first:
-// a deleted Machine whose Cluster is gone drops its finalizer at once.
+// emptyObserveHourly deletes everything a test created in observeHourly and waits until it is gone.
+// The next test there, for example with -count=2, then starts with an empty namespace. The Cluster
+// is deleted first, because Machines without a Cluster lose their finalizer immediately.
 func emptyObserveHourly(t *testing.T) {
 	ctx, ns := context.Background(), client.InNamespace(observeHourly)
 	for _, kind := range []struct {
@@ -220,8 +218,8 @@ func TestAPausedClusterRunsNothing(t *testing.T) {
 	}
 }
 
-// While chalkctl --here holds the cluster's Lease the controller runs nothing and says who holds
-// it; once the Lease is free, it runs.
+// While chalkctl --here holds the cluster's Lease, the controller does not run anything and reports
+// who holds the Lease. Once it is free, the controller starts its run.
 func TestALeaseHeldElsewhereWaits(t *testing.T) {
 	ns := namespace(t)
 	now := metav1.NewMicroTime(time.Now())
@@ -240,9 +238,8 @@ func TestALeaseHeldElsewhereWaits(t *testing.T) {
 	}))
 }
 
-// The manager's client reads Leases past its cache: a cache would watch every Lease in the
-// cluster, such as every node's, and Release would read a copy that can lag behind the Lease
-// Acquire just took. The manager here is never started, so only a read past its cache succeeds.
+// Leases must be read past the cache, as ClientOptions explains. The manager in this test is never
+// started, so a cached read would fail.
 func TestLeasesAreReadPastTheCache(t *testing.T) {
 	ns := namespace(t)
 	create(t, ns, &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: enginekube.LeaseName("c")}})
@@ -257,12 +254,12 @@ func TestLeasesAreReadPastTheCache(t *testing.T) {
 	}
 }
 
-// A run the controller left unfinished, as when its pod died, is resumed from status.run under
-// the next token, with its ID.
+// A run that the controller could not finish, for example because its pod died, is resumed from
+// status.run. It keeps its ID and gets the next token.
 func TestAnUnfinishedRunIsResumed(t *testing.T) {
 	ns := namespace(t)
 	driftingCluster(t, ns, true)
-	// While the cluster is paused, the desired versions are known and nothing runs.
+	// For a paused cluster, the desired versions are computed but no run starts.
 	m := desiredOf(t, ns)
 	desired := m.Status.Config.Desired
 	target := runs.TargetOf([]runs.Member{{Name: "n1", DesiredConfig: desired, DesiredImage: m.Status.OS.DesiredRootHash}})
@@ -292,7 +289,7 @@ func TestAnUnfinishedRunIsResumed(t *testing.T) {
 	})
 }
 
-// setOlderRun saves a run of the controller as a controller did whose engine wrote v1alpha1.
+// setOlderRun saves a run like an older controller did, whose engine wrote v1alpha1 records.
 func setOlderRun(t *testing.T, ns, state, target string) {
 	t.Helper()
 	at := time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
@@ -310,7 +307,7 @@ func setOlderRun(t *testing.T, ns, state, target string) {
 	})
 }
 
-// deliveredAbove checks for a new run that succeeded under the token after the older run's.
+// deliveredAbove checks that a new run succeeded with the token after the older run's.
 func deliveredAbove(run *v1.ClusterRun) error {
 	if _, _, err := enginekube.Record(run); err != nil {
 		return err
@@ -321,8 +318,8 @@ func deliveredAbove(run *v1.ClusterRun) error {
 	return nil
 }
 
-// After an upgrade of the controller, a finished run in the engine's older schema does not keep it
-// from the cluster's next run, which takes the token above the older one's.
+// A finished run in the engine's older schema, left from before an upgrade of the controller, does
+// not block the next run. The new run takes the next token.
 func TestARunFollowsAnOlderRecord(t *testing.T) {
 	ns := namespace(t)
 	driftingCluster(t, ns, true)
@@ -332,8 +329,8 @@ func TestARunFollowsAnOlderRecord(t *testing.T) {
 	eventually(t, runOf(t, ns, deliveredAbove))
 }
 
-// An unfinished run in the older schema is not resumed: the controller says so until the operator
-// marks it abandoned, and then delivers in a run of its own.
+// An unfinished run in the older schema is not resumed. The controller reports it until the
+// operator marks it as abandoned, and then starts its own run.
 func TestAnOlderUnfinishedRunWaitsForTheOperator(t *testing.T) {
 	ns := namespace(t)
 	driftingCluster(t, ns, true)
@@ -347,8 +344,8 @@ func TestAnOlderUnfinishedRunWaitsForTheOperator(t *testing.T) {
 	eventually(t, runOf(t, ns, deliveredAbove))
 }
 
-// An unfinished run chalkctl left is neither resumed nor replaced: the controller says so until
-// the operator marks it abandoned, and then delivers in a run of its own.
+// An unfinished run from chalkctl is neither resumed nor replaced. The controller reports it until
+// the operator marks it as abandoned, and then starts its own run.
 func TestAForeignRunWaitsForTheOperator(t *testing.T) {
 	ns := namespace(t)
 	driftingCluster(t, ns, true)
@@ -371,8 +368,8 @@ func TestAForeignRunWaitsForTheOperator(t *testing.T) {
 	}))
 }
 
-// A bring-up's report of a joined node sets the Joined condition on its Machine, which a
-// replacement's member waits for; a node of no Machine is skipped.
+// When a bring-up reports that a node has joined, its Machine gets the Joined condition, which a
+// replacement waits for. A node without a Machine is skipped.
 func TestABringUpRecordsJoined(t *testing.T) {
 	ns := namespace(t)
 	create(t, ns, machineOf("n1", "p", v1.MachineSettings{Address: "10.0.0.1"}))

@@ -17,8 +17,8 @@ func rotateJob(target string, finishNow, begin bool) ops.Job {
 		Spec: v1.OperationSpec{ClusterRef: v1.LocalRef{Name: "lab"}, Rotate: &v1.RotateOperation{Target: target, FinishNow: finishNow}}}
 }
 
-// A node issuer rotation, whose finish waits for nothing, runs from its begin to its end in one
-// job, under a token of the cluster, and the store records no rotation after it.
+// The finish of a node issuer rotation waits for nothing, so one job runs it from begin to end. It
+// takes a token of the cluster, and afterwards the store records no rotation.
 func TestRotateTheNodeIssuer(t *testing.T) {
 	testwait.Bubble(t, func(t *testing.T) {
 		l := newLab(t)
@@ -42,9 +42,9 @@ func TestRotateTheNodeIssuer(t *testing.T) {
 	})
 }
 
-// The cluster CA's rotation runs to its refresh and pauses at its clientCertificates guard, which
-// the status mirrors with when it was asked; a later job with finishNow goes on with the
-// recorded rotation, without beginning another, and finishes it.
+// A rotation of the cluster CA runs to its refresh phase and pauses at its clientCertificates
+// guard. The status shows the guard and when it was asked. A later job with finishNow continues the
+// recorded rotation, does not begin another, and finishes it.
 func TestRotateTheCAWaitsAtItsGuard(t *testing.T) {
 	testwait.Bubble(t, func(t *testing.T) {
 		l := newLab(t)
@@ -77,7 +77,7 @@ func TestRotateTheCAWaitsAtItsGuard(t *testing.T) {
 	})
 }
 
-// finishNow set at creation runs the cluster CA's rotation to its end in one job.
+// If finishNow is set from the start, one job runs the whole rotation of the cluster CA.
 func TestRotateFinishNowFromTheBegin(t *testing.T) {
 	testwait.Bubble(t, func(t *testing.T) {
 		l := newLab(t)
@@ -87,7 +87,7 @@ func TestRotateFinishNowFromTheBegin(t *testing.T) {
 	})
 }
 
-// A target the cluster's images do not declare is refused before anything is recorded.
+// A target that the cluster's images do not declare is refused before anything is recorded.
 func TestRotateRefusesAnUnknownTarget(t *testing.T) {
 	testwait.Bubble(t, func(t *testing.T) {
 		l := newLab(t)
@@ -101,12 +101,12 @@ func TestRotateRefusesAnUnknownTarget(t *testing.T) {
 	})
 }
 
-// A node that does not answer stops a begun rotation after the timeout with an error the
-// controller retries, not a refusal; the rotation stays recorded, and a later job finishes it.
+// If a node does not answer, a rotation that has begun stops after the timeout. The error is
+// retried and is not a refusal. The rotation stays recorded, and a later job finishes it.
 func TestRotateStopsAtADeadNodeAndResumes(t *testing.T) {
 	testwait.Bubble(t, func(t *testing.T) {
 		l := newLab(t)
-		// n2 stops answering once the rotation began, so the begin's checks pass.
+		// n2 stops answering only after the rotation has begun, so the checks at the start pass.
 		l.env.Progress = func(o ops.Outcome) error {
 			if o.Rotation != nil && o.Rotation.Begun != nil {
 				l.nodes.Mu.Lock()
@@ -134,7 +134,7 @@ func TestRotateStopsAtADeadNodeAndResumes(t *testing.T) {
 	})
 }
 
-// A Progress that fails, as for an Operation that is gone, stops the job.
+// The job stops if Progress fails, for example because the Operation is gone.
 func TestRotateStopsWhenTheOperationIsGone(t *testing.T) {
 	testwait.Bubble(t, func(t *testing.T) {
 		l := newLab(t)

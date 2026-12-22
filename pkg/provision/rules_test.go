@@ -16,7 +16,8 @@ func machineClass(forEach []map[string]string, name string) *api.ProvisionClass 
 	}}}
 }
 
-// A class's Machines iterate the members and take their names, so names stay the controller's.
+// A class's Machines must iterate the members and use their names, so that the controller chooses
+// the names.
 func TestMachineRules(t *testing.T) {
 	members := []map[string]string{{"m": "${schema.spec.chalkos.members}"}}
 	for _, c := range []struct {

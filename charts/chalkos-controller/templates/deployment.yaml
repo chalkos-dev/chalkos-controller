@@ -1,5 +1,5 @@
-# The controller, as config/manager/manager.yaml runs it. The selector is install.yaml's, so a
-# release can take over a Deployment that install.yaml made.
+# Keep in line with config/manager/manager.yaml. The selector must match install.yaml's, so that
+# Helm can take over a Deployment created from it.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

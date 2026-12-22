@@ -48,13 +48,13 @@ import (
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 )
 
-// testEnv is the envtest environment, for clients of other users.
+// testEnv is the envtest environment. Tests use it to create clients for other users.
 var testEnv *envtest.Environment
 
-// k8sClient reads and writes the envtest API server directly, past the manager's cache.
+// k8sClient talks to the envtest API server directly, without the manager's cache.
 var k8sClient client.Client
 
-// retry is how soon the reconcilers try again in the tests.
+// retry is the reconcilers' retry interval in the tests.
 const retry = 500 * time.Millisecond
 
 var (
@@ -74,9 +74,9 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// useEnv starts, on its first call, the reconcilers in a manager against an envtest API server that
-// serves the CRDs, and fails t if they do not start. The tests that read testEnv or k8sClient call
-// it, through namespace mostly; the others run without an API server.
+// useEnv starts an envtest API server with the CRDs and a manager with the reconcilers on its first
+// call, and fails t if that does not work. Tests that use testEnv or k8sClient must call it,
+// usually through namespace. The other tests run without an API server.
 func useEnv(t testing.TB) {
 	t.Helper()
 	envOnce.Do(func() { envErr = startEnv() })
@@ -93,7 +93,7 @@ func startEnv() error {
 		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "config", "crd"), filepath.Join("..", "..", "test", "crds")},
 		ErrorIfCRDPathMissing: true,
 	}
-	// As in test/crd: a Nix build's sandbox has no default route to advertise.
+	// As in test/crd: the sandbox of a Nix build has no default route to advertise.
 	args := env.ControlPlane.GetAPIServer().Configure()
 	args.Set("advertise-address", "127.0.0.1")
 	args.Set("endpoint-reconciler-type", "none")
@@ -123,13 +123,13 @@ func startEnv() error {
 	return nil
 }
 
-// observeHourly is the namespace whose nodes the reconcilers read again only every hour, as
-// opposed to every second elsewhere: what a Machine there shows without waiting for its next
-// observe, the controller found on its own.
+// observeHourly is a namespace whose nodes are only read again every hour, and not every second
+// like in the others. If a Machine there shows a change quickly, the controller did not depend on
+// the next observe to find it.
 const observeHourly = "observe-hourly"
 
-// start sets up k8sClient and starts two managers with the reconcilers: one for the namespace
-// observeHourly and one for every other, which send their results to done once ctx ends.
+// start sets up k8sClient and starts two managers with the reconcilers, one for the namespace
+// observeHourly and one for all others. Both send their result to done once ctx ends.
 func start(ctx context.Context, cfg *rest.Config, done chan<- error) error {
 	scheme := runtime.NewScheme()
 	if err := errors.Join(clientgoscheme.AddToScheme(scheme), v1.AddToScheme(scheme), api.AddToScheme(scheme)); err != nil {
@@ -143,12 +143,12 @@ func start(ctx context.Context, cfg *rest.Config, done chan<- error) error {
 		return err
 	}
 	newManager := func(c cache.Options) (ctrl.Manager, error) {
-		// Both managers run controllers of the same names.
+		// The two managers run controllers with the same names.
 		return ctrl.NewManager(cfg, ctrl.Options{Scheme: scheme, Metrics: metricsserver.Options{BindAddress: "0"}, Cache: c,
 			Client:     controllers.ClientOptions(),
 			Controller: ctrlconfig.Controller{SkipNameValidation: ptr.To(true)}})
 	}
-	// ProvisionClasses have no namespace to select on.
+	// ProvisionClasses are cluster-scoped, so the namespace selector cannot apply to them.
 	mgr, err := newManager(cache.Options{DefaultFieldSelector: fields.OneTermNotEqualSelector("metadata.namespace", observeHourly),
 		ByObject: map[client.Object]cache.ByObject{&api.ProvisionClass{}: {Field: fields.Everything()}}})
 	if err != nil {
@@ -173,8 +173,8 @@ func start(ctx context.Context, cfg *rest.Config, done chan<- error) error {
 	if err != nil {
 		return err
 	}
-	// A Provision whose objects are all applied is evaluated again only on a change: the tests
-	// show that one comes without waiting for a resync.
+	// With this long resync, a finished Provision is only evaluated again after a change. The tests
+	// can therefore show that a change is noticed without a resync.
 	if err := (&controllers.ProvisionReconciler{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Discovery: dc, Recorder: mgr.GetEventRecorder("chalkos-controller"),
 		Engine: engine, Poll: 200 * time.Millisecond, Resync: time.Hour}).SetupWithManager(mgr); err != nil {
 		return err
@@ -194,8 +194,8 @@ func start(ctx context.Context, cfg *rest.Config, done chan<- error) error {
 	return nil
 }
 
-// fleetReconcilers sets up in mgr the reconcilers of pools, Clusters, Machines and Operations, and
-// the runners of their jobs; the Machine reconciler reads each installed node every observe.
+// fleetReconcilers adds the reconcilers of pools, Clusters, Machines and Operations to mgr, with
+// the runners of their jobs. Installed nodes are read again every observe.
 func fleetReconcilers(mgr ctrl.Manager, observe time.Duration) error {
 	if err := (&controllers.MachinePoolReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
 		return err
@@ -231,7 +231,7 @@ func fleetReconcilers(mgr ctrl.Manager, observe time.Duration) error {
 		Observations: observations, RetryAfter: time.Second}).SetupWithManager(mgr)
 }
 
-// applyPolicies creates every document of config/policy but its kustomization.
+// applyPolicies creates every object in config/policy.
 func applyPolicies(ctx context.Context) error {
 	files, err := filepath.Glob(filepath.Join("..", "..", "config", "policy", "*.yaml"))
 	if err != nil {
@@ -261,7 +261,7 @@ func applyPolicies(ctx context.Context) error {
 	return nil
 }
 
-// userClient is a client of the user name, who has no rights until a test grants them.
+// userClient returns a client for the user name, who has no permissions until a test grants some.
 func userClient(t *testing.T, name string) client.Client {
 	t.Helper()
 	useEnv(t)
@@ -288,8 +288,8 @@ func grant(t *testing.T, ns, user string, resources ...string) {
 	create(t, ns, role, binding)
 }
 
-// eventually polls check until it returns nil, and fails the test with its last error when that
-// takes too long.
+// eventually polls check until it returns nil. If that takes too long, the test fails with the last
+// error.
 func eventually(t *testing.T, check func() error) {
 	t.Helper()
 	var last error
@@ -302,8 +302,8 @@ func eventually(t *testing.T, check func() error) {
 	}
 }
 
-// namespace creates a namespace of its own for the test. Its Clusters are deleted when the test
-// ends, so the reconcilers stop working on them: envtest runs no namespace controller.
+// namespace creates a new namespace for the test. envtest runs no namespace controller, so the
+// Clusters in it are deleted when the test ends, to stop the reconcilers from working on them.
 func namespace(t *testing.T) string {
 	t.Helper()
 	useEnv(t)
@@ -331,7 +331,7 @@ func create(t *testing.T, ns string, objs ...client.Object) {
 	}
 }
 
-// update gets the object of ns, changes it and updates it, again after a conflict.
+// update changes the object name in ns and retries after a conflict.
 func update[T client.Object](t *testing.T, ns, name string, obj T, change func(T)) {
 	t.Helper()
 	eventually(t, func() error {
@@ -343,7 +343,7 @@ func update[T client.Object](t *testing.T, ns, name string, obj T, change func(T
 	})
 }
 
-// setStatus changes the status of the Operation name in ns, again after a conflict.
+// setStatus changes the status of the Operation name in ns and retries after a conflict.
 func setStatus(t *testing.T, ns, name string, change func(*v1.Operation)) error {
 	t.Helper()
 	return clientretry.RetryOnConflict(clientretry.DefaultRetry, func() error {
@@ -356,12 +356,12 @@ func setStatus(t *testing.T, ns, name string, change func(*v1.Operation)) error 
 	})
 }
 
-// get reads the object of ns.
+// get reads the object name in ns.
 func get(t *testing.T, ns, name string, obj client.Object) error {
 	return k8sClient.Get(t.Context(), client.ObjectKey{Namespace: ns, Name: name}, obj)
 }
 
-// ready checks the Ready condition of conditions.
+// ready checks the Ready condition in conditions.
 func ready(conditions []metav1.Condition, status metav1.ConditionStatus, reason, msg string) error {
 	c := meta.FindStatusCondition(conditions, v1.ConditionReady)
 	if c == nil || c.Status != status || c.Reason != reason || (msg != "" && c.Message != msg) {
@@ -379,7 +379,7 @@ func pool(name string, machines map[string]v1.MachineSettings) *v1.MachinePool {
 	}
 }
 
-// secretDoc is a config document of one Secret of the name.
+// secretDoc returns a config document with one Secret called name.
 func secretDoc(name string) string {
 	return "apiVersion: chalkos.dev/v1alpha1\nkind: Secret\nmetadata: {name: " + name + "}\nspec: {data: {k: " + name + "}}\n"
 }
@@ -388,8 +388,8 @@ func machineConfig(name, documents string) *v1.MachineConfig {
 	return &v1.MachineConfig{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: v1.MachineConfigSpec{Documents: nodetest.Documents(documents)}}
 }
 
-// clusterObj is a Cluster of the name whose image img is in a registry nobody reads, and whose
-// nodes get the MachineConfig a.
+// clusterObj returns a Cluster whose nodes get the MachineConfig a. Its image img is in a registry
+// that does not exist.
 func clusterObj(name string) *v1.Cluster {
 	return &v1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: v1.ClusterSpec{
 		Images:  map[string]v1.Image{"img": {Source: v1.ImageSource{OCI: "registry.example/img:v1"}}},
@@ -397,14 +397,14 @@ func clusterObj(name string) *v1.Cluster {
 	}}
 }
 
-// machineOf is a Machine of the cluster c written by hand, of the pool and with the settings.
+// machineOf returns a hand-written Machine of the cluster c and the given pool.
 func machineOf(name, pool string, settings v1.MachineSettings) *v1.Machine {
 	return &v1.Machine{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: v1.MachineSpec{
 		ClusterRef: v1.LocalRef{Name: "c"}, PoolRef: v1.LocalRef{Name: pool}, MachineSettings: settings,
 	}}
 }
 
-// version is the version chalkctl computes of a config of these documents.
+// version returns the version that chalkctl computes for a config with these documents.
 func version(t *testing.T, documents ...string) string {
 	t.Helper()
 	docs, err := config.Parse(strings.NewReader(strings.Join(documents, "---\n")))
@@ -418,8 +418,8 @@ func version(t *testing.T, documents ...string) string {
 	return e.Version
 }
 
-// TestPoolCreatesAndDeletesMachines keeps a Machine for each of a pool's machines, owned by the
-// pool, and deletes the one the pool no longer lists.
+// TestPoolCreatesAndDeletesMachines: a pool creates a Machine for each entry in its list, owns it,
+// and deletes it when the entry is removed.
 func TestPoolCreatesAndDeletesMachines(t *testing.T) {
 	ns := namespace(t)
 	p := pool("p", map[string]v1.MachineSettings{
@@ -473,8 +473,8 @@ func TestPoolCreatesAndDeletesMachines(t *testing.T) {
 	})
 }
 
-// TestPoolRefusesAMachineItDoesNotOwn leaves a Machine of a name the pool lists alone while the pool
-// does not own it, and takes the name once the Machine is gone.
+// TestPoolRefusesAMachineItDoesNotOwn: a pool does not touch a Machine with a listed name that it
+// does not own. Once that Machine is gone, the pool creates its own.
 func TestPoolRefusesAMachineItDoesNotOwn(t *testing.T) {
 	ns := namespace(t)
 	hand := machineOf("n1", "other", v1.MachineSettings{Address: "10.0.0.9"})
@@ -513,8 +513,8 @@ func TestPoolRefusesAMachineItDoesNotOwn(t *testing.T) {
 	})
 }
 
-// TestClusterStatus lists the cluster's members, from a pool's machines and from a Machine of its
-// own, and writes each Machine's desired config version, which follows its MachineConfigs.
+// TestClusterStatus: the status lists members from a pool's inline machines and from separate
+// Machines. Each Machine's desired config version follows its MachineConfigs.
 func TestClusterStatus(t *testing.T) {
 	ns := namespace(t)
 	n2 := machineOf("n2", "p", v1.MachineSettings{Address: "10.0.0.2", Configs: ref("e")})
@@ -530,7 +530,8 @@ func TestClusterStatus(t *testing.T) {
 		n2,
 	)
 	want := version(t, secretDoc("a"), secretDoc("b"), secretDoc("c"), secretDoc("d"))
-	// n2's Secret e takes its value from the Secret site, as if it were written in spec.data.
+	// n2's Secret e takes its value from the Secret site. The version must be the same as if the
+	// value were written in spec.data.
 	wantN2 := version(t, secretDoc("a"), secretDoc("b"), secretDoc("c"),
 		"apiVersion: chalkos.dev/v1alpha1\nkind: Secret\nmetadata: {name: e}\nspec: {data: {k: s3cret}}\n")
 	eventually(t, func() error {
@@ -556,14 +557,15 @@ func TestClusterStatus(t *testing.T) {
 	eventually(t, func() error { return desired(t, ns, "n1", want, controllers.ReasonNotObserved, "") })
 }
 
-// sourceDoc is a config document of one Secret of the name whose key k takes its value from uri.
+// sourceDoc returns a config document with one Secret called name, whose key k takes its value from
+// uri.
 func sourceDoc(name, uri string) string {
 	return "apiVersion: chalkos.dev/v1alpha1\nkind: Secret\nmetadata: {name: " + name + "}\nspec: {sources: {k: \"" + uri + "\"}}\n"
 }
 
-// TestSecretSourcesThatDoNotResolve leaves the desired version of a Machine unknown when a
-// Secret source of its config names a provider the controller does not read, a missing Secret or
-// a missing key, and says which in its UpToDate condition.
+// TestSecretSourcesThatDoNotResolve: a Machine's desired version stays unknown if a Secret source
+// in its config uses an unsupported provider, a missing Secret or a missing key. The UpToDate
+// condition says which one it is.
 func TestSecretSourcesThatDoNotResolve(t *testing.T) {
 	ns := namespace(t)
 	create(t, ns,
@@ -591,8 +593,8 @@ func TestSecretSourcesThatDoNotResolve(t *testing.T) {
 	})
 }
 
-// desired checks the desired version of a Machine and the reason of its UpToDate condition, and
-// its message unless msg is empty.
+// desired checks the desired version of a Machine and the reason of its UpToDate condition. The
+// message is only checked if msg is not empty.
 func desired(t *testing.T, ns, name, version, reason, msg string) error {
 	var m v1.Machine
 	if err := get(t, ns, name, &m); err != nil {
@@ -608,8 +610,8 @@ func desired(t *testing.T, ns, name, version, reason, msg string) error {
 	return nil
 }
 
-// TestClusterNotReady makes the Cluster not ready with the error of objects that do not build it,
-// and leaves another Cluster of the namespace ready: each Cluster builds on its own.
+// TestClusterNotReady: a Cluster that cannot be built from its objects is not ready and shows the
+// error. Another Cluster in the namespace stays ready.
 func TestClusterNotReady(t *testing.T) {
 	const notBuilt = "MachinePool/p: MachinePool p: imageName names nope, which the images of Cluster c do not define"
 	ns := namespace(t)
@@ -629,8 +631,8 @@ func TestClusterNotReady(t *testing.T) {
 	eventually(t, func() error { return clusterReady(t, ns, metav1.ConditionTrue, controllers.ReasonBuilt, "", "c", "d") })
 }
 
-// TestAMissingMachineConfig makes the Cluster not ready while a MachineConfig its configs name does
-// not exist, and ready once it is created.
+// TestAMissingMachineConfig: a Cluster is not ready while one of its MachineConfigs does not exist,
+// and becomes ready once it is created.
 func TestAMissingMachineConfig(t *testing.T) {
 	const missing = "Cluster/c: Cluster c: configs[0] names the MachineConfig a, which does not exist"
 	ns := namespace(t)
@@ -643,7 +645,7 @@ func TestAMissingMachineConfig(t *testing.T) {
 	eventually(t, func() error { return clusterReady(t, ns, metav1.ConditionTrue, controllers.ReasonBuilt, "", "c") })
 }
 
-// clusterReady checks the Ready condition of each Cluster of ns.
+// clusterReady checks the Ready condition of the given Clusters in ns.
 func clusterReady(t *testing.T, ns string, status metav1.ConditionStatus, reason, msg string, clusters ...string) error {
 	for _, name := range clusters {
 		var c v1.Cluster
@@ -657,9 +659,9 @@ func clusterReady(t *testing.T, ns string, status metav1.ConditionStatus, reason
 	return nil
 }
 
-// TestAnOrphanedMachineIsADocument reads a Machine its pool no longer owns as a document of its
-// own, which the pool's entry of the same name makes a second declaration: the cluster does not
-// build, and the Machine keeps its desired version with UpToDate unknown for that reason.
+// TestAnOrphanedMachineIsADocument: a Machine that lost its owning pool counts as a separate
+// declaration. It then clashes with the pool's entry of the same name, so the cluster does not
+// build. The Machine keeps its desired version, and UpToDate becomes unknown.
 func TestAnOrphanedMachineIsADocument(t *testing.T) {
 	ns := namespace(t)
 	create(t, ns, clusterObj("c"),
@@ -686,8 +688,8 @@ func TestAnOrphanedMachineIsADocument(t *testing.T) {
 	})
 }
 
-// TestMachinesAreLabelledWithTheirCluster labels a hand-written Machine with the cluster its
-// clusterRef names, and sets the label again when it changes.
+// TestMachinesAreLabelledWithTheirCluster: a hand-written Machine is labelled with the cluster from
+// its clusterRef, and the label is restored after a change.
 func TestMachinesAreLabelledWithTheirCluster(t *testing.T) {
 	ns := namespace(t)
 	create(t, ns, pool("p", nil), machineOf("n1", "p", v1.MachineSettings{}))

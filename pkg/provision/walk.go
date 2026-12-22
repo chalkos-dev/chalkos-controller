@@ -10,38 +10,41 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
-// ErrPending is what a Visit returns for a resource whose objects cannot be known yet, such as an
-// externalRef whose object does not exist.
+// ErrPending is returned by a Visit if the objects of a resource are not known yet, for example
+// because the object of an externalRef does not exist.
 var ErrPending = errors.New("pending")
 
-// Visit does what a resource's objects need, given what the graph rendered for them: a template's
-// it applies, a ref's it reads. It returns their live state, which later resources read.
+// Visit handles the objects that the graph rendered for a resource. It applies the objects of a
+// template and reads the objects of a ref. It returns the live objects, which later resources can
+// read.
 type Visit func(ctx context.Context, n *krort.Node, desired []*unstructured.Unstructured) ([]*unstructured.Unstructured, error)
 
-// Walk is one evaluation of a graph.
+// Walk is the result of evaluating a graph once.
 type Walk struct {
 	// Resolved are the live objects of each template and ref the walk visited.
 	Resolved map[string][]*unstructured.Unstructured
-	// Pending are the resources whose data is not there yet, or whose dependencies are pending
-	// or not ready, in dependency order.
+	// Pending are the resources whose data is not there yet, or whose dependencies are pending or
+	// not ready. They are in dependency order.
 	Pending []string
-	// NotReady are the visited resources whose readyWhen does not hold yet.
+	// NotReady are the visited resources whose readyWhen is not true yet.
 	NotReady []string
-	// Ignored are the resources an includeWhen leaves out.
+	// Ignored are the resources left out by includeWhen.
 	Ignored []string
-	// Waves are each resource's layer: one more than the highest of the resources it reads.
+	// Waves is the layer of each resource: one more than the highest layer among its dependencies.
 	Waves map[string]int32
 }
 
-// soft reports whether err only says that data is not there yet.
+// soft reports whether err only means that data is not there yet.
 func soft(err error) bool {
 	return errors.Is(err, krort.ErrDataPending) || errors.Is(err, krort.ErrWaitingForReadiness) || errors.Is(err, ErrPending)
 }
 
-// WalkGraph renders the runtime's resources in dependency order and visits each, as KRO's
-// executor walks a graph, without applying anything itself. A resource whose dependencies are
-// not ready waits; one whose CEL reads data that is not there yet is pending. The errors of
-// resources that cannot render at all are joined; the walk goes on past them.
+// WalkGraph renders the runtime's resources in dependency order and calls visit for each, like
+// KRO's executor. It does not apply anything itself.
+//
+// A resource is pending if its dependencies are not ready or its CEL reads data that is not there
+// yet. If a resource cannot be rendered at all, the walk continues, and WalkGraph returns all such
+// errors joined.
 func WalkGraph(ctx context.Context, rt *krort.Runtime, visit Visit) (Walk, error) {
 	w := Walk{Resolved: map[string][]*unstructured.Unstructured{}, Waves: map[string]int32{}}
 	ready := map[string]bool{}
@@ -90,7 +93,8 @@ func WalkGraph(ctx context.Context, rt *krort.Runtime, visit Visit) (Walk, error
 			w.Resolved[id] = live
 		}
 		if n.Kind() == compiler.NodeKindRef && n.IsCollection() {
-			// A selector ref's one desired object is the selector, not an item to align to.
+			// For a ref with a selector, the only desired object is the selector. There is nothing
+			// to match the live objects to.
 			desired = nil
 		}
 		n.SetObserved(live, desired)
@@ -107,8 +111,8 @@ func WalkGraph(ctx context.Context, rt *krort.Runtime, visit Visit) (Walk, error
 	return w, errors.Join(errs...)
 }
 
-// publish puts the objects into the runtime's scope under the resource's id: a list for a
-// collection, the one object otherwise, as KRO's executor does.
+// publish stores the objects in the runtime's scope under the resource's id, like KRO's executor. A
+// collection becomes a list, anything else a single object.
 func publish(rt *krort.Runtime, n *krort.Node, objs []*unstructured.Unstructured) {
 	if n.IsCollection() {
 		list := make([]any, 0, len(objs))

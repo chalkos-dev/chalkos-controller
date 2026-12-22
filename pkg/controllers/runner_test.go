@@ -28,8 +28,9 @@ import (
 	enginekube "github.com/chalkos-dev/chalkos/pkg/sdk/engine/kube"
 )
 
-// A job that failed before the engine saved a record is an attempt, one refused on a degraded
-// cluster a degraded one; a Lease held elsewhere and a run that saved its record are none.
+// A job that failed before the engine saved a record counts as an attempt, and as a degraded one if
+// the cluster was degraded. A Lease held by someone else or a run with a saved record does not
+// count.
 func TestAttemptOf(t *testing.T) {
 	at := time.Now()
 	degraded := fmt.Errorf("start: %w", engine.ErrDegraded)
@@ -46,8 +47,8 @@ func TestAttemptOf(t *testing.T) {
 	}
 }
 
-// A node counts as Updating while the cluster's last run runs and the node is part way through
-// it; a stopped run leaves it as it is, and no run of another ID changes it.
+// A node is Updating while the cluster's last run is running and the node is halfway through it. It
+// is not Updating after the run has stopped, or if its progress belongs to another run.
 func TestUpdating(t *testing.T) {
 	u := &v1.MachineUpdate{Run: "c-1", State: string(engine.Staging)}
 	for _, tc := range []struct {
@@ -69,9 +70,9 @@ func TestUpdating(t *testing.T) {
 	}
 }
 
-// A job that fails before the Lease is held, as on an API server that does not answer, failed to
-// start: it waits before it is tried again. A Lease held elsewhere stays a HeldError, and a
-// Cluster that is gone ends the job without an error.
+// A job that fails before it has the Lease, for example because the API server does not answer,
+// counts as not started and waits before it is tried again. If someone else holds the Lease, the
+// error is a HeldError. If the Cluster is gone, the job ends without an error.
 func TestAJobFailedBeforeTheLeaseDidNotStart(t *testing.T) {
 	s := runtime.NewScheme()
 	if err := errors.Join(clientgoscheme.AddToScheme(s), v1.AddToScheme(s)); err != nil {
@@ -107,7 +108,7 @@ func TestAJobFailedBeforeTheLeaseDidNotStart(t *testing.T) {
 	}
 }
 
-// The Event of a run's end holds no Secret value, whatever its state.
+// The Event for the end of a run never contains a Secret value, whatever the state of the run.
 func TestTheEndOfARunIsRedacted(t *testing.T) {
 	redact := func(s string) string { return strings.ReplaceAll(s, "s3cret", "<redacted>") }
 	for _, rec := range []*engine.Record{
@@ -123,7 +124,7 @@ func TestTheEndOfARunIsRedacted(t *testing.T) {
 	}
 }
 
-// The end of a maintenance job says what it did, and a failure is a warning.
+// The Event for the end of a maintenance job says what the job did. A failure is a warning.
 func TestTheEndOfAMaintenanceJob(t *testing.T) {
 	same := func(s string) string { return s }
 	for _, tc := range []struct {
@@ -143,8 +144,7 @@ func TestTheEndOfAMaintenanceJob(t *testing.T) {
 	}
 }
 
-// A maintenance job that ended without an error is noted for its cluster; any other job and a
-// failed one are not.
+// JobEnded only records maintenance jobs that ended without an error.
 func TestJobEndedNotesMaintenance(t *testing.T) {
 	r := &ClusterReconciler{ended: make(chan event.GenericEvent, 8)}
 	key := client.ObjectKey{Namespace: "ns", Name: "c"}
@@ -165,13 +165,13 @@ func TestJobEndedNotesMaintenance(t *testing.T) {
 	}
 }
 
-// observedMachine is the Machine n1 of the namespace ns with the UID uid at the address addr.
+// observedMachine returns the Machine n1 in the namespace ns with this UID and address.
 func observedMachine(uid types.UID, addr string) *v1.Machine {
 	return &v1.Machine{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "n1", UID: uid}, Spec: v1.MachineSpec{MachineSettings: v1.MachineSettings{Address: addr}}}
 }
 
-// A read counts for a Machine whose status shows what the read found: a cached Machine that
-// still shows an older read does not take the newer read's time.
+// A read only counts if the Machine's status shows the same result. A cached Machine that still
+// shows an older read must not get the time of the newer one.
 func TestObservationsMatchTheStatus(t *testing.T) {
 	m := observedMachine("a", "10.0.0.1")
 	var o Observations
@@ -191,7 +191,8 @@ func TestObservationsMatchTheStatus(t *testing.T) {
 	}
 }
 
-// A node read without materials is unjoined until a read finds them; one not read yet is not.
+// A node without materials is unjoined until a later read finds some. A node that has not been read
+// is not unjoined.
 func TestObservationsUnjoined(t *testing.T) {
 	m := observedMachine("a", "10.0.0.1")
 	var o Observations
@@ -208,9 +209,9 @@ func TestObservationsUnjoined(t *testing.T) {
 	}
 }
 
-// A read of a Machine counts for that Machine alone: neither a Machine created again under its
-// name, though its node runs the same config and image, nor the Machine moved to another address
-// takes its time or its unjoined.
+// An observation belongs to one Machine at one address. It must not carry over to a new Machine of
+// the same name, or to the same Machine at another address, even if the node's config and image
+// match.
 func TestObservationsOfAnotherIncarnation(t *testing.T) {
 	m := observedMachine("a", "10.0.0.1")
 	var o Observations
@@ -225,8 +226,8 @@ func TestObservationsOfAnotherIncarnation(t *testing.T) {
 	}
 }
 
-// The Machine reconciler forgets the read of a Machine once the Machine is gone, so Machines
-// created and deleted again and again leave no reads behind.
+// When a Machine is gone, its read is forgotten. Otherwise Machines that are created and deleted
+// repeatedly would leak memory.
 func TestObservationsOfDeletedMachinesGo(t *testing.T) {
 	s := runtime.NewScheme()
 	if err := v1.AddToScheme(s); err != nil {

@@ -9,29 +9,27 @@ import (
 
 // Reasons of a Cluster's Released condition.
 const (
-	// ReasonReleased: the controller let go of the paused Cluster: it reads no node of it, and
-	// deleting its Machines removes no node.
+	// ReasonReleased: the controller has let go of the paused Cluster. It does not read its nodes,
+	// and deleting its Machines does not remove their nodes.
 	ReasonReleased = "Released"
-	// ReasonReleasing: the controller lets go of the Cluster, and some of its Machines still hold
-	// the remove finalizer.
+	// ReasonReleasing: the controller is letting go of the Cluster, but some of its Machines still
+	// have the remove finalizer.
 	ReasonReleasing = "Releasing"
-	// ReasonNotPaused: the release annotation is on a Cluster that is not paused; the controller
-	// runs the cluster as before.
+	// ReasonNotPaused: the Cluster has the release annotation but is not paused, so the annotation
+	// has no effect.
 	ReasonNotPaused = "NotPaused"
 )
 
-// releaseAsked reports whether the Cluster carries the release annotation, set to "true".
+// releaseAsked reports whether the Cluster has the release annotation with the value "true".
 func releaseAsked(c *v1.Cluster) bool { return c.Annotations[v1.AnnotationRelease] == "true" }
 
-// released reports whether the controller lets go of the Cluster: it is paused and asks for it.
-// The annotation on a Cluster that is not paused does nothing, so a stray annotation cannot let
-// go of a running cluster.
+// released reports whether the Cluster is released: it is paused and has the release annotation.
+// Requiring both means that a stray annotation cannot release a cluster that is in use.
 func released(c *v1.Cluster) bool { return c.Spec.Paused && releaseAsked(c) }
 
-// releaseStatus is the Cluster's Released condition, nil without the annotation, and whether the
-// reconcile stops there: a released Cluster is neither pinned nor built, its store is not synced
-// and no run is decided. holding are the Machines of the cluster that still hold the remove
-// finalizer.
+// releaseStatus returns the Cluster's Released condition, or nil without the annotation. The
+// bool tells the reconcile to stop there, because a released Cluster is not pinned, built, synced or
+// run. holding lists the cluster's Machines that still have the remove finalizer.
 func releaseStatus(c *v1.Cluster, holding []string) (*metav1.Condition, bool) {
 	switch {
 	case !releaseAsked(c):

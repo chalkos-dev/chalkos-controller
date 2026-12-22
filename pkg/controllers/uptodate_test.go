@@ -25,7 +25,7 @@ func TestUpToDate(t *testing.T) {
 		if c := upToDate(m); c.Type != v1.ConditionUpToDate || c.Status != tc.status || c.Reason != tc.reason {
 			t.Errorf("%s: UpToDate = %+v", name, c)
 		}
-		// A node the controller does not reach runs what it last read, or something else.
+		// If the node cannot be reached, it is unknown whether it still runs what was last read.
 		meta.SetStatusCondition(&m.Status.Conditions, metav1.Condition{Type: v1.ConditionReady, Status: metav1.ConditionFalse, Reason: ReasonUnreachable})
 		if c := upToDate(m); c.Status != metav1.ConditionUnknown || c.Reason != ReasonNotObserved {
 			t.Errorf("%s, unreachable: UpToDate = %+v", name, c)
@@ -33,8 +33,8 @@ func TestUpToDate(t *testing.T) {
 	}
 }
 
-// A node that runs another image than its pool's is not up to date, whatever its config; an
-// image not known yet leaves the config to decide.
+// A node that does not run its pool's image is not up to date, even if its config is. If the pool's
+// image is unknown, only the config counts.
 func TestUpToDateComparesImages(t *testing.T) {
 	m := &v1.Machine{Status: v1.MachineStatus{
 		OS:     &v1.MachineOS{RootHash: strings.Repeat("ab", 32), DesiredRootHash: strings.Repeat("cd", 32)},
@@ -54,8 +54,8 @@ func TestUpToDateComparesImages(t *testing.T) {
 	}
 }
 
-// TestDesiredKnown leaves UpToDate to the Cluster reconciler while it says why the desired
-// version is unknown.
+// TestDesiredKnown: while the desired version is unknown, the reason from the Cluster reconciler
+// must not be replaced by a comparison.
 func TestDesiredKnown(t *testing.T) {
 	m := &v1.Machine{Status: v1.MachineStatus{Config: &v1.MachineConfigVersions{Desired: "d1"}}}
 	if desiredKnown(m) {
@@ -71,8 +71,7 @@ func TestDesiredKnown(t *testing.T) {
 	}
 }
 
-// short keeps 12 hex characters of a version, a root hash or a digest, after a digest's
-// algorithm.
+// short keeps 12 hex characters of a version, root hash or digest, and the algorithm of a digest.
 func TestShort(t *testing.T) {
 	hex := strings.Repeat("0123456789ab", 6)
 	for in, want := range map[string]string{

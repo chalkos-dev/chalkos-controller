@@ -37,10 +37,11 @@ func tiers(objs []api.ProvisionObject) [][]api.ProvisionObject {
 	return out
 }
 
-// remove deletes the objects tier by tier: a tier's objects are deleted once every object of the
-// tiers before it is gone. It returns the objects not gone yet. A held object stays, and so does
-// everything after it; so does an object that is not the Provision's, which the loop reports as a
-// conflict.
+// remove deletes the objects tier by tier. It only starts a tier once every object of the earlier
+// tiers is gone. It returns the objects that are not gone yet.
+//
+// A held object stays, and so does everything after it. The same applies to an object that belongs
+// to someone else, which is also reported as a conflict.
 func (l *Loop) remove(ctx context.Context, p *api.Provision, objs []api.ProvisionObject, res *Result) ([]api.ProvisionObject, error) {
 	ts := tiers(objs)
 	for i, tier := range ts {
@@ -58,9 +59,9 @@ func (l *Loop) remove(ctx context.Context, p *api.Provision, objs []api.Provisio
 			}
 			left = true
 			if d.action == conflict {
-				// The object is not the Provision's, yet it may stand where the entry's stood, such
-				// as someone's own Machine of the name that uses the VM the next tier holds. The loop
-				// leaves it alone and removes nothing after it.
+				// Someone else's object may depend on what the next tier removes. For example,
+				// their Machine of the same name may use the VM. Stop here and remove nothing
+				// further.
 				res.Conflicts = append(res.Conflicts, fmt.Sprintf("%s %s (%s; removal waits until someone deletes it)", o.Kind, o.Name, d.reason))
 				continue
 			}
@@ -84,10 +85,10 @@ func (l *Loop) remove(ctx context.Context, p *api.Provision, objs []api.Provisio
 	return nil, nil
 }
 
-// get reads the entry's object through the version the entry records, or, once the API server no
-// longer serves that version, through one it serves. A client that read through the version
-// before it was retired still maps the kind to it, and gets NotFound rather than no match: the
-// object is gone only if fresh discovery still lists the kind under the version.
+// get reads the entry's object through its recorded API version, or through a served one if that
+// version has been retired. A client that cached the retired version gets NotFound for an object
+// that still exists, so NotFound only counts if fresh discovery still lists the kind under that
+// version.
 func (l *Loop) get(ctx context.Context, p *api.Provision, o api.ProvisionObject) (*unstructured.Unstructured, error) {
 	live := &unstructured.Unstructured{}
 	live.SetAPIVersion(o.APIVersion)
@@ -100,11 +101,11 @@ func (l *Loop) get(ctx context.Context, p *api.Provision, o api.ProvisionObject)
 	gk, recorded := gkOf(o), live.GroupVersionKind().Version
 	version, derr := l.servedVersion(gk, recorded)
 	if meta.IsNoMatchError(derr) {
-		// No version serves the kind: a NotFound read stands.
+		// No served version has this kind, so the NotFound is correct.
 		return nil, errors.Join(err, derr)
 	} else if derr != nil {
-		// Discovery failed, so the object may exist through another version: the error must not
-		// read as NotFound.
+		// Discovery failed, so the object may exist in another version. The error must not look
+		// like a NotFound.
 		return nil, fmt.Errorf("%v; discovery: %w", err, derr)
 	}
 	if version == recorded {
@@ -117,8 +118,8 @@ func (l *Loop) get(ctx context.Context, p *api.Provision, o api.ProvisionObject)
 	return live, l.Reader.Get(ctx, key, live)
 }
 
-// servedVersion is the version of the group the API server serves the kind under, by fresh
-// discovery: recorded if it still does, else the group's preferred version, else any other.
+// servedVersion returns a version of the group in which the API server serves the kind now, from
+// fresh discovery. It prefers recorded, then the group's preferred version, then any other.
 func (l *Loop) servedVersion(gk schema.GroupKind, recorded string) (string, error) {
 	groups, err := l.Discovery.ServerGroups()
 	if err != nil {

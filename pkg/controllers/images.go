@@ -20,32 +20,35 @@ import (
 	"github.com/chalkos-dev/chalkos/pkg/ociimage"
 )
 
-// AnnotationResolveImages on a Cluster asks the controller to resolve the references of its
-// images again and pin the digests they name now. The controller removes it once it has.
+// AnnotationResolveImages on a Cluster asks the controller to resolve its image references again
+// and pin their current digests. The controller removes the annotation when it is done.
 const AnnotationResolveImages = "fleet.chalkos.dev/resolve-images"
 
-// The condition of a Cluster's pinned images and its reasons.
+// The condition of a Cluster's pinned images, and its reasons.
 const (
-	// ConditionImagesPinned is whether each image of the Cluster is pinned to the digest its
-	// reference names.
+	// ConditionImagesPinned tells whether each image of the Cluster is pinned to the digest of its
+	// reference.
 	ConditionImagesPinned = "ImagesPinned"
-	// ReasonPinned: each image is pinned, and each tag names the digest pinned.
+	// ReasonPinned: all images are pinned, and no tag has moved since.
 	ReasonPinned = "Pinned"
-	// ReasonTagMoved: a tag names another digest than the one pinned, which the nodes keep.
+	// ReasonTagMoved: a tag now has another digest than the pinned one. The nodes stay on the
+	// pinned one.
 	ReasonTagMoved = "TagMoved"
-	// ReasonImagesNotPinned: an image of the cluster is pinned to no digest yet, so the controller
-	// starts no run of it.
+	// ReasonImagesNotPinned: an image of the cluster is not pinned to a digest yet, so the
+	// controller starts no runs.
 	ReasonImagesNotPinned = "ImagesNotPinned"
 )
 
-// tagTimeout bounds the read of the digest a tag names.
+// tagTimeout limits how long resolving a tag to its digest may take.
 const tagTimeout = 30 * time.Second
 
-// pinImages pins each image of c's spec in c's status.images and returns the ImagesPinned
-// condition. A reference by digest pins that digest. A tag pins the digest it names when the
-// controller first reads it, again when the spec gives another reference, and when resolve is
-// set; a tag that names another digest later is reported, and the pin stays. A registry that
-// does not answer keeps the pin as it was.
+// pinImages pins each image in c's spec to a digest in c's status.images and returns the
+// ImagesPinned condition.
+//
+// A reference by digest is pinned to that digest. A tag is pinned to its current digest when the
+// controller first sees it, when the reference in the spec changes, and when resolve is set. If the
+// tag moves later, this is reported but the pin does not change. The pin is also kept if the
+// registry does not answer.
 func pinImages(ctx context.Context, c *v1.Cluster, resolve bool, now time.Time, digestOf func(ref string) (string, error)) metav1.Condition {
 	pins := map[string]v1.ResolvedImage{}
 	var moved, unread []string
@@ -86,12 +89,12 @@ func pinImages(ctx context.Context, c *v1.Cluster, resolve bool, now time.Time, 
 	return cond
 }
 
-// digestOf is the digest of the image manifest ref names: the one a reference by digest gives,
-// else the one the tag names, read as Cluster.Artifact reads an image: through the Mirror and
-// Registry documents of the first node by name of objs that runs ref, or from ref's registry alone,
-// over HTTPS unless a Registry allows plain HTTP, when none does or the objects do not build.
-// objs.Cluster names its images by the references of its spec. It reads the manifest and the small
-// contract layer: the sources of a read have no HEAD of their own.
+// digestOf returns the digest of the image that ref names. For a reference by digest that is the
+// digest itself; for a tag it asks the registry.
+//
+// Like Cluster.Artifact, it reads through the Mirror and Registry documents of the first node that
+// runs the image. If no node does, or the objects do not build, it asks ref's registry directly
+// over HTTPS. objs.Cluster must name its images as its spec does.
 func digestOf(ctx context.Context, sr client.Reader, objs kube.Objects, ref string) (string, error) {
 	r, err := ociimage.ParseReference(ref)
 	if err != nil {
@@ -100,8 +103,8 @@ func digestOf(ctx context.Context, sr client.Reader, objs kube.Objects, ref stri
 	if d, ok := r.(name.Digest); ok {
 		return d.DigestStr(), nil
 	}
-	// One attempt, bounded: the Cluster reconciler tries again after its Retry, and a registry that
-	// does not answer holds no worker meanwhile.
+	// Try only once and with a timeout, so that a registry that does not answer does not block a
+	// worker. The Cluster reconciler tries again after its Retry interval.
 	ctx, cancel := context.WithTimeout(ctx, tagTimeout)
 	defer cancel()
 	var a *ociimage.Artifact
@@ -124,8 +127,8 @@ func digestOf(ctx context.Context, sr client.Reader, objs kube.Objects, ref stri
 	return a.Reference[strings.LastIndex(a.Reference, "@")+1:], nil
 }
 
-// pinned has the Cluster of objs name each image by the digest its status.images pins, while the
-// pin is of the reference its spec gives, and returns the names of the images pinned to none.
+// pinned replaces the image references in objs.Cluster with the digests from its status.images. It
+// returns the names of the images that have no pin for the reference in the spec.
 func pinned(objs *kube.Objects) []string {
 	c := &objs.Cluster
 	var unpinned []string

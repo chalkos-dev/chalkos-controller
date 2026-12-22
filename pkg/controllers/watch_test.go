@@ -11,8 +11,8 @@ import (
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
 )
 
-// An Endpoint object maps to the Cluster its clusterRef names, so a load balancer's address
-// reaches the cluster's nodes without waiting for a resync.
+// An Endpoint maps to the Cluster in its clusterRef, so a load balancer's address reaches the
+// cluster's nodes without waiting for a resync.
 func TestClusterOfAnEndpoint(t *testing.T) {
 	e := &v1.Endpoint{ObjectMeta: metav1.ObjectMeta{Name: "c-api", Namespace: "ns"},
 		Spec: v1.EndpointSpec{ClusterRef: v1.LocalRef{Name: "c"}, Name: "api"}}

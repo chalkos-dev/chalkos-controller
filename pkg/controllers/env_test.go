@@ -18,8 +18,8 @@ import (
 	secretsourcekube "github.com/chalkos-dev/chalkos/pkg/sdk/secretsource/kube"
 )
 
-// The rotation store saves over a change outside the rotation's part of the store, as a client
-// lifetime the Cluster reconciler or chalkctl raised, and refuses one inside it.
+// The rotation store can save after a change outside the rotation's part, such as a client lifetime
+// raised by the Cluster reconciler or chalkctl. It refuses to save after a change inside that part.
 func TestRotationStoreKeepsItsPart(t *testing.T) {
 	s := secretstest.Cluster(t, "c", time.Now())
 	data, err := s.Encode()
