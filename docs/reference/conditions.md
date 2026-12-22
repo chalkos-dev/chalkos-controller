@@ -66,6 +66,7 @@ It is `True` while a run changes the cluster's nodes, or is being stopped, and `
 | `RolledBack` | `False` | The last delivery ended with its trial rolled back. The controller tries again once the desired config changes. |
 | `TrialWait` | `False` | An unfinished run of an earlier target left a config trial open. The controller starts a new run once the trial's deadline passed and the node rolled back. |
 | `ForeignRun` | `False` | `status.run` holds an unfinished run of another executor. |
+| `NotResumable` | `False` | `status.run` holds an unfinished run of a [controller up to v0.8.0](../concepts/runs.md#runs-of-an-older-controller), which the controller does not resume. |
 | `LeaseHeld` | `False` | Another executor holds the cluster's [Lease](../concepts/lease.md). |
 | `ImagesNotPinned` | `False` | An image of the Cluster is not [pinned](../concepts/pinned-images.md) to a digest yet. |
 | `DesiredUnknown` | `False`, or `True` with `Running` | The desired image or config of a node is not known; the controller neither starts nor stops a run. |

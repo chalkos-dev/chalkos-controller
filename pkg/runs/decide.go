@@ -173,7 +173,10 @@ const (
 	ReasonRetryWait   = "RetryWait"
 	ReasonRolledBack  = "RolledBack"
 	ReasonForeignRun  = "ForeignRun"
-	ReasonTrialWait   = "TrialWait"
+	// ReasonNotResumable is an unfinished run of the controller whose record names no orchestration
+	// policy, as an older controller saved it.
+	ReasonNotResumable = "NotResumable"
+	ReasonTrialWait    = "TrialWait"
 	// ReasonDegraded is a run that waits for its cluster's health, which is not OK.
 	ReasonDegraded = "Degraded"
 	// ReasonOperationQueued is a cluster whose run waits for an Operation.
@@ -206,6 +209,8 @@ type Decision struct {
 //   - The controller's own unfinished run of the cluster's target is resumed, a failed, paused or
 //     fenced one once RetryAfter passed since it ended. It is taken as done instead once its nodes
 //     run what they should, as after the operator changed them with chalkctl.
+//   - One of the cluster's target whose record names no orchestration policy, which the engine does
+//     not resume, waits until the operator marks it abandoned.
 //   - Its unfinished run of another target is not resumed, but a new run waits for the trials it
 //     left open to end, as the nodes roll them back by themselves.
 //   - A delivery whose trial rolled back is not tried again until the target changes, and a run
@@ -296,6 +301,9 @@ func decide(s State) Decision {
 				return Decision{Action: Nothing, Reason: ReasonUpToDate,
 					Message: fmt.Sprintf("run %s is unfinished (%s), but every node the controller reaches runs its desired image and config, so the controller takes it as done%s", l.ID, l.State, note)}
 			}
+			if l.Policies == nil {
+				return Decision{Action: Nothing, Reason: ReasonNotResumable, Message: notResumable(l)}
+			}
 			if l.State == engine.Failed || l.State == engine.Paused || l.State == engine.FencedOut {
 				if wait := l.Updated.Add(s.RetryAfter).Sub(s.Now); wait > 0 {
 					return retryWait(l, s.Now, wait)
@@ -352,6 +360,24 @@ func due(s State) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// notResumable says why the controller does not resume the run l and what to do about it.
+func notResumable(l *engine.Record) string {
+	var held []string
+	for _, stage := range l.Plan {
+		for name, n := range stage.Nodes {
+			if n != nil && (n.Held || n.State == engine.Holding) && !slices.Contains(held, name) {
+				held = append(held, name)
+			}
+		}
+	}
+	first := ""
+	if len(held) > 0 {
+		slices.Sort(held)
+		first = fmt.Sprintf("it may still hold %s, which to release first; ", strs.And(held))
+	}
+	return fmt.Sprintf("run %s is unfinished (%s) and cannot be resumed, as an older controller recorded it without its orchestration policy; %sthe controller starts no run until it is marked abandoned", l.ID, l.State, first)
 }
 
 // retryWait waits before the failed, paused or fenced run l is resumed, at now+wait; a run paused

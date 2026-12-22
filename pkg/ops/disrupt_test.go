@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/chalkos-dev/chalkos/pkg/fleet"
@@ -80,6 +81,16 @@ func TestDisruptionStore(t *testing.T) {
 	}
 	if got, _, _ := cluster.Load(t.Context()); got.Fence.Generation != 9 || got.ID != "lab-up" {
 		t.Errorf("the cluster's record went back to %+v", got)
+	}
+}
+
+// A record an older controller saved in the Operation's status reads with its token.
+func TestDisruptionStoreReadsAnOlderRecord(t *testing.T) {
+	op := &memOp{d: v1.OperationDisruption{Version: 2, Record: &apiextensionsv1.JSON{Raw: []byte(
+		`{"apiVersion": "engine.chalkos.dev/v1alpha1", "cluster": "lab", "fence": {"cluster": "lab", "generation": 7}}`)}}}
+	rec, version, err := (&ops.DisruptionStore{Op: op, Cluster: &engine.MemoryStore{}}).Load(t.Context())
+	if err != nil || version != "2" || rec.Fence.Generation != 7 {
+		t.Errorf("Load = %+v %q %v", rec, version, err)
 	}
 }
 
