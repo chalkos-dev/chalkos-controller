@@ -349,8 +349,7 @@ func TestInstallFromAnIndex(t *testing.T) {
 }
 
 // TestInstallWithoutTheArchitecture installs nothing on a Machine whose architecture the index lacks.
-// If it is the first Machine by name, the image is not pinned and the Cluster says so. Otherwise the
-// Machine does.
+// The image is not pinned, and both the Cluster and the Machine say why.
 func TestInstallWithoutTheArchitecture(t *testing.T) {
 	ns := namespace(t)
 	secrets := nodetest.Secrets(t, "c")
@@ -371,8 +370,6 @@ func TestInstallWithoutTheArchitecture(t *testing.T) {
 		}
 		return nil
 	})
-	// With n0, which the index covers, the image is pinned.
-	update(t, ns, "p", &v1.MachinePool{}, func(p *v1.MachinePool) { p.Spec.Machines["n0"] = v1.MachineSettings{} })
 	eventually(t, func() error {
 		return machine(t, ns, "n1", func(m *v1.Machine) error {
 			if err := condition(m.Status.Conditions, v1.ConditionInstalled, metav1.ConditionFalse, node.ReasonImageUnreadable); err != nil {

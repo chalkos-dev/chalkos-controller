@@ -97,6 +97,10 @@ func pinImages(ctx context.Context, c *v1.Cluster, resolve bool, now time.Time, 
 // Like Cluster.Artifact, it reads through the Mirror and Registry documents of the first node that
 // runs the image. If no node does, or the objects do not build, it asks ref's registry directly
 // over HTTPS. objs.Cluster must name its images as its spec does.
+//
+// If a tag names an index, the index must have an image for each architecture of the nodes that run
+// it. Otherwise the error names the missing one. A pin without it would leave the desired image of
+// some nodes unknown, and the controller starts no run of a cluster with such a node.
 func digestOf(ctx context.Context, sr client.Reader, objs kube.Objects, ref string) (string, error) {
 	r, err := ociimage.ParseReference(ref)
 	if err != nil {
@@ -112,7 +116,7 @@ func digestOf(ctx context.Context, sr client.Reader, objs kube.Objects, ref stri
 	var a *ociimage.Artifact
 	fc, buildErr := objs.Build(ctx, fleet.Options{Registry: registryReader(ctx, sr, &objs.Cluster)})
 	if buildErr == nil {
-		a, err = fc.Artifact(ref)
+		a, err = artifactFor(fc, ref)
 	} else {
 		var sources []ociimage.Source
 		sources, err = ociimage.RegistrySources(ref, config.Registries{}, ociimage.Reader{Keychain: authn.DefaultKeychain})
@@ -128,6 +132,28 @@ func digestOf(ctx context.Context, sr client.Reader, objs kube.Objects, ref stri
 	}
 	pin := cmp.Or(a.Index, a.Reference)
 	return pin[strings.LastIndex(pin, "@")+1:], nil
+}
+
+// artifactFor reads the image that ref names for each architecture of the nodes that run it, and
+// returns one of them. If no node runs it, it is read once.
+func artifactFor(fc *fleet.Cluster, ref string) (*ociimage.Artifact, error) {
+	architectures := map[string]bool{}
+	for _, n := range fc.NodeNames() {
+		if fc.Spec.Images[fc.Pool(n).Spec.ImageName].Source.OCI == ref {
+			architectures[fc.Architecture(n)] = true
+		}
+	}
+	if len(architectures) == 0 {
+		return fc.Artifact(ref)
+	}
+	var a *ociimage.Artifact
+	for _, architecture := range slices.Sorted(maps.Keys(architectures)) {
+		var err error
+		if a, err = fc.ArtifactFor(ref, architecture); err != nil {
+			return nil, err
+		}
+	}
+	return a, nil
 }
 
 // pinned replaces the image references in objs.Cluster with the digests from its status.images. It

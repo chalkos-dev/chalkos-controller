@@ -708,8 +708,10 @@ func (r *ClusterReconciler) clusterStatus(ctx context.Context, before, c *v1.Clu
 	if err := patchStatus(ctx, r.Client, c, client.MergeFrom(before), before.Status, c.Status); err != nil {
 		return err
 	}
-	// Keep the annotation if an image could not be read, so that the next reconcile tries again.
-	if _, resolve := c.Annotations[AnnotationResolveImages]; resolve && images.Reason != ReasonImagesUnread {
+	// Keep the annotation if an image could not be read, so that the next reconcile tries again. The
+	// patch updates c, which may now have an annotation that was added during this reconcile. Only
+	// before shows whether this reconcile has resolved the images.
+	if _, resolve := before.Annotations[AnnotationResolveImages]; resolve && images.Reason != ReasonImagesUnread {
 		return r.resolved(ctx, c)
 	}
 	return nil

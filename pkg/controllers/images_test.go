@@ -102,3 +102,46 @@ func TestATagThatNamesAnIndex(t *testing.T) {
 		})
 	})
 }
+
+// A Cluster keeps its pin if the tag now names an index without the architecture of one of its
+// Machines, also when the images are resolved again. The controller could not tell the desired image
+// of that Machine, and would start no run of the Cluster.
+func TestAnIndexWithoutAnArchitectureIsNotPinned(t *testing.T) {
+	ns := namespace(t)
+	tag := ocitest.Registry(t) + "/lab/test-metal:v1"
+	first, _ := nodetest.PushIndex(t, tag, map[string]string{"x86-64": strings.Repeat("12", 32), "arm64": strings.Repeat("34", 32)})
+	installCluster(t, ns, tag, nodetest.Secrets(t, "c"), v1.MachineSettings{}, true)
+	eventually(t, pinnedTo(t, ns, tag, digestOf(first), controllers.ReasonPinned, strings.Repeat("12", 32)))
+	update(t, ns, "p", &v1.MachinePool{}, func(p *v1.MachinePool) {
+		p.Spec.Machines["n2"] = v1.MachineSettings{Architecture: "arm64"}
+	})
+
+	nodetest.PushIndex(t, tag, map[string]string{"x86-64": strings.Repeat("56", 32)})
+	update(t, ns, "c", &v1.Cluster{}, func(c *v1.Cluster) {
+		c.Annotations = map[string]string{controllers.AnnotationResolveImages: "now"}
+	})
+	eventually(t, func() error {
+		var c v1.Cluster
+		if err := get(t, ns, "c", &c); err != nil {
+			return err
+		}
+		if err := condition(c.Status.Conditions, controllers.ConditionImagesPinned, metav1.ConditionFalse, controllers.ReasonImagesUnread); err != nil {
+			return err
+		}
+		if cond := meta.FindStatusCondition(c.Status.Conditions, controllers.ConditionImagesPinned); !strings.Contains(cond.Message, "arm64") {
+			return fmt.Errorf("ImagesPinned = %q, want the missing architecture", cond.Message)
+		}
+		if pin := c.Status.Images["img"]; pin.Digest != digestOf(first) {
+			return fmt.Errorf("pin %+v, want %s", pin, digestOf(first))
+		}
+		if _, ok := c.Annotations[controllers.AnnotationResolveImages]; !ok {
+			return fmt.Errorf("the annotation %s was removed", controllers.AnnotationResolveImages)
+		}
+		return machine(t, ns, "n2", func(m *v1.Machine) error {
+			if m.Status.OS == nil || m.Status.OS.DesiredRootHash != strings.Repeat("34", 32) {
+				return fmt.Errorf("os %+v, want the desired root hash of the pinned index", m.Status.OS)
+			}
+			return nil
+		})
+	})
+}
