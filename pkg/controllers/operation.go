@@ -464,7 +464,7 @@ func guardChanges(before, after *v1.OperationRotation) (waiting, overdue, passed
 type OperationReconciler struct {
 	Client client.Client
 	// SecretReader is the manager's API reader, which bypasses the cache. It reads the cluster's
-	// store.
+	// store, and an Operation before the reconciler decides about it.
 	SecretReader client.Reader
 	Recorder     events.EventRecorder
 	Ops          *runs.Manager[ops.Job]
@@ -523,15 +523,24 @@ func (r *OperationReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	if err := r.Client.Get(ctx, req.NamespacedName, &op); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	now := time.Now()
-	s := ops.State{Op: ops.OpOf(&op), Now: now, RetryAfter: r.RetryAfter}
-	if gone, after := ops.Expired(s.Op, r.History, now); gone {
-		return ctrl.Result{}, client.IgnoreNotFound(r.Client.Delete(ctx, &op, client.Preconditions{UID: &op.UID}))
-	} else if s.Op.Ended() && (op.Spec.Run == nil || op.Status.Phase != v1.OperationSucceeded || len(op.Status.Materials) == 0) {
-		// Continue only for a succeeded run Operation with recorded versions. Its Stale condition
-		// still follows the store, and it may need a refresh.
-		return ctrl.Result{RequeueAfter: after}, nil
+	if result, done, err := r.settled(ctx, &op); done {
+		return result, err
 	}
+	// The cache may not have the end of a job that just ended, and the Operation would be started
+	// again. A job writes its end before it stops being active, so if none is active, a read past
+	// the cache has it.
+	_, active := r.Ops.Active(req.NamespacedName)
+	if !active {
+		var current v1.Operation
+		if err := r.SecretReader.Get(ctx, req.NamespacedName, &current); err != nil {
+			return ctrl.Result{}, client.IgnoreNotFound(err)
+		}
+		op = current
+		if result, done, err := r.settled(ctx, &op); done {
+			return result, err
+		}
+	}
+	s := ops.State{Op: ops.OpOf(&op), Active: active, Now: time.Now(), RetryAfter: r.RetryAfter}
 	var c v1.Cluster
 	switch err := r.Client.Get(ctx, client.ObjectKey{Namespace: op.Namespace, Name: op.Spec.ClusterRef.Name}, &c); {
 	case apierrors.IsNotFound(err):
@@ -550,7 +559,6 @@ func (r *OperationReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 			s.Others = append(s.Others, ops.OpOf(o))
 		}
 	}
-	_, s.Active = r.Ops.Active(req.NamespacedName)
 	if s.Op.Ended() {
 		if result, err := r.stale(ctx, &op, &c, &s); err != nil || result.RequeueAfter > 0 {
 			return result, err
@@ -608,6 +616,19 @@ func (r *OperationReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	return result, r.decided(ctx, &op, d)
 }
 
+// settled reports whether nothing is left to decide about op, and returns the result of the
+// reconcile if so. It deletes an Operation that has expired. A succeeded run Operation with recorded
+// versions is not settled: its Stale condition follows the store, and it may need a refresh.
+func (r *OperationReconciler) settled(ctx context.Context, op *v1.Operation) (ctrl.Result, bool, error) {
+	o := ops.OpOf(op)
+	gone, after := ops.Expired(o, r.History, time.Now())
+	if gone {
+		return ctrl.Result{}, true, client.IgnoreNotFound(r.Client.Delete(ctx, op, client.Preconditions{UID: &op.UID}))
+	}
+	done := o.Ended() && (op.Spec.Run == nil || op.Status.Phase != v1.OperationSucceeded || len(op.Status.Materials) == 0)
+	return ctrl.Result{RequeueAfter: after}, done, nil
+}
+
 // stale updates the Stale condition of a succeeded run Operation, and s.Op.Stale, by comparing its
 // recorded versions with the store. When the store changes, so does the Cluster's status.trust,
 // which triggers a reconcile. If the store cannot be read, it is read again after Retry.
@@ -644,13 +665,15 @@ func (r *OperationReconciler) stale(ctx context.Context, op *v1.Operation, c *v1
 }
 
 // decided writes the decision to the Operation's status: the Stale condition and, if the Operation
-// has not ended, its phase and Progressing condition. The action End also ends the Operation.
+// has not ended, its phase and Progressing condition. The action End also ends the Operation. If the
+// phase has changed since op was read, the decision is outdated and changes neither. That change
+// triggers the next reconcile.
 func (r *OperationReconciler) decided(ctx context.Context, op *v1.Operation, d ops.Decision) error {
 	return client.IgnoreNotFound(setOperationStatus(ctx, r.Client, op, func(o *v1.Operation) {
 		if d.Stale != "" {
 			setStale(o, metav1.ConditionTrue, d.Stale, d.StaleMessage)
 		}
-		if ops.OpOf(o).Ended() || d.Phase == "" {
+		if ops.OpOf(o).Ended() || d.Phase == "" || o.Status.Phase != op.Status.Phase {
 			return
 		}
 		// A job that has started in the meantime writes Running itself.
