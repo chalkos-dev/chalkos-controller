@@ -1,17 +1,20 @@
 package controllers_test
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	"github.com/chalkos-dev/chalkos/pkg/clustersecrets"
 	v1 "github.com/chalkos-dev/chalkos/pkg/fleet/v1alpha1"
+	"github.com/chalkos-dev/chalkos/pkg/ociimage/ocitest"
 	"github.com/chalkos-dev/chalkos/pkg/pki"
 
 	"github.com/chalkos-dev/chalkos-controller/pkg/controllers"
@@ -324,4 +327,61 @@ func TestHoldForRemovalBindsTheMachine(t *testing.T) {
 		t.Fatalf("w4's finalizers %v: %v", m.Finalizers, err)
 	}
 	update(t, ns, "w4", &v1.Machine{}, func(m *v1.Machine) { controllerutil.RemoveFinalizer(m, held) })
+}
+
+// TestInstallFromAnIndex installs an arm64 Machine with the arm64 image of the index its tag names.
+func TestInstallFromAnIndex(t *testing.T) {
+	ns := namespace(t)
+	secrets := nodetest.Secrets(t, "c")
+	tag := ocitest.Registry(t) + "/lab/test-metal:v1"
+	_, images := nodetest.PushIndex(t, tag, map[string]string{"x86-64": strings.Repeat("12", 32), "arm64": otherRootHash})
+	maint, installs := nodetest.Maintenance(t, secrets)
+	installCluster(t, ns, tag, secrets, v1.MachineSettings{Address: maint.Addr, Architecture: "arm64"}, false)
+	eventually(t, func() error {
+		if len(installs.Headers()) == 0 {
+			return errors.New("nothing was installed")
+		}
+		return nil
+	})
+	if got := installs.Headers()[0].GetSource().GetOci().GetReference(); got != images["arm64"] {
+		t.Errorf("installed %s, want %s", got, images["arm64"])
+	}
+}
+
+// TestInstallWithoutTheArchitecture installs nothing on a Machine whose architecture the index lacks.
+// The image is not pinned, and both the Cluster and the Machine say why.
+func TestInstallWithoutTheArchitecture(t *testing.T) {
+	ns := namespace(t)
+	secrets := nodetest.Secrets(t, "c")
+	tag := ocitest.Registry(t) + "/lab/test-metal:v1"
+	nodetest.PushIndex(t, tag, map[string]string{"x86-64": otherRootHash})
+	maint, installs := nodetest.Maintenance(t, secrets)
+	installCluster(t, ns, tag, secrets, v1.MachineSettings{Address: maint.Addr, Architecture: "arm64"}, false)
+	eventually(t, func() error {
+		var c v1.Cluster
+		if err := get(t, ns, "c", &c); err != nil {
+			return err
+		}
+		if err := condition(c.Status.Conditions, controllers.ConditionImagesPinned, metav1.ConditionFalse, controllers.ReasonImagesUnread); err != nil {
+			return err
+		}
+		if cond := meta.FindStatusCondition(c.Status.Conditions, controllers.ConditionImagesPinned); !strings.Contains(cond.Message, "arm64") {
+			return fmt.Errorf("ImagesPinned = %q, want the missing architecture", cond.Message)
+		}
+		return nil
+	})
+	eventually(t, func() error {
+		return machine(t, ns, "n1", func(m *v1.Machine) error {
+			if err := condition(m.Status.Conditions, v1.ConditionInstalled, metav1.ConditionFalse, node.ReasonImageUnreadable); err != nil {
+				return err
+			}
+			if c := meta.FindStatusCondition(m.Status.Conditions, v1.ConditionInstalled); !strings.Contains(c.Message, "arm64") {
+				return fmt.Errorf("Installed = %q, want the missing architecture", c.Message)
+			}
+			return nil
+		})
+	})
+	if n := len(installs.Headers()); n != 0 {
+		t.Errorf("%d installs sent", n)
+	}
 }

@@ -24,8 +24,8 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          MachineConfig holds config documents that a Cluster, MachinePool or Machine names in its
-          configs.
+          MachineConfig holds config documents. A Cluster, MachinePool or Machine uses them by naming the
+          MachineConfig in its configs.
         properties:
           apiVersion:
             description: |-
@@ -49,14 +49,14 @@ spec:
             properties:
               documents:
                 description: |-
-                  Documents are config documents. Secret documents name their values as kubernetes://
-                  sources here; chalkctl also reads inline values and local sources. A MachineConfig
-                  needs one document at least: the API server refuses an omitted or empty list.
+                  Documents are config documents. In the API, Secret documents must name their values as
+                  kubernetes:// sources; chalkctl also reads inline values and local sources. At least one
+                  document is required: the API server refuses an omitted or empty list.
                 items:
                   description: |-
-                    ConfigDocument is a config document of a MachineConfig or of a pool's nodeTemplate. The CRD
-                    requires apiVersion, kind and metadata and keeps every other field as written: chalkctl reads
-                    the document, so the API server checks neither its metadata nor its other fields.
+                    ConfigDocument is a config document in a MachineConfig or in a pool's nodeTemplate. The CRD
+                    requires apiVersion, kind and metadata, and keeps every other field as written. The API server
+                    does not check the metadata or the other fields, because chalkctl reads the document.
                   properties:
                     apiVersion:
                       description: APIVersion is the document's API version.
