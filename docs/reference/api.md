@@ -8,11 +8,11 @@
 
 ## fleet.chalkos.dev/v1alpha1
 
-Package v1alpha1 holds the fleet.chalkos.dev/v1alpha1 kinds the chalkos controller serves:
-Cluster, MachinePool, Machine, MachineConfig, Operation and Endpoint. Their specs carry the
-fields of the cluster documents chalkctl reads, with the same names, plus the fields only the
-controller reads. Where chalkctl takes a file path, the controller takes a MachineConfig.
-Package github.com/chalkos-dev/chalkos/pkg/fleet/kube builds one cluster from these objects.
+Package v1alpha1 contains the fleet.chalkos.dev/v1alpha1 kinds that the chalkos controller
+serves: Cluster, MachinePool, Machine, MachineConfig, Operation and Endpoint. Their specs have
+the same fields as the cluster documents chalkctl reads, plus fields only the controller reads.
+Where chalkctl takes a file path, the controller takes a MachineConfig. Package
+github.com/chalkos-dev/chalkos/pkg/fleet/kube builds a cluster from these objects.
 
 
 ### Resource Types
@@ -27,13 +27,29 @@ Package github.com/chalkos-dev/chalkos/pkg/fleet/kube builds one cluster from th
 
 
 
+#### Architecture
+
+_Underlying type:_ _string_
+
+Architecture is the architecture of a machine and its images.
+
+_Validation:_
+- Enum: [x86-64 arm64]
+
+_Appears in:_
+- [MachinePoolSpec](#machinepoolspec)
+- [MachineSettings](#machinesettings)
+- [MachineSpec](#machinespec)
+
+
+
 #### BootstrapClient
 
 
 
-BootstrapClient is a client certificate of a Bootstrap CA, with its key, that installs the
-cluster's machines in maintenance mode when their image carries that CA: exactly one of a
-kubernetes.io/tls Secret, which the controller reads, and a file, which chalkctl reads.
+BootstrapClient is a client certificate of a Bootstrap CA, with its key. It is used to install
+the cluster's machines in maintenance mode when their image carries that CA. Exactly one field is
+set: a kubernetes.io/tls Secret, which the controller reads, or a file, which chalkctl reads.
 
 
 
@@ -42,15 +58,15 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `file` _[BootstrapClientFile](#bootstrapclientfile)_ | File is a PEM file of the certificate and its key, relative to the file that declares the<br />Cluster, as chalkbuild bootstrap-ca client writes it. chalkctl reads it; the API server<br />refuses it. |  | Optional: \{\} <br /> |
-| `secretRef` _[LocalRef](#localref)_ | SecretRef names a kubernetes.io/tls Secret of the namespace that holds the certificate and<br />its key. |  | Optional: \{\} <br /> |
+| `file` _[BootstrapClientFile](#bootstrapclientfile)_ | File is a PEM file with the certificate and its key, as chalkbuild bootstrap-ca client writes<br />it. Its path is relative to the file that declares the Cluster. Only chalkctl reads it, and<br />the API server refuses it. |  | Optional: \{\} <br /> |
+| `secretRef` _[LocalRef](#localref)_ | SecretRef names a kubernetes.io/tls Secret in the namespace with the certificate and its key. |  | Optional: \{\} <br /> |
 
 
 #### BootstrapClientFile
 
 
 
-BootstrapClientFile is a file of a bootstrap client.
+BootstrapClientFile is a bootstrap client's file.
 
 
 
@@ -66,7 +82,7 @@ _Appears in:_
 
 
 
-CAExpiry is when a CA that issues now expires.
+CAExpiry is when a CA that currently issues expires.
 
 
 
@@ -75,18 +91,19 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `target` _string_ | Target is the rotation target that replaces the CA, as prod/ca. |  |  |
+| `target` _string_ | Target is the rotation target that replaces the CA, such as prod/ca. |  |  |
 | `notAfter` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ |  |  |  |
-| `renewAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | RenewAt is from when its rotation is due, two thirds into its lifetime. |  |  |
+| `renewAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | RenewAt is when its rotation becomes due, after two thirds of its lifetime. |  |  |
 
 
 #### Cluster
 
 
 
-Cluster is a cluster: the flavor its images carry, the images, the config its nodes get, where
-its secrets are and its defaults for runs. Its nodes are the Machines of the MachinePools that
-name it. A namespace holds any number of Clusters, each managed on its own.
+Cluster is a chalkos cluster. It defines the flavor its images carry, the images, the config its
+nodes get, where its secrets are, and its defaults for runs. Its nodes are the Machines of the
+MachinePools that name it. A namespace can hold any number of Clusters, and each is managed
+separately.
 
 
 
@@ -115,9 +132,9 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `name` _string_ | Name is the Machine's name. |  |  |
-| `pool` _string_ | Pool is the Machine's pool. |  | Optional: \{\} <br /> |
-| `provision` _string_ | Provision is the Provision that made the member's Machine, if one did. |  | Optional: \{\} <br /> |
-| `address` _string_ | Address is where the node's chalkd answers. |  | Optional: \{\} <br /> |
+| `pool` _string_ | Pool is the pool the Machine belongs to. |  | Optional: \{\} <br /> |
+| `provision` _string_ | Provision is the Provision that created the member's Machine, if there is one. |  | Optional: \{\} <br /> |
+| `address` _string_ | Address is where the node's chalkd can be reached. |  | Optional: \{\} <br /> |
 | `role` _string_ | Role is the node's role in the cluster's flavor, such as coordinator. |  | Optional: \{\} <br /> |
 | `state` _string_ | State is the member's state, such as Ready or Joining. |  | Optional: \{\} <br /> |
 
@@ -126,11 +143,11 @@ _Appears in:_
 
 
 
-ClusterRun is the record of the cluster's last run: a summary for kubectl and the engine's own
-record, which a run resumes from. The controller writes it, and so may any other executor that
-runs under the cluster's Lease; chalkctl does not take the Lease yet. Neither holds a Secret
-value: the writer redacts the values of the cluster's Secret documents from every line before it
-saves them.
+ClusterRun is the record of the cluster's last run. It contains a summary for kubectl and the
+engine's own record, from which a run can resume. The controller writes it. Any other executor
+that holds the cluster's Lease may write it too, but chalkctl does not take the Lease yet. It
+contains no Secret values: before saving, the writer redacts the values of the cluster's Secret
+documents from every line.
 
 
 
@@ -139,19 +156,19 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `id` _string_ | ID names the run, as prod-20261208-42; empty while the record holds only the token the last<br />command took. |  | Optional: \{\} <br /> |
+| `id` _string_ | ID identifies the run, such as prod-20261208-42. It is empty while the record only contains<br />the token the last command took. |  | Optional: \{\} <br /> |
 | `kind` _string_ | Kind is what the run does: deliver, upgrade, rollback or reboot. |  | Optional: \{\} <br /> |
-| `executor` _string_ | Executor names who ran it last, as controller/chalkos-controller-6d9f7-x2kq8 or<br />chalkctl/alice@x1. |  | Optional: \{\} <br /> |
-| `fence` _string_ | Fence is the token the run holds, as prod/42: the cluster and the generation every node<br />accepted from it. |  | Optional: \{\} <br /> |
-| `state` _string_ | State is where the run stands: Running, Paused, Stopped, Failed, Fenced, Succeeded or<br />RolledBack. |  | Optional: \{\} <br /> |
-| `reason` _string_ | Reason says why a run that is not Running stands where it does, as requested for a run<br />asked to stop, or the newer token that fenced it out. |  | Optional: \{\} <br /> |
+| `executor` _string_ | Executor is who last ran it, such as controller/chalkos-controller-6d9f7-x2kq8 or<br />chalkctl/alice@x1. |  | Optional: \{\} <br /> |
+| `fence` _string_ | Fence is the run's token, such as prod/42: the cluster and the generation that every node<br />accepted from it. |  | Optional: \{\} <br /> |
+| `state` _string_ | State is the state of the run: Running, Paused, Stopped, Failed, Fenced, Succeeded or<br />RolledBack. |  | Optional: \{\} <br /> |
+| `reason` _string_ | Reason explains the state of a run that is not Running. For example, it is requested for a<br />run that was asked to stop, or the newer token that fenced the run out. |  | Optional: \{\} <br /> |
 | `started` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Started is when the run started. |  | Optional: \{\} <br /> |
-| `updated` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Updated is when its record was saved last. |  | Optional: \{\} <br /> |
-| `target` _string_ | Target is the digest of the desired images and config versions the controller planned the<br />run from. The controller stops a run whose target is no longer the cluster's at its next safe<br />point and plans afresh. Empty for a run chalkctl started. |  | Optional: \{\} <br /> |
-| `current` _string array_ | Current are the nodes the run works on now. |  | Optional: \{\} <br /> |
+| `updated` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Updated is when the record was last saved. |  | Optional: \{\} <br /> |
+| `target` _string_ | Target is the digest of the desired images and config versions that the controller planned<br />the run from. If the cluster's target changes, the controller stops the run at its next safe<br />point and plans a new one. Empty for a run started by chalkctl. |  | Optional: \{\} <br /> |
+| `current` _string array_ | Current are the nodes the run is working on now. |  | Optional: \{\} <br /> |
 | `last` _string_ | Last is the last line of the run's trail. The full trail is in the writer's log. |  | Optional: \{\} <br /> |
-| `version` _integer_ | Version moves on with every save of Record. A writer saves only over the version it read. |  | Optional: \{\} <br /> |
-| `record` _[JSON](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#json-v1-apiextensions-k8s-io)_ | Record is the engine's run record, of the schema engine.chalkos.dev/v1alpha2. |  | Type: object <br />Optional: \{\} <br /> |
+| `version` _integer_ | Version changes with every save of Record. A writer may only save over the version it read. |  | Optional: \{\} <br /> |
+| `record` _[JSON](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#json-v1-apiextensions-k8s-io)_ | Record is the engine's run record, in the schema engine.chalkos.dev/v1alpha2. |  | Type: object <br />Optional: \{\} <br /> |
 
 
 #### ClusterSpec
@@ -167,14 +184,14 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `flavor` _string_ | Flavor is the flavor every image of the cluster carries; left out for images without one. |  | Pattern: `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$` <br />Optional: \{\} <br /> |
-| `images` _object (keys:string, values:[Image](#image))_ | Images are the images the cluster's nodes run, by name, which its pools name in imageName. |  | Optional: \{\} <br /> |
-| `configs` _[ConfigRef](#configref) array_ | Configs are MachineConfigs every node of the cluster gets, before its pool's and its own. |  | Optional: \{\} <br /> |
-| `files` _string array_ | Files are config files every node of the cluster gets after Configs: paths and globs<br />relative to the file that declares the Cluster. chalkctl reads them; the API server refuses<br />them, and chalkctl cluster import turns each into a MachineConfig. |  | Optional: \{\} <br /> |
-| `secrets` _[SecretsSource](#secretssource)_ | Secrets is where the cluster's secrets are. Without it the controller keeps them in a Secret<br />it creates, named <cluster>-secrets. |  | Optional: \{\} <br /> |
-| `bootstrapClients` _[BootstrapClient](#bootstrapclient) array_ | BootstrapClients are what an install presents to a machine whose image carries a Bootstrap<br />CA: the first of them that CA issued, else the cluster's admin certificate. The controller<br />reads the Secrets; chalkctl reads the files of the same documents. |  | Optional: \{\} <br /> |
-| `rollout` _[Rollout](#rollout)_ | Rollout are the defaults of the cluster's runs, which a pool narrows. |  | Optional: \{\} <br /> |
-| `rotationPolicy` _[RotationPolicy](#rotationpolicy)_ | RotationPolicy says whether the controller rotates the cluster's CAs and materials in their<br />renewal window. |  | Optional: \{\} <br /> |
+| `flavor` _string_ | Flavor is the flavor every image of the cluster carries. Leave it out for images without one. |  | Pattern: `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$` <br />Optional: \{\} <br /> |
+| `images` _object (keys:string, values:[Image](#image))_ | Images are the images the cluster's nodes run, by name. A pool selects one with imageName. |  | Optional: \{\} <br /> |
+| `configs` _[ConfigRef](#configref) array_ | Configs are the MachineConfigs that every node of the cluster gets, before its pool's and its<br />own. |  | Optional: \{\} <br /> |
+| `files` _string array_ | Files are config files that every node of the cluster gets after Configs. They are paths and<br />globs relative to the file that declares the Cluster. Only chalkctl reads them, and the API<br />server refuses them. chalkctl cluster import turns each file into a MachineConfig. |  | Optional: \{\} <br /> |
+| `secrets` _[SecretsSource](#secretssource)_ | Secrets is where the cluster's secrets are. Without it, the controller creates a Secret named<br /><cluster>-secrets and keeps them there. |  | Optional: \{\} <br /> |
+| `bootstrapClients` _[BootstrapClient](#bootstrapclient) array_ | BootstrapClients are the certificates an install can present to a machine whose image carries<br />a Bootstrap CA. It presents the first one that CA issued, or else the cluster's admin<br />certificate. The controller reads the Secrets; chalkctl reads the files of the same<br />documents. |  | Optional: \{\} <br /> |
+| `rollout` _[Rollout](#rollout)_ | Rollout holds the defaults for the cluster's runs. A pool can narrow them. |  | Optional: \{\} <br /> |
+| `rotationPolicy` _[RotationPolicy](#rotationpolicy)_ | RotationPolicy says whether the controller rotates the cluster's CAs and materials when they<br />enter their renewal window. |  | Optional: \{\} <br /> |
 | `paused` _boolean_ | Paused stops the controller from acting on the cluster. | false | Optional: \{\} <br /> |
 
 
@@ -192,9 +209,9 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `observedGeneration` _integer_ | ObservedGeneration is the generation of the spec the status describes. |  | Optional: \{\} <br /> |
-| `members` _[ClusterMember](#clustermember) array_ | Members are the machines of every pool of the cluster. |  | Optional: \{\} <br /> |
-| `images` _object (keys:string, values:[ResolvedImage](#resolvedimage))_ | Images are the cluster's images pinned to the digests their references named when the<br />controller resolved them, by the name of spec.images. |  | Optional: \{\} <br /> |
-| `trust` _[ClusterTrust](#clustertrust)_ | Trust is the cluster's trust as its secrets store records it. Nothing in it is secret. |  | Optional: \{\} <br /> |
+| `members` _[ClusterMember](#clustermember) array_ | Members are the machines from all pools of the cluster. |  | Optional: \{\} <br /> |
+| `images` _object (keys:string, values:[ResolvedImage](#resolvedimage))_ | Images are the cluster's images by their name in spec.images. Each is pinned to the digest<br />its reference had when the controller resolved it. |  | Optional: \{\} <br /> |
+| `trust` _[ClusterTrust](#clustertrust)_ | Trust is the cluster's trust, as recorded in its secrets store. It contains nothing secret. |  | Optional: \{\} <br /> |
 | `run` _[ClusterRun](#clusterrun)_ | Run is the record of the cluster's last run. |  | Optional: \{\} <br /> |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#condition-v1-meta) array_ | Conditions are the cluster's conditions. |  | Optional: \{\} <br /> |
 
@@ -203,7 +220,7 @@ _Appears in:_
 
 
 
-ClusterTrust is a cluster's trust as its secrets store records it.
+ClusterTrust is a cluster's trust, as recorded in its secrets store.
 
 
 
@@ -212,23 +229,23 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `generation` _integer_ | Generation is the trust generation, which every change of the lists or the cluster's CAs<br />moves on. |  |  |
-| `caFingerprints` _string array_ | CAFingerprints are the fingerprints of the cluster CAs nodes trust, the one that issues<br />first. |  | Optional: \{\} <br /> |
+| `generation` _integer_ | Generation is the trust generation. Every change of the lists or the cluster's CAs raises it. |  |  |
+| `caFingerprints` _string array_ | CAFingerprints are the fingerprints of the cluster CAs that nodes trust. The one that issues<br />comes first. |  | Optional: \{\} <br /> |
 | `revocationsVersion` _integer_ | RevocationsVersion is the version of the revocation list. |  | Optional: \{\} <br /> |
 | `revoked` _[RevokedName](#revokedname) array_ | Revoked are the names with a cutoff. |  | Optional: \{\} <br /> |
-| `retired` _string array_ | Retired are the names retired for good. |  | Optional: \{\} <br /> |
+| `retired` _string array_ | Retired are the names that were retired for good. |  | Optional: \{\} <br /> |
 | `pending` _[PendingRevocation](#pendingrevocation) array_ | Pending are the revocations the cluster's flavor has not taken yet. |  | Optional: \{\} <br /> |
-| `rotation` _[RecordedRotation](#recordedrotation)_ | Rotation is the rotation the store records, if one runs. |  | Optional: \{\} <br /> |
-| `expiries` _[CAExpiry](#caexpiry) array_ | Expiries are when the CAs that issue now expire, and from when their rotation is due. |  | Optional: \{\} <br /> |
+| `rotation` _[RecordedRotation](#recordedrotation)_ | Rotation is the rotation recorded in the store, if one is running. |  | Optional: \{\} <br /> |
+| `expiries` _[CAExpiry](#caexpiry) array_ | Expiries say when the CAs that currently issue expire, and when their rotation becomes due. |  | Optional: \{\} <br /> |
 
 
 #### ConfigDocument
 
 
 
-ConfigDocument is a config document of a MachineConfig or of a pool's nodeTemplate. The CRD
-requires apiVersion, kind and metadata and keeps every other field as written: chalkctl reads
-the document, so the API server checks neither its metadata nor its other fields.
+ConfigDocument is a config document in a MachineConfig or in a pool's nodeTemplate. The CRD
+requires apiVersion, kind and metadata, and keeps every other field as written. The API server
+does not check the metadata or the other fields, because chalkctl reads the document.
 
 
 
@@ -247,8 +264,8 @@ _Appears in:_
 
 
 
-ConfigRef names a MachineConfig of the namespace, or of the cluster files, whose documents a
-cluster, pool or machine gets.
+ConfigRef names a MachineConfig, in the namespace or in the cluster files. A cluster, pool or
+machine gets its documents.
 
 
 
@@ -267,9 +284,9 @@ _Appears in:_
 
 
 
-Endpoint is an Endpoint document of a cluster's config held as an object, such as the address
-a load balancer got. Its cluster's nodes get it next to the documents of the cluster's files; a
-document of the same name in those files is refused.
+Endpoint is an Endpoint document of a cluster's config in the form of an object, for example with
+the address a load balancer got. The cluster's nodes get it together with the documents of the
+cluster's files. A document of the same name in those files is refused.
 
 
 
@@ -296,7 +313,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `name` _string_ | Name of the port, which an endpointRef's port names. |  | MaxLength: 63 <br />MinLength: 1 <br /> |
+| `name` _string_ | Name of the port, for use in an endpointRef's port. |  | MaxLength: 63 <br />MinLength: 1 <br /> |
 | `port` _integer_ | Port number. |  | Maximum: 65535 <br />Minimum: 1 <br /> |
 
 
@@ -304,8 +321,8 @@ _Appears in:_
 
 
 
-EndpointSpec is an Endpoint object's spec: an Endpoint document of its cluster's config, which
-fields such as a Kubernetes Cluster's endpoint reference with an endpointRef.
+EndpointSpec is an Endpoint object's spec. It becomes an Endpoint document in its cluster's
+config. Fields such as the endpoint of a Kubernetes Cluster refer to it with an endpointRef.
 
 
 
@@ -314,9 +331,9 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `clusterRef` _[LocalRef](#localref)_ | ClusterRef names the cluster whose config holds the document. |  |  |
+| `clusterRef` _[LocalRef](#localref)_ | ClusterRef names the cluster whose config gets the document. |  |  |
 | `name` _string_ | Name is the Endpoint document's name in the cluster's config. |  | Pattern: `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$` <br /> |
-| `host` _string_ | Host is the endpoint's DNS name, which URLs name; every dial uses the addresses. |  | Optional: \{\} <br /> |
+| `host` _string_ | Host is the endpoint's DNS name, for use in URLs. Connections always use the addresses. |  | Optional: \{\} <br /> |
 | `addresses` _string array_ | Addresses are the endpoint's IP addresses. |  | MaxItems: 16 <br />MinItems: 1 <br />items:MaxLength: 45 <br /> |
 | `ports` _[EndpointPort](#endpointport) array_ | Ports are the endpoint's named ports. |  | MaxItems: 32 <br />Optional: \{\} <br /> |
 
@@ -362,7 +379,7 @@ _Appears in:_
 
 
 
-Image is an image of the cluster's catalogue.
+Image is an image in the cluster's catalogue.
 
 
 
@@ -378,8 +395,8 @@ _Appears in:_
 
 
 
-ImageSource is where an image comes from. The controller reads images from OCI registries
-alone; chalkctl also takes the directory of an image build.
+ImageSource is where an image comes from. The controller only reads images from OCI registries.
+chalkctl also accepts the directory of an image build.
 
 
 
@@ -388,7 +405,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `directory` _string_ | Directory is an image build's directory, relative to the file that declares the Cluster.<br />chalkctl reads it; the API server refuses it. |  | Optional: \{\} <br /> |
+| `directory` _string_ | Directory is an image build's directory, relative to the file that declares the Cluster. Only<br />chalkctl reads it, and the API server refuses it. |  | Optional: \{\} <br /> |
 | `oci` _string_ | OCI is the image's reference in an OCI registry, with a tag or a digest, such as<br />ghcr.io/example/node-metal:v1. |  | MinLength: 1 <br />Optional: \{\} <br /> |
 
 
@@ -396,7 +413,7 @@ _Appears in:_
 
 
 
-LocalRef names an object of the same namespace.
+LocalRef names an object in the same namespace.
 
 
 
@@ -419,10 +436,11 @@ _Appears in:_
 
 
 
-Machine is a node of a MachinePool. Its name is the node's name, which install writes into the
-node's certificate, so a Machine is never renamed and its name never reused. A Machine is
-written by hand, or created by the controller from an entry of its pool's machines; the pool
-owns such a Machine, and the controller keeps it in line with the entry.
+Machine is a node of a MachinePool. Its name is the node's name, which is written into the node's
+certificate at install. A Machine can therefore not be renamed, and its name must not be reused.
+A Machine is either written by hand or created by the controller from an entry in its pool's
+machines. In the second case the pool owns it, and the controller keeps it in line with the
+entry.
 
 
 
@@ -441,8 +459,8 @@ owns such a Machine, and the controller keeps it in line with the entry.
 
 
 
-MachineConfig holds config documents that a Cluster, MachinePool or Machine names in its
-configs.
+MachineConfig holds config documents. A Cluster, MachinePool or Machine uses them by naming the
+MachineConfig in its configs.
 
 
 
@@ -469,15 +487,15 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `documents` _[ConfigDocument](#configdocument) array_ | Documents are config documents. Secret documents name their values as kubernetes://<br />sources here; chalkctl also reads inline values and local sources. A MachineConfig<br />needs one document at least: the API server refuses an omitted or empty list. |  | Optional: \{\} <br /> |
+| `documents` _[ConfigDocument](#configdocument) array_ | Documents are config documents. In the API, Secret documents must name their values as<br />kubernetes:// sources; chalkctl also reads inline values and local sources. At least one<br />document is required: the API server refuses an omitted or empty list. |  | Optional: \{\} <br /> |
 
 
 #### MachineConfigVersions
 
 
 
-MachineConfigVersions are the versions of the node's config: hashes of its documents with every
-Secret value replaced by the hash of that value.
+MachineConfigVersions are the versions of the node's config. A version is a hash of the
+documents, with every Secret value replaced by its own hash.
 
 
 
@@ -487,7 +505,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `running` _string_ | Running is the version the node runs. |  | Optional: \{\} <br /> |
-| `staged` _string_ | Staged is the version the node has staged for its next boot. |  | Optional: \{\} <br /> |
+| `staged` _string_ | Staged is the version staged for the node's next boot. |  | Optional: \{\} <br /> |
 | `desired` _string_ | Desired is the version of the documents the controller would deliver. |  | Optional: \{\} <br /> |
 
 
@@ -506,10 +524,10 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `fingerprint` _string_ | Fingerprint is the fingerprint of the node's chalkd certificate. |  | Optional: \{\} <br /> |
 | `rootHash` _string_ | RootHash is the root hash of the image the node runs. |  | Optional: \{\} <br /> |
-| `stagedRootHash` _string_ | StagedRootHash is the root hash of the image the node has staged for its next boot. |  | Optional: \{\} <br /> |
-| `desiredRootHash` _string_ | DesiredRootHash is the root hash of the image the machine's pool names, which the controller<br />upgrades the node to. |  | Optional: \{\} <br /> |
+| `stagedRootHash` _string_ | StagedRootHash is the root hash of the image staged for the node's next boot. |  | Optional: \{\} <br /> |
+| `desiredRootHash` _string_ | DesiredRootHash is the root hash of the image the machine's pool names. The controller<br />upgrades the node to it. |  | Optional: \{\} <br /> |
 | `certificateNotAfter` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | CertificateNotAfter is when the node's chalkd certificate expires. |  | Optional: \{\} <br /> |
-| `certificateRenewAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | CertificateRenewAt is from when the node's chalkd certificate is due for renewal, two<br />thirds into its lifetime. |  | Optional: \{\} <br /> |
+| `certificateRenewAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | CertificateRenewAt is when the node's chalkd certificate becomes due for renewal, after two<br />thirds of its lifetime. |  | Optional: \{\} <br /> |
 | `trustGeneration` _integer_ | TrustGeneration is the generation of the trust the node holds. |  | Optional: \{\} <br /> |
 
 
@@ -517,7 +535,7 @@ _Appears in:_
 
 _Underlying type:_ _string_
 
-MachinePhase is where a Machine is in its life.
+MachinePhase is the phase of a Machine's life.
 
 _Validation:_
 - Enum: [Pending Maintenance Installing Running Updating Removing Unreachable Failed]
@@ -533,7 +551,7 @@ _Appears in:_
 | `Running` |  |
 | `Updating` |  |
 | `Removing` |  |
-| `Unreachable` | MachineUnreachable is a Machine whose node the controller could not reach, or that answered<br />as another node, when it last tried; its other status is what it last read.<br /> |
+| `Unreachable` | MachineUnreachable means that the controller could not reach the node when it last tried, or<br />that a different node answered. The rest of the status is what the controller last read.<br /> |
 | `Failed` |  |
 
 
@@ -541,8 +559,9 @@ _Appears in:_
 
 
 
-MachinePool is what a part of a cluster shares: the image its machines run, the config they
-get, defaults for runs and documents rendered per machine. It creates no machines of its own.
+MachinePool is what a part of a cluster shares: the image its machines run, the config they get,
+defaults for runs, and documents rendered per machine. The controller creates a Machine object
+for each machine listed inline, but no actual machine.
 
 
 
@@ -570,13 +589,14 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `clusterRef` _[LocalRef](#localref)_ | ClusterRef names the cluster the pool's machines belong to. It is immutable, as the<br />clusterRef of the pool's Machines is. |  |  |
-| `imageName` _string_ | ImageName is the image the pool's machines run, of its Cluster's images. |  | Pattern: `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$` <br /> |
-| `configs` _[ConfigRef](#configref) array_ | Configs are MachineConfigs every machine of the pool gets, after its cluster's and before<br />its own. |  | Optional: \{\} <br /> |
-| `files` _string array_ | Files are config files every machine of the pool gets after Configs: paths and globs<br />relative to the file that declares the pool. chalkctl reads them; the API server refuses<br />them, and chalkctl cluster import turns each into a MachineConfig. |  | Optional: \{\} <br /> |
-| `rollout` _[Rollout](#rollout)_ | Rollout are defaults of runs over the pool's machines, which narrow the cluster's. |  | Optional: \{\} <br /> |
-| `nodeTemplate` _[ConfigDocument](#configdocument) array_ | NodeTemplate are config documents rendered for each machine of the pool. A string that is<br />exactly $\{expr\} becomes the value of the CEL expression expr; $\{expr\} inside text becomes<br />its value as text. Expressions read machine: metadata.name, spec.poolRef.name,<br />spec.address, spec.facts and spec.locked. |  | Optional: \{\} <br /> |
-| `machines` _object (keys:string, values:[MachineSettings](#machinesettings))_ | Machines are machines of the pool by name, listed inline. The controller creates a Machine<br />for each, owned by the pool, and keeps it in line with its entry: a change goes into the<br />pool, not the Machine. |  | Optional: \{\} <br /> |
+| `clusterRef` _[LocalRef](#localref)_ | ClusterRef names the cluster the pool's machines belong to. It is immutable, like the<br />clusterRef of the pool's Machines. |  |  |
+| `imageName` _string_ | ImageName is the image the pool's machines run, by its name in the Cluster's images. |  | Pattern: `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$` <br /> |
+| `architecture` _[Architecture](#architecture)_ | Architecture is the architecture of the pool's machines that do not set their own. It is<br />x86-64, the default, or arm64. |  | Enum: [x86-64 arm64] <br />Optional: \{\} <br /> |
+| `configs` _[ConfigRef](#configref) array_ | Configs are the MachineConfigs that every machine of the pool gets, after its cluster's and<br />before its own. |  | Optional: \{\} <br /> |
+| `files` _string array_ | Files are config files that every machine of the pool gets after Configs. They are paths and<br />globs relative to the file that declares the pool. Only chalkctl reads them, and the API<br />server refuses them. chalkctl cluster import turns each file into a MachineConfig. |  | Optional: \{\} <br /> |
+| `rollout` _[Rollout](#rollout)_ | Rollout holds the defaults for runs over the pool's machines. It narrows the cluster's. |  | Optional: \{\} <br /> |
+| `nodeTemplate` _[ConfigDocument](#configdocument) array_ | NodeTemplate holds config documents that are rendered for each machine of the pool. A string<br />that is exactly $\{expr\} becomes the value of the CEL expression expr. In a longer string,<br />$\{expr\} is replaced by its value as text. Expressions read machine: metadata.name,<br />spec.poolRef.name, spec.address, spec.facts and spec.locked. |  | Optional: \{\} <br /> |
+| `machines` _object (keys:string, values:[MachineSettings](#machinesettings))_ | Machines are the pool's inline machines, by name. The controller creates a Machine for each<br />entry, owned by the pool, and keeps it in line with the entry. Make changes in the pool, not<br />in the Machine. |  | Optional: \{\} <br /> |
 
 
 #### MachinePoolStatus
@@ -600,7 +620,7 @@ _Appears in:_
 
 
 
-MachineSettings are what a machine has of its own, inline in a pool or in a Machine.
+MachineSettings are the settings of a single machine, inline in a pool or in a Machine.
 
 
 
@@ -610,12 +630,13 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `address` _string_ | Address is where the node's chalkd answers: a host or host:port. Empty until known. |  | MinLength: 1 <br />Optional: \{\} <br /> |
-| `configs` _[ConfigRef](#configref) array_ | Configs are the machine's own MachineConfigs, which it gets after its cluster's and its<br />pool's. |  | Optional: \{\} <br /> |
-| `files` _string array_ | Files are the machine's own config files, which it gets after Configs: paths and globs<br />relative to the file that declares the machine. chalkctl reads them; the API server refuses<br />them, and chalkctl cluster import turns each into a MachineConfig. |  | Optional: \{\} <br /> |
-| `facts` _[JSON](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#json-v1-apiextensions-k8s-io)_ | Facts are values about the machine that its pool's nodeTemplate reads as<br />machine.spec.facts, such as its root disk or rack. |  | Type: object <br />Optional: \{\} <br /> |
-| `locked` _boolean_ | Locked leaves the node out of runs over all of its cluster's nodes; a run that names the<br />node still includes it. |  | Optional: \{\} <br /> |
-| `fingerprint` _string_ | Fingerprint is the fingerprint of the certificate the node presents in maintenance mode,<br />as its console shows it, with or without "sha256:" and colons. When it is set, the<br />controller installs the node only if its certificate has this fingerprint. Without it, the<br />controller trusts the certificate the node presents first and records its fingerprint in<br />status.os.fingerprint. chalkctl does not read it. |  | MinLength: 1 <br />Optional: \{\} <br /> |
+| `address` _string_ | Address is where the node's chalkd can be reached: a host or host:port. Empty until known. |  | MinLength: 1 <br />Optional: \{\} <br /> |
+| `configs` _[ConfigRef](#configref) array_ | Configs are the machine's own MachineConfigs. It gets them after its cluster's and its<br />pool's. |  | Optional: \{\} <br /> |
+| `files` _string array_ | Files are the machine's own config files, which it gets after Configs. They are paths and<br />globs relative to the file that declares the machine. Only chalkctl reads them, and the API<br />server refuses them. chalkctl cluster import turns each file into a MachineConfig. |  | Optional: \{\} <br /> |
+| `facts` _[JSON](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#json-v1-apiextensions-k8s-io)_ | Facts are values about the machine, such as its root disk or rack. Its pool's nodeTemplate<br />reads them as machine.spec.facts. |  | Type: object <br />Optional: \{\} <br /> |
+| `locked` _boolean_ | Locked excludes the node from runs over all of its cluster's nodes. A run that names the node<br />still includes it. |  | Optional: \{\} <br /> |
+| `architecture` _[Architecture](#architecture)_ | Architecture is the machine's architecture: x86-64 or arm64. When omitted, the pool's<br />applies. When the image's reference names an index of several architectures, it selects the<br />image the machine gets. |  | Enum: [x86-64 arm64] <br />Optional: \{\} <br /> |
+| `fingerprint` _string_ | Fingerprint is the fingerprint of the certificate the node presents in maintenance mode,<br />which its console shows. It can be written with or without "sha256:" and colons. If set, the<br />controller installs the node only if its certificate has this fingerprint. Otherwise the<br />controller trusts the first certificate the node presents and records its fingerprint in<br />status.os.fingerprint. chalkctl does not read this field. |  | MinLength: 1 <br />Optional: \{\} <br /> |
 
 
 #### MachineSpec
@@ -631,21 +652,22 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `clusterRef` _[LocalRef](#localref)_ | ClusterRef names the cluster the machine belongs to, which its pool's clusterRef names too.<br />It lets the cluster's objects be found by the cluster alone. |  |  |
-| `poolRef` _[LocalRef](#localref)_ | PoolRef names the pool the machine belongs to, which gives it its cluster, image and shared<br />config. |  |  |
-| `address` _string_ | Address is where the node's chalkd answers: a host or host:port. Empty until known. |  | MinLength: 1 <br />Optional: \{\} <br /> |
-| `configs` _[ConfigRef](#configref) array_ | Configs are the machine's own MachineConfigs, which it gets after its cluster's and its<br />pool's. |  | Optional: \{\} <br /> |
-| `files` _string array_ | Files are the machine's own config files, which it gets after Configs: paths and globs<br />relative to the file that declares the machine. chalkctl reads them; the API server refuses<br />them, and chalkctl cluster import turns each into a MachineConfig. |  | Optional: \{\} <br /> |
-| `facts` _[JSON](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#json-v1-apiextensions-k8s-io)_ | Facts are values about the machine that its pool's nodeTemplate reads as<br />machine.spec.facts, such as its root disk or rack. |  | Type: object <br />Optional: \{\} <br /> |
-| `locked` _boolean_ | Locked leaves the node out of runs over all of its cluster's nodes; a run that names the<br />node still includes it. |  | Optional: \{\} <br /> |
-| `fingerprint` _string_ | Fingerprint is the fingerprint of the certificate the node presents in maintenance mode,<br />as its console shows it, with or without "sha256:" and colons. When it is set, the<br />controller installs the node only if its certificate has this fingerprint. Without it, the<br />controller trusts the certificate the node presents first and records its fingerprint in<br />status.os.fingerprint. chalkctl does not read it. |  | MinLength: 1 <br />Optional: \{\} <br /> |
+| `clusterRef` _[LocalRef](#localref)_ | ClusterRef names the cluster the machine belongs to. It must match the clusterRef of its<br />pool. It makes it possible to find a cluster's objects without reading the pools. |  |  |
+| `poolRef` _[LocalRef](#localref)_ | PoolRef names the pool the machine belongs to. The pool determines its cluster, image and<br />shared config. |  |  |
+| `address` _string_ | Address is where the node's chalkd can be reached: a host or host:port. Empty until known. |  | MinLength: 1 <br />Optional: \{\} <br /> |
+| `configs` _[ConfigRef](#configref) array_ | Configs are the machine's own MachineConfigs. It gets them after its cluster's and its<br />pool's. |  | Optional: \{\} <br /> |
+| `files` _string array_ | Files are the machine's own config files, which it gets after Configs. They are paths and<br />globs relative to the file that declares the machine. Only chalkctl reads them, and the API<br />server refuses them. chalkctl cluster import turns each file into a MachineConfig. |  | Optional: \{\} <br /> |
+| `facts` _[JSON](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#json-v1-apiextensions-k8s-io)_ | Facts are values about the machine, such as its root disk or rack. Its pool's nodeTemplate<br />reads them as machine.spec.facts. |  | Type: object <br />Optional: \{\} <br /> |
+| `locked` _boolean_ | Locked excludes the node from runs over all of its cluster's nodes. A run that names the node<br />still includes it. |  | Optional: \{\} <br /> |
+| `architecture` _[Architecture](#architecture)_ | Architecture is the machine's architecture: x86-64 or arm64. When omitted, the pool's<br />applies. When the image's reference names an index of several architectures, it selects the<br />image the machine gets. |  | Enum: [x86-64 arm64] <br />Optional: \{\} <br /> |
+| `fingerprint` _string_ | Fingerprint is the fingerprint of the certificate the node presents in maintenance mode,<br />which its console shows. It can be written with or without "sha256:" and colons. If set, the<br />controller installs the node only if its certificate has this fingerprint. Otherwise the<br />controller trusts the first certificate the node presents and records its fingerprint in<br />status.os.fingerprint. chalkctl does not read this field. |  | MinLength: 1 <br />Optional: \{\} <br /> |
 
 
 #### MachineStatus
 
 
 
-MachineStatus is a Machine's status, the controller's view of the node.
+MachineStatus is a Machine's status: what the controller knows about the node.
 
 
 
@@ -655,10 +677,10 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `observedGeneration` _integer_ | ObservedGeneration is the generation of the spec the status describes. |  | Optional: \{\} <br /> |
-| `phase` _[MachinePhase](#machinephase)_ | Phase is where the machine is in its life. |  | Enum: [Pending Maintenance Installing Running Updating Removing Unreachable Failed] <br />Optional: \{\} <br /> |
+| `phase` _[MachinePhase](#machinephase)_ | Phase is the phase of the machine's life. |  | Enum: [Pending Maintenance Installing Running Updating Removing Unreachable Failed] <br />Optional: \{\} <br /> |
 | `os` _[MachineOS](#machineos)_ | OS is what the node reports about its system. |  | Optional: \{\} <br /> |
-| `config` _[MachineConfigVersions](#machineconfigversions)_ | Config are the versions of the node's config. |  | Optional: \{\} <br /> |
-| `update` _[MachineUpdate](#machineupdate)_ | Update is where the node stands in its cluster's last run. |  | Optional: \{\} <br /> |
+| `config` _[MachineConfigVersions](#machineconfigversions)_ | Config holds the versions of the node's config. |  | Optional: \{\} <br /> |
+| `update` _[MachineUpdate](#machineupdate)_ | Update is the node's state in its cluster's last run. |  | Optional: \{\} <br /> |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#condition-v1-meta) array_ | Conditions are the machine's conditions, such as Ready, UpToDate, AddressKnown and<br />Installed. |  | Optional: \{\} <br /> |
 
 
@@ -666,7 +688,7 @@ _Appears in:_
 
 
 
-MachineUpdate is where the node stands in its cluster's run, as the run's record says.
+MachineUpdate is the node's state in its cluster's run, from the run's record.
 
 
 
@@ -676,9 +698,9 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `run` _string_ | Run is the ID of the run. |  |  |
-| `delivery` _string_ | Delivery is how the run changes the node: live for config alone, reboot for an image. |  | Optional: \{\} <br /> |
+| `delivery` _string_ | Delivery is how the run changes the node: live if only the config changes, reboot for an<br />image. |  | Optional: \{\} <br /> |
 | `state` _string_ | State is the node's state in the run, such as Pending, Staging, Rebooting, Trial or Done. |  |  |
-| `step` _string_ | Step is the ensure step the node is in, as ensure-booted. |  | Optional: \{\} <br /> |
+| `step` _string_ | Step is the ensure step the node is in, such as ensure-booted. |  | Optional: \{\} <br /> |
 | `dispatched` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Dispatched is when the run sent the node its last change. |  | Optional: \{\} <br /> |
 | `error` _string_ | Error is why the node failed in the run. |  | Optional: \{\} <br /> |
 
@@ -687,9 +709,9 @@ _Appears in:_
 
 
 
-MaterialVersion is what a flavor operation's run read of one managed material: the SHA-256
-fingerprint of the value it issued from or signed with, and those of the values trusted for it,
-as "sha256:" and 12 hex digits.
+MaterialVersion is the version of one managed material that a flavor operation's run read. Issuer
+is the SHA-256 fingerprint of the value it issued from or signed with. Trust holds the
+fingerprints of the values trusted for the material. Each is "sha256:" and 12 hex digits.
 
 
 
@@ -727,7 +749,7 @@ _Appears in:_
 
 
 
-NameOperation names one node, by the name its certificates carry.
+NameOperation is an operation on one node, identified by the name in its certificates.
 
 
 
@@ -743,13 +765,13 @@ _Appears in:_
 
 
 
-Operation is a one-off request on a cluster: rotate its CA, its node issuer or a material,
-revoke, retire or unrevoke a name, prune its revocation list, remove a node, renew node
-certificates, run an operation of the cluster's flavor, or hold a node for a disruption. The
-controller runs each Operation once, under the cluster's Lease, except a flavor operation whose
-outputs derive from the cluster's materials, which it runs again when they go stale; running one
-again otherwise means creating another. Who may create which kind is checked against the virtual
-subresource operations/core.<kind> or operations/<flavor>.<operation>.
+Operation is a one-off request on a cluster. It can rotate the cluster's CA, its node issuer or a
+material; revoke, retire or unrevoke a name; prune the revocation list; remove a node; renew node
+certificates; run an operation of the cluster's flavor; or hold a node for a disruption. The
+controller runs each Operation once, under the cluster's Lease. To run one again, create another.
+The exception is a flavor operation whose outputs derive from the cluster's materials: the
+controller repeats it when they go stale. The permission to create each kind is checked against
+the virtual subresource operations/core.<kind> or operations/<flavor>.<operation>.
 
 
 
@@ -768,7 +790,7 @@ subresource operations/core.<kind> or operations/<flavor>.<operation>.
 
 
 
-OperationDisruption is where a disruption stands.
+OperationDisruption is the state of a disruption.
 
 
 
@@ -777,9 +799,9 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `record` _[JSON](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#json-v1-apiextensions-k8s-io)_ | Record is the engine's record of the disruption run, as status.run.record of a Cluster. |  | Type: object <br />Optional: \{\} <br /> |
-| `version` _integer_ | Version moves on with every save of Record. A writer saves only over the version it read,<br />as with status.run.version of a Cluster. |  | Optional: \{\} <br /> |
-| `approved` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Approved is when the node was handed over; Returned when its request cleared after that. |  | Optional: \{\} <br /> |
+| `record` _[JSON](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#json-v1-apiextensions-k8s-io)_ | Record is the engine's record of the disruption run, like status.run.record of a Cluster. |  | Type: object <br />Optional: \{\} <br /> |
+| `version` _integer_ | Version changes with every save of Record. A writer may only save over the version it read,<br />as with status.run.version of a Cluster. |  | Optional: \{\} <br /> |
+| `approved` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Approved is when the node was handed over. Returned is when its request was cleared after<br />that. |  | Optional: \{\} <br /> |
 | `returned` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ |  |  | Optional: \{\} <br /> |
 
 
@@ -788,7 +810,7 @@ _Appears in:_
 
 
 OperationOutput is where an output of a flavor's operation goes: a Secret the Operation owns, or
-the Operation's status. A credential goes to a Secret alone.
+the Operation's status. A credential can only go to a Secret.
 
 
 
@@ -805,7 +827,7 @@ _Appears in:_
 
 
 
-OperationOutputStatus is where an output went: the Secret, or its value.
+OperationOutputStatus says where an output went: the Secret, or the value itself.
 
 
 
@@ -815,14 +837,14 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `secretRef` _[LocalRef](#localref)_ |  |  | Optional: \{\} <br /> |
-| `value` _string_ | Value is a non-credential output written into the status. |  | Optional: \{\} <br /> |
+| `value` _string_ | Value is the value of an output written into the status. It is never a credential. |  | Optional: \{\} <br /> |
 
 
 #### OperationPhase
 
 _Underlying type:_ _string_
 
-OperationPhase is where an Operation stands.
+OperationPhase is the phase an Operation is in.
 
 _Validation:_
 - Enum: [Pending Running Paused Succeeded Failed]
@@ -832,10 +854,10 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `Pending` | OperationPending waits to start: for the cluster's Lease, for an older Operation of the<br />cluster, or for a rotation the store records to end.<br /> |
-| `Running` | OperationRunning holds the cluster's Lease and acts on its nodes.<br /> |
-| `Paused` | OperationPaused holds nothing: a rotation waits at its finish guards, or the Operation waits<br />to be tried again.<br /> |
-| `Succeeded` | OperationSucceeded and OperationFailed are the ends.<br /> |
+| `Pending` | OperationPending means waiting to start: for the cluster's Lease, for an older Operation of<br />the cluster, or for the end of a rotation recorded in the store.<br /> |
+| `Running` | OperationRunning means holding the cluster's Lease and acting on its nodes.<br /> |
+| `Paused` | OperationPaused means that the Lease is not held. Either a rotation waits at its finish<br />guards, or the Operation waits to be tried again.<br /> |
+| `Succeeded` | OperationSucceeded and OperationFailed are final.<br /> |
 | `Failed` |  |
 
 
@@ -843,7 +865,7 @@ _Appears in:_
 
 
 
-OperationRetry is the attempt that failed last, which the controller tries again.
+OperationRetry describes the last failed attempt, which the controller will try again.
 
 
 
@@ -853,7 +875,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `at` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | At is when it failed. |  |  |
-| `error` _string_ | Error is why, redacted. |  |  |
+| `error` _string_ | Error is why it failed, with secrets redacted. |  |  |
 
 
 #### OperationRevocation
@@ -861,7 +883,7 @@ _Appears in:_
 
 
 OperationRevocation is what a change of the cluster's lists did. The controller writes it before
-it writes the lists, so a resumed Operation writes the same cutoff and no other.
+it writes the lists, so that a resumed Operation uses the same cutoff.
 
 
 
@@ -870,20 +892,20 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `issuedBefore` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | IssuedBefore is a revoke's cutoff. |  | Optional: \{\} <br /> |
+| `issuedBefore` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | IssuedBefore is the cutoff of a revocation. |  | Optional: \{\} <br /> |
 | `pruned` _string array_ | Pruned are the names a prune dropped. |  | Optional: \{\} <br /> |
 | `trustFrom` _integer_ | TrustFrom and TrustTo are the cluster's trust generation before and after the change. |  |  |
 | `trustTo` _integer_ |  |  | Optional: \{\} <br /> |
-| `pushed` _integer_ | Pushed counts the nodes that took the new trust; Unreachable are those that did not answer,<br />which get it with their next delivery. |  | Optional: \{\} <br /> |
+| `pushed` _integer_ | Pushed is the number of nodes that took the new trust. Unreachable lists those that did not<br />answer. They get it with their next delivery. |  | Optional: \{\} <br /> |
 | `unreachable` _string array_ |  |  | Optional: \{\} <br /> |
-| `pending` _boolean_ | Pending is set when the cluster's flavor did not take the revocation, which its next run<br />tries again. |  | Optional: \{\} <br /> |
+| `pending` _boolean_ | Pending is set if the cluster's flavor did not take the revocation. The flavor's next run<br />tries it again. |  | Optional: \{\} <br /> |
 
 
 #### OperationRotation
 
 
 
-OperationRotation is the rotation an Operation runs, as the cluster's store records it.
+OperationRotation is the rotation an Operation runs, as recorded in the cluster's store.
 
 
 
@@ -892,21 +914,21 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `target` _string_ | Target is the rotation's target as chalkctl rotate names it: <cluster>/<name>. |  |  |
-| `begun` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Begun is when the rotation began; unset until it did. |  | Optional: \{\} <br /> |
+| `target` _string_ | Target is the rotation's target in the form chalkctl rotate uses: <cluster>/<name>. |  |  |
+| `begun` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Begun is when the rotation began; unset before that. |  | Optional: \{\} <br /> |
 | `phase` _string_ | Phase is the phase the rotation is in: accept, switch, refresh or finish. |  | Optional: \{\} <br /> |
-| `applied` _boolean_ | Applied is set once every node confirmed the phase. |  | Optional: \{\} <br /> |
-| `guards` _[RotationGuard](#rotationguard) array_ | Guards are the waits the rotation's finish waits for. |  | Optional: \{\} <br /> |
-| `asked` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Asked is when the guards were last asked. |  | Optional: \{\} <br /> |
-| `waiting` _string array_ | Waiting are the nodes that have not confirmed the phase, as "<node>: waiting for <what>". |  | Optional: \{\} <br /> |
-| `finished` _string_ | Finished says what the end of the rotation left and what the operator still does. |  | Optional: \{\} <br /> |
+| `applied` _boolean_ | Applied is set once every node has confirmed the phase. |  | Optional: \{\} <br /> |
+| `guards` _[RotationGuard](#rotationguard) array_ | Guards are what the rotation must wait for before it can finish. |  | Optional: \{\} <br /> |
+| `asked` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Asked is when the guards were last checked. |  | Optional: \{\} <br /> |
+| `waiting` _string array_ | Waiting lists the nodes that have not confirmed the phase, each as "<node>: waiting for<br /><what>". |  | Optional: \{\} <br /> |
+| `finished` _string_ | Finished describes what the rotation left behind and what the operator still has to do. |  | Optional: \{\} <br /> |
 
 
 #### OperationSpec
 
 
 
-OperationSpec is what an Operation does on its cluster: exactly one of its kinds.
+OperationSpec is what an Operation does on its cluster. Exactly one kind of operation is set.
 
 
 
@@ -915,22 +937,22 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `clusterRef` _[LocalRef](#localref)_ | ClusterRef names the cluster the Operation acts on, whose Lease it takes. |  |  |
+| `clusterRef` _[LocalRef](#localref)_ | ClusterRef names the cluster the Operation acts on. The Operation takes that cluster's Lease. |  |  |
 | `rotate` _[RotateOperation](#rotateoperation)_ |  |  | Optional: \{\} <br /> |
 | `revoke` _[RevokeOperation](#revokeoperation)_ |  |  | Optional: \{\} <br /> |
-| `unrevoke` _[NameOperation](#nameoperation)_ | Unrevoke drops a name's cutoff. A retired name cannot be unrevoked. |  | Optional: \{\} <br /> |
+| `unrevoke` _[NameOperation](#nameoperation)_ | Unrevoke drops a name's cutoff. This is not possible for a retired name. |  | Optional: \{\} <br /> |
 | `pruneRevoked` _[PruneRevokedOperation](#prunerevokedoperation)_ |  |  | Optional: \{\} <br /> |
-| `remove` _[NameOperation](#nameoperation)_ | Remove runs the remove phase of the cluster's descriptor about the node and retires its<br />name. The controller creates it when an installed Machine is deleted. |  | Optional: \{\} <br /> |
+| `remove` _[NameOperation](#nameoperation)_ | Remove runs the remove phase of the cluster's descriptor for the node and retires its name.<br />The controller creates such an Operation when an installed Machine is deleted. |  | Optional: \{\} <br /> |
 | `renew` _[RenewOperation](#renewoperation)_ |  |  | Optional: \{\} <br /> |
 | `run` _[RunOperation](#runoperation)_ |  |  | Optional: \{\} <br /> |
-| `disrupt` _[NameOperation](#nameoperation)_ | Disrupt holds the node for an interruption in place, as its Machine's disrupt request<br />asks: the steps of a reboot, with the reboot left to the infrastructure. The controller<br />creates it as <machine>-disrupt. |  | Optional: \{\} <br /> |
+| `disrupt` _[NameOperation](#nameoperation)_ | Disrupt holds the node for an interruption in place that its Machine's disrupt request asks<br />for. It takes the steps of a reboot but leaves the reboot itself to the infrastructure. The<br />controller creates such an Operation with the name <machine>-disrupt. |  | Optional: \{\} <br /> |
 
 
 #### OperationStatus
 
 
 
-OperationStatus is where an Operation stands.
+OperationStatus is the state of an Operation.
 
 
 
@@ -940,23 +962,23 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `observedGeneration` _integer_ | ObservedGeneration is the generation of the spec the status describes. |  | Optional: \{\} <br /> |
-| `operation` _string_ | Operation says what the Operation does, as "rotate prod/ca" or "revoke cp2 on prod". |  | Optional: \{\} <br /> |
+| `operation` _string_ | Operation describes what the Operation does, such as "rotate prod/ca" or "revoke cp2 on<br />prod". |  | Optional: \{\} <br /> |
 | `phase` _[OperationPhase](#operationphase)_ |  |  | Enum: [Pending Running Paused Succeeded Failed] <br />Optional: \{\} <br /> |
-| `executor` _string_ | Executor names who runs it, as controller/<pod>/<operation>. |  | Optional: \{\} <br /> |
-| `fence` _string_ | Fence is the token it took last on the cluster's nodes, as prod/43. |  | Optional: \{\} <br /> |
-| `started` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Started and Finished are when it first started and when it ended. |  | Optional: \{\} <br /> |
+| `executor` _string_ | Executor is who runs the Operation, as controller/<pod>/<operation>. |  | Optional: \{\} <br /> |
+| `fence` _string_ | Fence is the last token the Operation took on the cluster's nodes, such as prod/43. |  | Optional: \{\} <br /> |
+| `started` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Started is when the Operation first started, and Finished is when it ended. |  | Optional: \{\} <br /> |
 | `finished` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ |  |  | Optional: \{\} <br /> |
-| `last` _string_ | Last is the last line of its trail. The full trail is in the controller's log. |  | Optional: \{\} <br /> |
-| `retry` _[OperationRetry](#operationretry)_ | Retry is the attempt that failed last, while the controller waits to try again. |  | Optional: \{\} <br /> |
+| `last` _string_ | Last is the last line of the Operation's trail. The full trail is in the controller's log. |  | Optional: \{\} <br /> |
+| `retry` _[OperationRetry](#operationretry)_ | Retry is the last failed attempt, while the controller waits to try again. |  | Optional: \{\} <br /> |
 | `rotation` _[OperationRotation](#operationrotation)_ |  |  | Optional: \{\} <br /> |
 | `revocation` _[OperationRevocation](#operationrevocation)_ |  |  | Optional: \{\} <br /> |
 | `disruption` _[OperationDisruption](#operationdisruption)_ |  |  | Optional: \{\} <br /> |
-| `renewed` _string array_ | Renewed are the nodes whose certificates it renewed. |  | Optional: \{\} <br /> |
-| `outputs` _object (keys:string, values:[OperationOutputStatus](#operationoutputstatus))_ | Outputs are where a flavor operation's outputs went, by name. |  | Optional: \{\} <br /> |
-| `materials` _[MaterialVersion](#materialversion) array_ | Materials are the versions of the materials a flavor operation's outputs derive from, as its<br />last successful run read them. The condition Stale compares them with the cluster's. |  | Optional: \{\} <br /> |
-| `expires` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Expires is when the first certificate the last successful run issued expires. |  | Optional: \{\} <br /> |
-| `refreshed` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Refreshed is when the controller last ran the operation again for stale outputs. |  | Optional: \{\} <br /> |
-| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#condition-v1-meta) array_ | Conditions are the Operation's conditions: Progressing says why it stands where it does;<br />Stale, on a flavor operation whose outputs derive from the cluster's materials, whether a<br />rotation made them stale. |  | Optional: \{\} <br /> |
+| `renewed` _string array_ | Renewed lists the nodes whose certificates the Operation renewed. |  | Optional: \{\} <br /> |
+| `outputs` _object (keys:string, values:[OperationOutputStatus](#operationoutputstatus))_ | Outputs say where the outputs of a flavor operation went, by name. |  | Optional: \{\} <br /> |
+| `materials` _[MaterialVersion](#materialversion) array_ | Materials are the versions of the materials that a flavor operation's outputs derive from, as<br />read by its last successful run. The condition Stale compares them with the cluster's current<br />ones. |  | Optional: \{\} <br /> |
+| `expires` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Expires is when the first of the certificates issued by the last successful run expires. |  | Optional: \{\} <br /> |
+| `refreshed` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Refreshed is when the controller last repeated the operation because of stale outputs. |  | Optional: \{\} <br /> |
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#condition-v1-meta) array_ | Conditions are the Operation's conditions. Progressing explains its current phase. Stale is<br />set on a flavor operation whose outputs derive from the cluster's materials, and says whether<br />a rotation made them stale. |  | Optional: \{\} <br /> |
 
 
 #### OutputToStatus
@@ -1179,7 +1201,7 @@ _Appears in:_
 
 
 
-PruneRevokedOperation drops the cutoffs whose certificates have all expired.
+PruneRevokedOperation drops the cutoffs for which all affected certificates have expired.
 
 
 
@@ -1192,7 +1214,7 @@ _Appears in:_
 
 
 
-RecordedRotation is a rotation the secrets store records.
+RecordedRotation is a rotation recorded in the secrets store.
 
 
 
@@ -1201,7 +1223,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `target` _string_ | Target is <cluster>/<name>, as chalkctl rotate takes it. |  |  |
+| `target` _string_ | Target is <cluster>/<name>, as in chalkctl rotate. |  |  |
 | `phase` _string_ |  |  |  |
 | `applied` _boolean_ |  |  | Optional: \{\} <br /> |
 | `begun` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ |  |  |  |
@@ -1211,7 +1233,7 @@ _Appears in:_
 
 
 
-RenewOperation issues nodes of the cluster new node certificates from its node issuer, whether
+RenewOperation issues new node certificates to nodes of the cluster from its node issuer, whether
 or not they are due.
 
 
@@ -1222,16 +1244,17 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `nodes` _string array_ | Nodes are the nodes to renew. |  | Optional: \{\} <br /> |
-| `all` _boolean_ | All renews every node of the cluster, as after a rotation of the node issuer on a cluster<br />whose nodes do not renew their certificates themselves. |  | Optional: \{\} <br /> |
+| `all` _boolean_ | All renews every node of the cluster. This is needed after a rotation of the node issuer if<br />the nodes do not renew their certificates themselves. |  | Optional: \{\} <br /> |
 
 
 #### ResolvedImage
 
 
 
-ResolvedImage is an image of a cluster's catalogue pinned to a digest. The controller resolves
-an image's reference once and upgrades to that digest; when the tag moves later, it reports the
-move and keeps the pinned digest until the operator asks it to resolve the reference again.
+ResolvedImage is an image in a cluster's catalogue, pinned to a digest. The controller resolves
+an image's reference once and upgrades to that digest. If the tag moves later, the controller
+reports it, but keeps the pinned digest until the operator asks it to resolve the reference
+again.
 
 
 
@@ -1240,8 +1263,8 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `reference` _string_ | Reference is the reference the digest was resolved from, as ghcr.io/example/node-metal:v1. |  |  |
-| `digest` _string_ | Digest is the digest of the image's manifest the reference named, as sha256:3f1c…. |  |  |
+| `reference` _string_ | Reference is the reference the digest was resolved from, such as<br />ghcr.io/example/node-metal:v1. |  |  |
+| `digest` _string_ | Digest is the digest of the image's manifest at that reference, such as sha256:3f1c…. |  |  |
 | `resolvedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | ResolvedAt is when the controller resolved the reference. |  | Optional: \{\} <br /> |
 
 
@@ -1249,8 +1272,8 @@ _Appears in:_
 
 
 
-RevokeOperation revokes a name's certificates issued until the Operation runs, on the cluster,
-or retires the name for good, as chalkctl node revoke does.
+RevokeOperation revokes the certificates of a name that were issued before the Operation runs, or
+retires the name for good, like chalkctl node revoke.
 
 
 
@@ -1259,16 +1282,16 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `name` _string_ | Name is the node's or client's name, which its certificates carry. |  | MinLength: 1 <br /> |
-| `reason` _string_ | Reason is kept with the cutoff, as why the name was revoked. |  | Optional: \{\} <br /> |
-| `retire` _boolean_ | Retire retires the name: no certificate is ever issued for it again, and the cluster's own<br />software refuses it too. A retired name cannot be restored. |  | Optional: \{\} <br /> |
+| `name` _string_ | Name is the node's or client's name, as in its certificates. |  | MinLength: 1 <br /> |
+| `reason` _string_ | Reason is why the name was revoked. It is kept with the cutoff. |  | Optional: \{\} <br /> |
+| `retire` _boolean_ | Retire retires the name for good. No certificate is ever issued for it again, and the<br />cluster's own software refuses it too. A retired name cannot be restored. |  | Optional: \{\} <br /> |
 
 
 #### RevokedName
 
 
 
-RevokedName is a name with a cutoff: its certificates issued before IssuedBefore are refused.
+RevokedName is a name with a cutoff. Its certificates issued before IssuedBefore are refused.
 
 
 
@@ -1286,8 +1309,8 @@ _Appears in:_
 
 
 
-Rollout are defaults of runs. A cluster sets them, and a pool narrows them: the smaller
-maxUnavailable and the shorter trial win, and disruption is allowed only where both allow it.
+Rollout holds defaults for runs. A cluster sets them and a pool can narrow them. The smaller
+maxUnavailable and the shorter trial apply, and disruption is allowed only if both allow it.
 
 
 
@@ -1299,8 +1322,8 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `maxUnavailable` _integer_ | MaxUnavailable is how many nodes an upgrade takes down at once. |  | Minimum: 1 <br />Optional: \{\} <br /> |
 | `stopOnFailure` _boolean_ | StopOnFailure is whether a run stops at its first failure. |  | Optional: \{\} <br /> |
-| `trial` _string_ | Trial is the trial of a config apply, a duration such as 10m. |  | MinLength: 1 <br />Optional: \{\} <br /> |
-| `allowDisruption` _boolean_ | AllowDisruption is whether a run, and a disrupt Operation's hold of a node, may pass a gate<br />that disrupts the workloads, such as a reboot that costs a cluster's quorum. |  | Optional: \{\} <br /> |
+| `trial` _string_ | Trial is how long an applied config is on trial, a duration such as 10m. |  | MinLength: 1 <br />Optional: \{\} <br /> |
+| `allowDisruption` _boolean_ | AllowDisruption says whether a gate that disrupts the workloads may be passed, for example by<br />a reboot that costs a cluster its quorum. It applies to runs and to a disrupt Operation's<br />hold of a node. |  | Optional: \{\} <br /> |
 
 
 #### RotateOperation
@@ -1308,7 +1331,7 @@ _Appears in:_
 
 
 RotateOperation rotates the cluster's CA, its node issuer, or a material or group of materials
-that the cluster's images declare, as chalkctl rotate <cluster>/<target> does.
+that the cluster's images declare, like chalkctl rotate <cluster>/<target>.
 
 
 
@@ -1317,15 +1340,15 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `target` _string_ | Target is what rotates: ca for the cluster CA, node-issuer for its node issuer, or a<br />material or group of materials the cluster's images declare, as chalkctl rotate names it<br />after "<cluster>/". |  | MinLength: 1 <br /> |
-| `finishNow` _boolean_ | FinishNow finishes without waiting for an overridable guard, as the cluster CA's old client<br />certificates or outputs not yet refreshed. It can be set at any time, also when the<br />Operation is created, and once set it stays set. It never removes an old value data still<br />needs: a guard that protects data is not overridable. |  | Optional: \{\} <br /> |
+| `target` _string_ | Target is what to rotate: ca for the cluster CA, node-issuer for its node issuer, or a<br />material or group of materials the cluster's images declare. It is the part after<br />"<cluster>/" in chalkctl rotate. |  | MinLength: 1 <br /> |
+| `finishNow` _boolean_ | FinishNow finishes without waiting for guards that can be overridden, such as old client<br />certificates of the cluster CA or outputs that are not refreshed yet. It can be set at any<br />time, including at creation, and cannot be unset. It never removes an old value that data<br />still needs, because a guard that protects data cannot be overridden. |  | Optional: \{\} <br /> |
 
 
 #### RotationGuard
 
 
 
-RotationGuard is a wait a rotation's finish asks for.
+RotationGuard is something a rotation must wait for before it can finish.
 
 
 
@@ -1335,12 +1358,12 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `kind` _[RotationGuardKind](#rotationguardkind)_ |  |  | Enum: [Time Hook Outputs] <br /> |
-| `name` _string_ | Name tells the guards of one rotation apart: clientCertificates, finishAfter, outputs, or<br />the flavor's name of a Hook guard. |  |  |
-| `reason` _string_ | Reason says what is waited for. |  |  |
-| `until` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Until is when a Time guard passes by itself. |  | Optional: \{\} <br /> |
-| `overridable` _boolean_ | Overridable is set when spec.rotate.finishNow goes past it. |  | Optional: \{\} <br /> |
+| `name` _string_ | Name identifies the guard within its rotation: clientCertificates, finishAfter, outputs, or<br />the name the flavor gives a Hook guard. |  |  |
+| `reason` _string_ | Reason describes what the guard waits for. |  |  |
+| `until` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | Until is when a Time guard passes on its own. |  | Optional: \{\} <br /> |
+| `overridable` _boolean_ | Overridable is set if spec.rotate.finishNow skips the guard. |  | Optional: \{\} <br /> |
 | `answer` _string_ | Answer is a Hook guard's last answer: RETRY, DENIED <reason> or UNANSWERED. |  | Optional: \{\} <br /> |
-| `outputs` _string array_ | Outputs are the stale outputs an Outputs guard waits for, as "Operation <namespace>/<name>"<br />or a file's path. |  | Optional: \{\} <br /> |
+| `outputs` _string array_ | Outputs are the stale outputs an Outputs guard waits for, each as "Operation<br /><namespace>/<name>" or a file's path. |  | Optional: \{\} <br /> |
 | `overdue` _boolean_ | Overdue is set once the guard has held longer than the flavor expects. |  | Optional: \{\} <br /> |
 
 
@@ -1348,7 +1371,7 @@ _Appears in:_
 
 _Underlying type:_ _string_
 
-RotationGuardKind is what a guard waits for.
+RotationGuardKind is the kind of event a guard waits for.
 
 _Validation:_
 - Enum: [Time Hook Outputs]
@@ -1358,7 +1381,7 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `Time` | GuardTime passes by itself at Until.<br /> |
+| `Time` | GuardTime passes on its own at Until.<br /> |
 | `Hook` | GuardHook passes once a hook of the cluster's flavor answers OK.<br /> |
 | `Outputs` | GuardOutputs passes once every output derived from the rotated materials is refreshed.<br /> |
 
@@ -1367,7 +1390,7 @@ _Appears in:_
 
 
 
-RotationPolicy says whether the controller rotates material in its renewal window.
+RotationPolicy says whether the controller rotates material when it enters its renewal window.
 
 
 
@@ -1376,15 +1399,15 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `auto` _boolean_ | Auto rotates material in its renewal window without an operator. |  |  |
+| `auto` _boolean_ | Auto rotates material in its renewal window without an operator's request. |  |  |
 
 
 #### RunOperation
 
 
 
-RunOperation runs an operation that the descriptor of the cluster's images declares, as chalkctl
-run does.
+RunOperation runs an operation that the descriptor of the cluster's images declares, like
+chalkctl run.
 
 
 
@@ -1393,16 +1416,16 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `operation` _string_ | Operation is "<flavor>/<operation>", as kubernetes/kubeconfig. |  | Pattern: `^[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-a-z0-9]*[a-z0-9])?$` <br /> |
-| `args` _[JSON](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#json-v1-apiextensions-k8s-io)_ | Args are the operation's arguments by name; those left out take their defaults. |  | Type: object <br />Optional: \{\} <br /> |
-| `outputs` _object (keys:string, values:[OperationOutput](#operationoutput))_ | Outputs say where each output the operation declares goes; every one must be named. |  | Optional: \{\} <br /> |
+| `operation` _string_ | Operation is "<flavor>/<operation>", such as kubernetes/kubeconfig. |  | Pattern: `^[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-a-z0-9]*[a-z0-9])?$` <br /> |
+| `args` _[JSON](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#json-v1-apiextensions-k8s-io)_ | Args are the operation's arguments by name. Arguments that are left out take their defaults. |  | Type: object <br />Optional: \{\} <br /> |
+| `outputs` _object (keys:string, values:[OperationOutput](#operationoutput))_ | Outputs say where each output of the operation goes. Every output the operation declares must<br />be listed. |  | Optional: \{\} <br /> |
 
 
 #### SecretsFile
 
 
 
-SecretsFile is a secrets file of chalkctl's.
+SecretsFile is a secrets file for chalkctl.
 
 
 
@@ -1418,8 +1441,8 @@ _Appears in:_
 
 
 
-SecretsSource is where the cluster's secrets are: a Kubernetes Secret of the namespace.
-chalkctl also takes a secrets file.
+SecretsSource is where the cluster's secrets are: a Kubernetes Secret in the namespace. chalkctl
+also accepts a secrets file.
 
 
 
@@ -1428,7 +1451,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `file` _[SecretsFile](#secretsfile)_ | File is a secrets file, relative to the file that declares the Cluster. chalkctl reads it;<br />the API server refuses it. |  | Optional: \{\} <br /> |
+| `file` _[SecretsFile](#secretsfile)_ | File is a secrets file, relative to the file that declares the Cluster. Only chalkctl reads<br />it, and the API server refuses it. |  | Optional: \{\} <br /> |
 | `secretRef` _[LocalRef](#localref)_ | SecretRef names a Kubernetes Secret that holds the secrets. |  | Optional: \{\} <br /> |
 
 

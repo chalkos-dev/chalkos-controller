@@ -30,8 +30,9 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          MachinePool is what a part of a cluster shares: the image its machines run, the config they
-          get, defaults for runs and documents rendered per machine. It creates no machines of its own.
+          MachinePool is what a part of a cluster shares: the image its machines run, the config they get,
+          defaults for runs, and documents rendered per machine. The controller creates a Machine object
+          for each machine listed inline, but no actual machine.
         properties:
           apiVersion:
             description: |-
@@ -53,10 +54,18 @@ spec:
           spec:
             description: MachinePoolSpec is a MachinePool's spec.
             properties:
+              architecture:
+                description: |-
+                  Architecture is the architecture of the pool's machines that do not set their own. It is
+                  x86-64, the default, or arm64.
+                enum:
+                - x86-64
+                - arm64
+                type: string
               clusterRef:
                 description: |-
-                  ClusterRef names the cluster the pool's machines belong to. It is immutable, as the
-                  clusterRef of the pool's Machines is.
+                  ClusterRef names the cluster the pool's machines belong to. It is immutable, like the
+                  clusterRef of the pool's Machines.
                 properties:
                   name:
                     description: Name of the object.
@@ -70,12 +79,12 @@ spec:
                   rule: self == oldSelf
               configs:
                 description: |-
-                  Configs are MachineConfigs every machine of the pool gets, after its cluster's and before
-                  its own.
+                  Configs are the MachineConfigs that every machine of the pool gets, after its cluster's and
+                  before its own.
                 items:
                   description: |-
-                    ConfigRef names a MachineConfig of the namespace, or of the cluster files, whose documents a
-                    cluster, pool or machine gets.
+                    ConfigRef names a MachineConfig, in the namespace or in the cluster files. A cluster, pool or
+                    machine gets its documents.
                   properties:
                     name:
                       description: Name of the MachineConfig.
@@ -87,9 +96,9 @@ spec:
                 type: array
               files:
                 description: |-
-                  Files are config files every machine of the pool gets after Configs: paths and globs
-                  relative to the file that declares the pool. chalkctl reads them; the API server refuses
-                  them, and chalkctl cluster import turns each into a MachineConfig.
+                  Files are config files that every machine of the pool gets after Configs. They are paths and
+                  globs relative to the file that declares the pool. Only chalkctl reads them, and the API
+                  server refuses them. chalkctl cluster import turns each file into a MachineConfig.
                 items:
                   type: string
                 type: array
@@ -97,28 +106,37 @@ spec:
                 - message: files is resolved by chalkctl; use chalkctl cluster import
                   rule: "false"
               imageName:
-                description: ImageName is the image the pool's machines run, of its
-                  Cluster's images.
+                description: ImageName is the image the pool's machines run, by its
+                  name in the Cluster's images.
                 pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
                 type: string
               machines:
                 additionalProperties:
-                  description: MachineSettings are what a machine has of its own,
+                  description: MachineSettings are the settings of a single machine,
                     inline in a pool or in a Machine.
                   properties:
                     address:
-                      description: 'Address is where the node''s chalkd answers: a
-                        host or host:port. Empty until known.'
+                      description: 'Address is where the node''s chalkd can be reached:
+                        a host or host:port. Empty until known.'
                       minLength: 1
+                      type: string
+                    architecture:
+                      description: |-
+                        Architecture is the machine's architecture: x86-64 or arm64. When omitted, the pool's
+                        applies. When the image's reference names an index of several architectures, it selects the
+                        image the machine gets.
+                      enum:
+                      - x86-64
+                      - arm64
                       type: string
                     configs:
                       description: |-
-                        Configs are the machine's own MachineConfigs, which it gets after its cluster's and its
+                        Configs are the machine's own MachineConfigs. It gets them after its cluster's and its
                         pool's.
                       items:
                         description: |-
-                          ConfigRef names a MachineConfig of the namespace, or of the cluster files, whose documents a
-                          cluster, pool or machine gets.
+                          ConfigRef names a MachineConfig, in the namespace or in the cluster files. A cluster, pool or
+                          machine gets its documents.
                         properties:
                           name:
                             description: Name of the MachineConfig.
@@ -130,15 +148,15 @@ spec:
                       type: array
                     facts:
                       description: |-
-                        Facts are values about the machine that its pool's nodeTemplate reads as
-                        machine.spec.facts, such as its root disk or rack.
+                        Facts are values about the machine, such as its root disk or rack. Its pool's nodeTemplate
+                        reads them as machine.spec.facts.
                       type: object
                       x-kubernetes-preserve-unknown-fields: true
                     files:
                       description: |-
-                        Files are the machine's own config files, which it gets after Configs: paths and globs
-                        relative to the file that declares the machine. chalkctl reads them; the API server refuses
-                        them, and chalkctl cluster import turns each into a MachineConfig.
+                        Files are the machine's own config files, which it gets after Configs. They are paths and
+                        globs relative to the file that declares the machine. Only chalkctl reads them, and the API
+                        server refuses them. chalkctl cluster import turns each file into a MachineConfig.
                       items:
                         type: string
                       type: array
@@ -149,37 +167,37 @@ spec:
                     fingerprint:
                       description: |-
                         Fingerprint is the fingerprint of the certificate the node presents in maintenance mode,
-                        as its console shows it, with or without "sha256:" and colons. When it is set, the
-                        controller installs the node only if its certificate has this fingerprint. Without it, the
-                        controller trusts the certificate the node presents first and records its fingerprint in
-                        status.os.fingerprint. chalkctl does not read it.
+                        which its console shows. It can be written with or without "sha256:" and colons. If set, the
+                        controller installs the node only if its certificate has this fingerprint. Otherwise the
+                        controller trusts the first certificate the node presents and records its fingerprint in
+                        status.os.fingerprint. chalkctl does not read this field.
                       minLength: 1
                       type: string
                     locked:
                       description: |-
-                        Locked leaves the node out of runs over all of its cluster's nodes; a run that names the
-                        node still includes it.
+                        Locked excludes the node from runs over all of its cluster's nodes. A run that names the node
+                        still includes it.
                       type: boolean
                   type: object
                 description: |-
-                  Machines are machines of the pool by name, listed inline. The controller creates a Machine
-                  for each, owned by the pool, and keeps it in line with its entry: a change goes into the
-                  pool, not the Machine.
+                  Machines are the pool's inline machines, by name. The controller creates a Machine for each
+                  entry, owned by the pool, and keeps it in line with the entry. Make changes in the pool, not
+                  in the Machine.
                 type: object
                 x-kubernetes-validations:
                 - message: machine names are lower-case letters, digits, '-' and '.'
                   rule: self.all(k, k.matches('^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'))
               nodeTemplate:
                 description: |-
-                  NodeTemplate are config documents rendered for each machine of the pool. A string that is
-                  exactly ${expr} becomes the value of the CEL expression expr; ${expr} inside text becomes
-                  its value as text. Expressions read machine: metadata.name, spec.poolRef.name,
-                  spec.address, spec.facts and spec.locked.
+                  NodeTemplate holds config documents that are rendered for each machine of the pool. A string
+                  that is exactly ${expr} becomes the value of the CEL expression expr. In a longer string,
+                  ${expr} is replaced by its value as text. Expressions read machine: metadata.name,
+                  spec.poolRef.name, spec.address, spec.facts and spec.locked.
                 items:
                   description: |-
-                    ConfigDocument is a config document of a MachineConfig or of a pool's nodeTemplate. The CRD
-                    requires apiVersion, kind and metadata and keeps every other field as written: chalkctl reads
-                    the document, so the API server checks neither its metadata nor its other fields.
+                    ConfigDocument is a config document in a MachineConfig or in a pool's nodeTemplate. The CRD
+                    requires apiVersion, kind and metadata, and keeps every other field as written. The API server
+                    does not check the metadata or the other fields, because chalkctl reads the document.
                   properties:
                     apiVersion:
                       description: APIVersion is the document's API version.
@@ -201,13 +219,14 @@ spec:
                   x-kubernetes-preserve-unknown-fields: true
                 type: array
               rollout:
-                description: Rollout are defaults of runs over the pool's machines,
-                  which narrow the cluster's.
+                description: Rollout holds the defaults for runs over the pool's machines.
+                  It narrows the cluster's.
                 properties:
                   allowDisruption:
                     description: |-
-                      AllowDisruption is whether a run, and a disrupt Operation's hold of a node, may pass a gate
-                      that disrupts the workloads, such as a reboot that costs a cluster's quorum.
+                      AllowDisruption says whether a gate that disrupts the workloads may be passed, for example by
+                      a reboot that costs a cluster its quorum. It applies to runs and to a disrupt Operation's
+                      hold of a node.
                     type: boolean
                   maxUnavailable:
                     description: MaxUnavailable is how many nodes an upgrade takes
@@ -220,8 +239,8 @@ spec:
                       failure.
                     type: boolean
                   trial:
-                    description: Trial is the trial of a config apply, a duration
-                      such as 10m.
+                    description: Trial is how long an applied config is on trial,
+                      a duration such as 10m.
                     minLength: 1
                     type: string
                 type: object
