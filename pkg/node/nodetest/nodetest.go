@@ -8,10 +8,12 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -415,8 +417,30 @@ func Image(t testing.TB, rootHash string) (tag, digest string) {
 // moves the tag. It returns the reference by digest.
 func Push(t testing.TB, ref, rootHash string) string {
 	t.Helper()
+	return pushFor(t, ref, "x86-64", rootHash)
+}
+
+// PushIndex pushes the same image as Image for several architectures, and an index of them to the
+// tag ref. rootHashes has the root hash of each architecture. It returns the index's reference by
+// digest, and that of each architecture's image.
+func PushIndex(t testing.TB, ref string, rootHashes map[string]string) (index string, images map[string]string) {
+	t.Helper()
+	images = map[string]string{}
+	for a, rootHash := range rootHashes {
+		images[a] = pushFor(t, ref+"-"+a, a, rootHash)
+	}
+	index, err := ociimage.PushIndex(t.Context(), ref, slices.Sorted(maps.Values(images)), ocitest.Source(t, ref))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return index, images
+}
+
+// pushFor is Push for an architecture.
+func pushFor(t testing.TB, ref, architecture, rootHash string) string {
+	t.Helper()
 	md := `{"schemaVersion": 0, "id": "chalkos", "name": "test-metal", "platform": "metal", "rootHash": "` + rootHash + `", "kinds": []}`
-	img := ocitest.Image(t, ociimage.Header{ImageID: "chalkos", RootHash: rootHash, Architecture: "x86-64", Platform: "metal", Tag: "v1"},
+	img := ocitest.Image(t, ociimage.Header{ImageID: "chalkos", RootHash: rootHash, Architecture: architecture, Platform: "metal", Tag: "v1"},
 		ociimage.Contract{Metadata: []byte(md), Schemas: schematest.Files(t, sdktest.Schemas...),
 			Definitions: map[string][]byte{"50-state.conf": []byte("[Partition]\nLabel=state\n")}})
 	return ocitest.Push(t, img, ref)

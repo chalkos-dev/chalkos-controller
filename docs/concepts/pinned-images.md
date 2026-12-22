@@ -36,6 +36,22 @@ the first node, by name, whose pool runs the image, as
 name its images by tag, and the mirror's answer is the digest the controller pins. With no node
 that runs the image, the controller reads the tag from its registry alone, over HTTPS only.
 
+## Images for several architectures
+
+A reference can name an index, which offers the images of several architectures under one tag. The
+controller then pins the digest of the index, and each node gets the image of its architecture from
+it. Set `architecture` on a Machine or a MachinePool to `x86-64` or `arm64`; the default is `x86-64`.
+
+If the index has no image for a Machine's architecture, the controller installs nothing on it, and
+the Machine's `Installed` condition is `False` with reason `ImageUnreadable`. The controller reads
+the tag for the first node, by name, whose pool runs the image. If the index lacks the architecture
+of that node, the image is [not pinned](#before-an-image-is-pinned) and the Cluster starts no run.
+
+A tag that named a single image and now names an index has moved like any other tag: the nodes keep
+their image until the Cluster's images are resolved again. Releases of the controller before the one
+that builds against chalkos 0.39.0 cannot read an index, so update the controller before you push
+one under a tag that a Cluster uses.
+
 ## When a tag moves
 
 The controller reads each tag again every `--observe-interval`. A tag that names another digest

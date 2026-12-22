@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -89,8 +90,9 @@ func pinImages(ctx context.Context, c *v1.Cluster, resolve bool, now time.Time, 
 	return cond
 }
 
-// digestOf returns the digest of the image that ref names. For a reference by digest that is the
-// digest itself; for a tag it asks the registry.
+// digestOf returns the digest that ref names. For a reference by digest that is the digest itself;
+// for a tag it asks the registry. If the tag names an index of several architectures, it is the
+// digest of the index, from which each node gets the image of its architecture.
 //
 // Like Cluster.Artifact, it reads through the Mirror and Registry documents of the first node that
 // runs the image. If no node does, or the objects do not build, it asks ref's registry directly
@@ -124,7 +126,8 @@ func digestOf(ctx context.Context, sr client.Reader, objs kube.Objects, ref stri
 	if err != nil {
 		return "", err
 	}
-	return a.Reference[strings.LastIndex(a.Reference, "@")+1:], nil
+	pin := cmp.Or(a.Index, a.Reference)
+	return pin[strings.LastIndex(pin, "@")+1:], nil
 }
 
 // pinned replaces the image references in objs.Cluster with the digests from its status.images. It
