@@ -41,10 +41,11 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          Machine is a node of a MachinePool. Its name is the node's name, which install writes into the
-          node's certificate, so a Machine is never renamed and its name never reused. A Machine is
-          written by hand, or created by the controller from an entry of its pool's machines; the pool
-          owns such a Machine, and the controller keeps it in line with the entry.
+          Machine is a node of a MachinePool. Its name is the node's name, which is written into the node's
+          certificate at install. A Machine can therefore not be renamed, and its name must not be reused.
+          A Machine is either written by hand or created by the controller from an entry in its pool's
+          machines. In the second case the pool owns it, and the controller keeps it in line with the
+          entry.
         properties:
           apiVersion:
             description: |-
@@ -67,14 +68,23 @@ spec:
             description: MachineSpec is a Machine's spec.
             properties:
               address:
-                description: 'Address is where the node''s chalkd answers: a host
-                  or host:port. Empty until known.'
+                description: 'Address is where the node''s chalkd can be reached:
+                  a host or host:port. Empty until known.'
                 minLength: 1
+                type: string
+              architecture:
+                description: |-
+                  Architecture is the machine's architecture: x86-64 or arm64. When omitted, the pool's
+                  applies. When the image's reference names an index of several architectures, it selects the
+                  image the machine gets.
+                enum:
+                - x86-64
+                - arm64
                 type: string
               clusterRef:
                 description: |-
-                  ClusterRef names the cluster the machine belongs to, which its pool's clusterRef names too.
-                  It lets the cluster's objects be found by the cluster alone.
+                  ClusterRef names the cluster the machine belongs to. It must match the clusterRef of its
+                  pool. It makes it possible to find a cluster's objects without reading the pools.
                 properties:
                   name:
                     description: Name of the object.
@@ -88,12 +98,12 @@ spec:
                   rule: self == oldSelf
               configs:
                 description: |-
-                  Configs are the machine's own MachineConfigs, which it gets after its cluster's and its
+                  Configs are the machine's own MachineConfigs. It gets them after its cluster's and its
                   pool's.
                 items:
                   description: |-
-                    ConfigRef names a MachineConfig of the namespace, or of the cluster files, whose documents a
-                    cluster, pool or machine gets.
+                    ConfigRef names a MachineConfig, in the namespace or in the cluster files. A cluster, pool or
+                    machine gets its documents.
                   properties:
                     name:
                       description: Name of the MachineConfig.
@@ -105,15 +115,15 @@ spec:
                 type: array
               facts:
                 description: |-
-                  Facts are values about the machine that its pool's nodeTemplate reads as
-                  machine.spec.facts, such as its root disk or rack.
+                  Facts are values about the machine, such as its root disk or rack. Its pool's nodeTemplate
+                  reads them as machine.spec.facts.
                 type: object
                 x-kubernetes-preserve-unknown-fields: true
               files:
                 description: |-
-                  Files are the machine's own config files, which it gets after Configs: paths and globs
-                  relative to the file that declares the machine. chalkctl reads them; the API server refuses
-                  them, and chalkctl cluster import turns each into a MachineConfig.
+                  Files are the machine's own config files, which it gets after Configs. They are paths and
+                  globs relative to the file that declares the machine. Only chalkctl reads them, and the API
+                  server refuses them. chalkctl cluster import turns each file into a MachineConfig.
                 items:
                   type: string
                 type: array
@@ -123,21 +133,21 @@ spec:
               fingerprint:
                 description: |-
                   Fingerprint is the fingerprint of the certificate the node presents in maintenance mode,
-                  as its console shows it, with or without "sha256:" and colons. When it is set, the
-                  controller installs the node only if its certificate has this fingerprint. Without it, the
-                  controller trusts the certificate the node presents first and records its fingerprint in
-                  status.os.fingerprint. chalkctl does not read it.
+                  which its console shows. It can be written with or without "sha256:" and colons. If set, the
+                  controller installs the node only if its certificate has this fingerprint. Otherwise the
+                  controller trusts the first certificate the node presents and records its fingerprint in
+                  status.os.fingerprint. chalkctl does not read this field.
                 minLength: 1
                 type: string
               locked:
                 description: |-
-                  Locked leaves the node out of runs over all of its cluster's nodes; a run that names the
-                  node still includes it.
+                  Locked excludes the node from runs over all of its cluster's nodes. A run that names the node
+                  still includes it.
                 type: boolean
               poolRef:
                 description: |-
-                  PoolRef names the pool the machine belongs to, which gives it its cluster, image and shared
-                  config.
+                  PoolRef names the pool the machine belongs to. The pool determines its cluster, image and
+                  shared config.
                 properties:
                   name:
                     description: Name of the object.
@@ -151,8 +161,8 @@ spec:
             - poolRef
             type: object
           status:
-            description: MachineStatus is a Machine's status, the controller's view
-              of the node.
+            description: 'MachineStatus is a Machine''s status: what the controller
+              knows about the node.'
             properties:
               conditions:
                 description: |-
@@ -217,7 +227,7 @@ spec:
                 - type
                 x-kubernetes-list-type: map
               config:
-                description: Config are the versions of the node's config.
+                description: Config holds the versions of the node's config.
                 properties:
                   desired:
                     description: Desired is the version of the documents the controller
@@ -227,8 +237,8 @@ spec:
                     description: Running is the version the node runs.
                     type: string
                   staged:
-                    description: Staged is the version the node has staged for its
-                      next boot.
+                    description: Staged is the version staged for the node's next
+                      boot.
                     type: string
                 type: object
               observedGeneration:
@@ -246,14 +256,14 @@ spec:
                     type: string
                   certificateRenewAt:
                     description: |-
-                      CertificateRenewAt is from when the node's chalkd certificate is due for renewal, two
-                      thirds into its lifetime.
+                      CertificateRenewAt is when the node's chalkd certificate becomes due for renewal, after two
+                      thirds of its lifetime.
                     format: date-time
                     type: string
                   desiredRootHash:
                     description: |-
-                      DesiredRootHash is the root hash of the image the machine's pool names, which the controller
-                      upgrades the node to.
+                      DesiredRootHash is the root hash of the image the machine's pool names. The controller
+                      upgrades the node to it.
                     type: string
                   fingerprint:
                     description: Fingerprint is the fingerprint of the node's chalkd
@@ -263,8 +273,8 @@ spec:
                     description: RootHash is the root hash of the image the node runs.
                     type: string
                   stagedRootHash:
-                    description: StagedRootHash is the root hash of the image the
-                      node has staged for its next boot.
+                    description: StagedRootHash is the root hash of the image staged
+                      for the node's next boot.
                     type: string
                   trustGeneration:
                     description: TrustGeneration is the generation of the trust the
@@ -273,7 +283,7 @@ spec:
                     type: integer
                 type: object
               phase:
-                description: Phase is where the machine is in its life.
+                description: Phase is the phase of the machine's life.
                 enum:
                 - Pending
                 - Maintenance
@@ -285,12 +295,12 @@ spec:
                 - Failed
                 type: string
               update:
-                description: Update is where the node stands in its cluster's last
-                  run.
+                description: Update is the node's state in its cluster's last run.
                 properties:
                   delivery:
-                    description: 'Delivery is how the run changes the node: live for
-                      config alone, reboot for an image.'
+                    description: |-
+                      Delivery is how the run changes the node: live if only the config changes, reboot for an
+                      image.
                     type: string
                   dispatched:
                     description: Dispatched is when the run sent the node its last
@@ -308,7 +318,7 @@ spec:
                       Staging, Rebooting, Trial or Done.
                     type: string
                   step:
-                    description: Step is the ensure step the node is in, as ensure-booted.
+                    description: Step is the ensure step the node is in, such as ensure-booted.
                     type: string
                 required:
                 - run

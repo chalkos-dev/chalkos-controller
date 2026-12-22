@@ -35,9 +35,9 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          Endpoint is an Endpoint document of a cluster's config held as an object, such as the address
-          a load balancer got. Its cluster's nodes get it next to the documents of the cluster's files; a
-          document of the same name in those files is refused.
+          Endpoint is an Endpoint document of a cluster's config in the form of an object, for example with
+          the address a load balancer got. The cluster's nodes get it together with the documents of the
+          cluster's files. A document of the same name in those files is refused.
         properties:
           apiVersion:
             description: |-
@@ -58,8 +58,8 @@ spec:
             type: object
           spec:
             description: |-
-              EndpointSpec is an Endpoint object's spec: an Endpoint document of its cluster's config, which
-              fields such as a Kubernetes Cluster's endpoint reference with an endpointRef.
+              EndpointSpec is an Endpoint object's spec. It becomes an Endpoint document in its cluster's
+              config. Fields such as the endpoint of a Kubernetes Cluster refer to it with an endpointRef.
             properties:
               addresses:
                 description: Addresses are the endpoint's IP addresses.
@@ -73,7 +73,7 @@ spec:
                 - message: addresses are IP addresses
                   rule: self.all(a, isIP(a))
               clusterRef:
-                description: ClusterRef names the cluster whose config holds the document.
+                description: ClusterRef names the cluster whose config gets the document.
                 properties:
                   name:
                     description: Name of the object.
@@ -86,8 +86,8 @@ spec:
                 - message: clusterRef is immutable
                   rule: self == oldSelf
               host:
-                description: Host is the endpoint's DNS name, which URLs name; every
-                  dial uses the addresses.
+                description: Host is the endpoint's DNS name, for use in URLs. Connections
+                  always use the addresses.
                 type: string
               name:
                 description: Name is the Endpoint document's name in the cluster's
@@ -100,7 +100,7 @@ spec:
                   description: EndpointPort is a named port of an Endpoint.
                   properties:
                     name:
-                      description: Name of the port, which an endpointRef's port names.
+                      description: Name of the port, for use in an endpointRef's port.
                       maxLength: 63
                       minLength: 1
                       type: string
