@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.8.1](https://github.com/chalkos-dev/chalkos-controller/compare/v0.8.0...v0.8.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **runs:** read run records of controllers up to v0.8.0 ([#145](https://github.com/chalkos-dev/chalkos-controller/issues/145)) ([eb1350a](https://github.com/chalkos-dev/chalkos-controller/commit/eb1350a718044f0162b0185ed4969783965be584))
+
+
+### Dependencies
+
+* update chalkos to v0.38.0 ([#142](https://github.com/chalkos-dev/chalkos-controller/issues/142)) ([2f3d968](https://github.com/chalkos-dev/chalkos-controller/commit/2f3d9685827b8ccc19970f362ef2c1c30e00978d))
+
 ## [0.8.0](https://github.com/chalkos-dev/chalkos-controller/compare/v0.7.1...v0.8.0) (2026-12-14)
 
 
