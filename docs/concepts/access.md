@@ -52,6 +52,7 @@ describes. Keep a Secret that those users must not read in another namespace.
 
 What ProvisionClasses make is granted separately, through the aggregated ClusterRole
 `chalkos-controller-provision`, as [Provisioning](provisioning.md#how-to-write-a-class) describes.
+A class cannot read a Secret through an `externalRef`, whatever that ClusterRole grants.
 
 ## Who may run what
 

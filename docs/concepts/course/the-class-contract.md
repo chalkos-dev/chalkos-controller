@@ -99,7 +99,8 @@ Machines take their members' names { data-part="machines" data-lit="schema membe
 A fixed kind for each resource { data-part="check" data-lit="vms machines refs action" }
 :   `Engine.Check` in `pkg/provision/engine.go` compiles the graph with KRO's compiler against
     the API server's discovery, and then applies the controller's own rules. A resource is a
-    template or an `externalRef`, and its `apiVersion` and `kind` hold no expression. The
+    template or an `externalRef`, and its `apiVersion` and `kind` hold no expression. An
+    `externalRef` reads no Secret, because the controller may read the secrets stores. The
     controller needs every kind before a Provision exists: it asks for its permissions on each
     and watches what the class reads. A class that breaks a rule is `Ready=False` with the
     reason `CompileFailed`, and its Provisions wait with `ClassNotReady`. A kind that the API
@@ -351,7 +352,7 @@ Chapter 6 maps the mechanism to its files. This table maps each rule to what hol
 | --- | --- |
 | `chalkos` is reserved in a schema, in types and in values | `classSchema` in `pkg/provision/translate.go`, `Instance` in `pkg/provision/instance.go` |
 | A template names no namespace | `toRGD` in `pkg/provision/translate.go` |
-| Templates and externalRefs alone, a fixed kind, no cluster-scoped kind | `Engine.Check` in `pkg/provision/engine.go` |
+| Templates and externalRefs alone, a fixed kind, no cluster-scoped kind, no Secret read | `Engine.Check` in `pkg/provision/engine.go` |
 | Machines iterate the members and take their names | `machineRules` in `pkg/provision/rules.go` |
 | An externalRef reads in the Provision's namespace | `Loop.read` in `pkg/provision/loop.go` |
 | The labels and the field manager of every object | `Loop.apply` and `fieldManager` in `pkg/provision/loop.go` |

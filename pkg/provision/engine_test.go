@@ -97,3 +97,26 @@ func TestCheckRefusesNamespaces(t *testing.T) {
 		t.Errorf("Check = %v", err)
 	}
 }
+
+// An externalRef must not read Secrets, by name or by label. The controller may get every Secret of
+// the namespace, and a class could copy the value into any object. A class may still make a Secret.
+func TestCheckRefusesToReadSecrets(t *testing.T) {
+	for name, meta := range map[string]api.ExternalRefMetadata{
+		"by name":  {Name: "${schema.spec.chalkos.cluster}-secrets"},
+		"by label": {Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"pool": "w"}}},
+	} {
+		c := nodesClass(t)
+		c.Spec.Resources = append(c.Spec.Resources, api.ProvisionResource{ID: "store",
+			ExternalRef: &api.ExternalRef{APIVersion: "v1", Kind: "Secret", Metadata: meta}})
+		if _, err := liveEngine(t).Check(c); err == nil || !strings.Contains(err.Error(), "resource store: an externalRef reads no Secret") {
+			t.Errorf("%s: Check = %v", name, err)
+		}
+	}
+	c := nodesClass(t)
+	c.Spec.Resources = append(c.Spec.Resources, api.ProvisionResource{ID: "userdata", Template: js(t, map[string]any{
+		"apiVersion": "v1", "kind": "Secret", "metadata": map[string]any{"name": "userdata"},
+		"stringData": map[string]any{"zone": "${schema.spec.zone}"}})})
+	if _, err := liveEngine(t).Check(c); err != nil {
+		t.Errorf("a template of a Secret: Check = %v", err)
+	}
+}

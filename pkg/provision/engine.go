@@ -68,7 +68,8 @@ type CheckedNode struct {
 
 // Check compiles the class and checks the controller's own rules: apiVersion and kind must be fixed
 // and namespaced, templates must not set a namespace, resources may only be templates or
-// externalRefs, and Machines must be named after the members (machineRules).
+// externalRefs, externalRefs must not read Secrets, and Machines must be named after the members
+// (machineRules).
 func (e *Engine) Check(class *api.ProvisionClass) (Checked, error) {
 	probe := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": api.GroupVersion.String(), "kind": "Provision",
@@ -95,6 +96,11 @@ func (e *Engine) Check(class *api.ProvisionClass) (Checked, error) {
 		}
 		if !n.Namespaced {
 			return Checked{}, fmt.Errorf("resource %s: %s is cluster-scoped; a class makes and reads namespaced objects alone", id, n.GVR.Resource)
+		}
+		// The controller may get every Secret of the namespace, for the secrets stores. No grant of a
+		// platform admin would stand between a class and a cluster's keys.
+		if n.Kind == compiler.NodeKindRef && n.GVR.Group == "" && n.GVR.Resource == "secrets" {
+			return Checked{}, fmt.Errorf("resource %s: an externalRef reads no Secret, since a class could copy its values into any object; pass the Secret's name on to what uses it", id)
 		}
 		kind := n.Object.GetKind()
 		cn := CheckedNode{ID: id, Template: n.Kind == compiler.NodeKindTemplate, GVR: n.GVR, Kind: kind}

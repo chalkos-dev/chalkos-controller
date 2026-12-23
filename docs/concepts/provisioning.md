@@ -65,6 +65,9 @@ message "the graph compiles". A class that breaks one is `Ready=False` with reas
 - Every object is namespaced and lives in the Provision's namespace, so a template names no
   namespace, and an `externalRef` reads in the Provision's namespace alone.
 - Each resource has a fixed `apiVersion` and `kind`.
+- An `externalRef` reads no Secret. The controller may read every Secret of the namespace, so a
+  class could copy a cluster's keys into any object it makes. A class can pass a Secret's name on
+  to what uses the Secret.
 - A resource that makes Machines iterates `${schema.spec.chalkos.members}` with one `forEach`
   variable and names each Machine after its member, `${m.name}`. The controller picks the member
   names, so it knows which Machine belongs to which member.
