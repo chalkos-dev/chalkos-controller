@@ -156,6 +156,14 @@ func bootstrapAfter(t *testing.T, ns string, change func(*v1.MachineOS)) (sdktes
 	maint, installs := nodetest.Bootstrap(t, ca)
 	create(t, ns, tlsSecret("prod-installer", nodetest.BootstrapClient(t, ca, "prod-installer", time.Now())))
 	installCluster(t, ns, tag, secrets, v1.MachineSettings{Address: maint.Addr}, true, secretRef("prod-installer"))
+	unpauseAfter(t, ns, change)
+	return maint, installs
+}
+
+// unpauseAfter waits until the paused Cluster c holds back the install of n1, applies change to
+// n1's status and unpauses the Cluster.
+func unpauseAfter(t *testing.T, ns string, change func(*v1.MachineOS)) {
+	t.Helper()
 	eventually(t, func() error {
 		return machine(t, ns, "n1", func(m *v1.Machine) error {
 			return condition(m.Status.Conditions, v1.ConditionInstalled, metav1.ConditionFalse, controllers.ReasonPaused)
@@ -173,7 +181,6 @@ func bootstrapAfter(t *testing.T, ns string, change func(*v1.MachineOS)) (sdktes
 		return k8sClient.Status().Update(t.Context(), &m)
 	})
 	update(t, ns, "c", &v1.Cluster{}, func(c *v1.Cluster) { c.Spec.Paused = false })
-	return maint, installs
 }
 
 // TestAnUnknownCertificateAtAnInstalledMachine: if the address of an installed Machine answers with
@@ -202,6 +209,48 @@ func TestAnUnknownCertificateAtAnInstalledMachine(t *testing.T) {
 	})
 	if n := len(installs.Headers()); n != 0 {
 		t.Fatalf("%d installs sent to an unknown certificate at an installed machine", n)
+	}
+	update(t, ns, "p", &v1.MachinePool{}, func(p *v1.MachinePool) {
+		p.Spec.Machines["n1"] = v1.MachineSettings{Address: maint.Addr, Fingerprint: "sha256:" + maint.Fingerprint}
+	})
+	eventually(t, func() error {
+		if len(installs.Headers()) == 0 {
+			return fmt.Errorf("no install yet")
+		}
+		return event(t, ns, "n1", "FingerprintVerified")
+	})
+}
+
+// TestAMaintenanceClaimAtAnInstalledMachine: a server at the address of an installed Machine gets no
+// install either if it says that it is in maintenance mode, because nothing verifies that answer.
+// Once spec.fingerprint is set to its fingerprint, it is installed.
+func TestAMaintenanceClaimAtAnInstalledMachine(t *testing.T) {
+	ns := namespace(t)
+	secrets := nodetest.Secrets(t, "c")
+	tag, _ := nodetest.Image(t, otherRootHash)
+	maint, installs := nodetest.Maintenance(t, secrets)
+	installCluster(t, ns, tag, secrets, v1.MachineSettings{Address: maint.Addr}, true)
+	recorded := strings.Repeat("00", 32)
+	unpauseAfter(t, ns, func(os *v1.MachineOS) { os.RootHash, os.Fingerprint = otherRootHash, recorded })
+	eventually(t, func() error {
+		return machine(t, ns, "n1", func(m *v1.Machine) error {
+			if m.Status.Phase != v1.MachineUnreachable {
+				return fmt.Errorf("phase %s", m.Status.Phase)
+			}
+			if err := condition(m.Status.Conditions, v1.ConditionReady, metav1.ConditionFalse, controllers.ReasonUnknownIdentity); err != nil {
+				return err
+			}
+			if msg := meta.FindStatusCondition(m.Status.Conditions, v1.ConditionReady).Message; !strings.Contains(msg, maint.Fingerprint) {
+				return fmt.Errorf("Ready message %q does not name the fingerprint %s", msg, maint.Fingerprint)
+			}
+			if m.Status.OS.Fingerprint != recorded {
+				return fmt.Errorf("the server's fingerprint %s replaced the recorded one", m.Status.OS.Fingerprint)
+			}
+			return nil
+		})
+	})
+	if n := len(installs.Headers()); n != 0 {
+		t.Fatalf("%d installs sent to a server that only says it is in maintenance mode", n)
 	}
 	update(t, ns, "p", &v1.MachinePool{}, func(p *v1.MachinePool) {
 		p.Spec.Machines["n1"] = v1.MachineSettings{Address: maint.Addr, Fingerprint: "sha256:" + maint.Fingerprint}

@@ -67,14 +67,14 @@ func Observe(ctx context.Context, addr string, s clustersecrets.Secrets, name st
 }
 
 // UnknownCertificate reports whether Observe failed because the cluster CAs did not issue the
-// node's certificate, and the node did not say that it is in maintenance mode. It returns that
-// certificate if the error has it.
+// node's certificate. It returns that certificate if the error has it.
 //
-// There are two possible causes. The node may be in maintenance mode with a Bootstrap CA in its
-// image, and refuse the call that would say so. Or it belongs to another cluster.
+// The node may be in maintenance mode. If the error is also sdk.ErrNotInstalled, the node said so,
+// but nothing verified that answer. A node whose image has a Bootstrap CA refuses the call that
+// would say so. Otherwise the node belongs to another cluster, or the server is no node at all.
 func UnknownCertificate(err error) (*x509.Certificate, bool) {
 	e, ok := errors.AsType[x509.UnknownAuthorityError](err)
-	if !ok || errors.Is(err, sdk.ErrNotInstalled) {
+	if !ok {
 		return nil, false
 	}
 	return e.Cert, true
