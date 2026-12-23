@@ -1,3 +1,5 @@
+// The comments // --8<-- mark the section the docs include.
+
 package provision
 
 import (
@@ -18,6 +20,8 @@ import (
 	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
 )
 
+// --8<-- [start:chalkos]
+
 // Chalkos is what the controller passes to a class in schema.spec.chalkos.
 type Chalkos struct {
 	// Cluster is the Provision's cluster.
@@ -27,6 +31,8 @@ type Chalkos struct {
 	// Members are the members the graph renders: all members that are not being removed.
 	Members []Member `json:"members"`
 }
+
+// --8<-- [end:chalkos]
 
 // Instance returns the Provision as the class's graph sees it under schema. It has the Provision's
 // name and namespace. Its spec has the class's defaults overlaid with the Provision's values, plus

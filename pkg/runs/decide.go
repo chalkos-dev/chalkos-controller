@@ -1,3 +1,5 @@
+// The comments // --8<-- mark the section the docs include.
+
 // Package runs delivers config to a cluster's installed nodes, upgrades them and brings the cluster
 // up. It uses the chalkos SDK in the same way as chalkctl config apply and chalkctl upgrade. Decide
 // says what to run and when. The package does not use Kubernetes objects.
@@ -213,8 +215,8 @@ type Decision struct {
 //
 // After an unfinished run:
 //
-//   - A run left by another executor, such as chalkctl, blocks the cluster until the operator finishes
-//     it or marks it as abandoned.
+//   - A run left by another executor blocks the cluster until the operator finishes it or marks it
+//     as abandoned.
 //   - The controller resumes its own run if the target is still the same. A failed, paused or fenced
 //     run first waits for RetryAfter. If the nodes already run what they should, for example because
 //     the operator changed them with chalkctl, the run counts as done.
@@ -308,6 +310,7 @@ func decide(s State) Decision {
 	if l != nil && s.Abandoned != "" && l.ID == s.Abandoned {
 		l = nil
 	}
+	// --8<-- [start:unfinished]
 	if l.Unfinished() {
 		if executor := cmp.Or(l.Executor, l.Fence.Executor); !strings.HasPrefix(executor, ExecutorPrefix) {
 			return Decision{Action: Nothing, Reason: ReasonForeignRun,
@@ -335,6 +338,7 @@ func decide(s State) Decision {
 				Message: fmt.Sprintf("run %s left a trial open until %s, which its node rolls back by itself; the controller starts a new run once it ends", l.ID, end.UTC().Format(time.RFC3339))}
 		}
 	}
+	// --8<-- [end:unfinished]
 	if l != nil && l.State == engine.RolledBack && s.LastTarget == s.Target {
 		return Decision{Action: Nothing, Reason: ReasonRolledBack,
 			Message: fmt.Sprintf("run %s ended with its trial rolled back; the controller tries again once the desired config changes", l.ID)}

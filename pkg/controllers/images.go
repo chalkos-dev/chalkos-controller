@@ -1,3 +1,5 @@
+// The comments // --8<-- mark the section the docs include.
+
 package controllers
 
 import (
@@ -53,6 +55,7 @@ const tagTimeout = 30 * time.Second
 func pinImages(ctx context.Context, c *v1.Cluster, resolve bool, now time.Time, digestOf func(ref string) (string, error)) metav1.Condition {
 	pins := map[string]v1.ResolvedImage{}
 	var moved, unread []string
+	// --8<-- [start:pin]
 	for _, n := range slices.Sorted(maps.Keys(c.Spec.Images)) {
 		ref := c.Spec.Images[n].Source.OCI
 		pin, ok := c.Status.Images[n]
@@ -74,6 +77,7 @@ func pinImages(ctx context.Context, c *v1.Cluster, resolve bool, now time.Time, 
 			}
 		}
 	}
+	// --8<-- [end:pin]
 	c.Status.Images = nil
 	if len(pins) > 0 {
 		c.Status.Images = pins
@@ -161,6 +165,7 @@ func artifactFor(fc *fleet.Cluster, ref string) (*ociimage.Artifact, error) {
 func pinned(objs *kube.Objects) []string {
 	c := &objs.Cluster
 	var unpinned []string
+	// --8<-- [start:pinned]
 	images := make(map[string]v1.Image, len(c.Spec.Images))
 	for n, img := range c.Spec.Images {
 		pin, ok := c.Status.Images[n]
@@ -172,6 +177,7 @@ func pinned(objs *kube.Objects) []string {
 		}
 		images[n] = img
 	}
+	// --8<-- [end:pinned]
 	c.Spec.Images = images
 	slices.Sort(unpinned)
 	return unpinned

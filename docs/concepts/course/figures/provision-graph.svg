@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 408" role="img">
+  <title>A Provision, the graph of its class and the objects the graph makes and reads</title>
+  <desc>On the left, the Provision prod-workers with its class, its pool, its replicas and its status: the members, the Ready condition and the inventory. In the middle, the graph of the class kubevirt-node with four resources: the template vms, the externalRefs vmis and launchers, and the template machines, which reads both externalRefs. On the right, the namespace prod with the objects of one member: a VirtualMachine, the VirtualMachineInstance and the virt-launcher Pod that KubeVirt makes for it, and a Machine. Arrows lead from each template to the object the controller applies, and from the objects KubeVirt makes back to the externalRef that reads them. Below, the node at the Machine's address.</desc>
+  <defs>
+    <marker id="provision-graph-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse">
+      <path class="cf-arrow" d="M0,0 L10,5 L0,10 z"/>
+    </marker>
+  </defs>
+
+  <g data-part="provision">
+    <rect class="cf-box" x="6" y="8" width="160" height="392" rx="5"/>
+    <text class="cf-label" x="16" y="30">Provision</text>
+    <text class="cf-label cf-mono" x="16" y="48">prod-workers</text>
+    <text class="cf-sub" x="16" y="72">class kubevirt-node</text>
+    <text class="cf-sub" x="16" y="88">pool workers</text>
+    <text class="cf-sub" x="16" y="104">replicas: 1</text>
+    <text class="cf-label" x="16" y="144">members</text>
+    <text class="cf-label cf-mono" x="16" y="162" data-label="p-member">none yet</text>
+    <text class="cf-sub" x="16" y="178" data-label="p-state"> </text>
+    <text class="cf-label" x="16" y="218">Ready</text>
+    <text class="cf-sub" x="16" y="236" data-label="p-ready">no pass yet</text>
+    <text class="cf-sub" x="16" y="252" data-label="p-ready-msg"> </text>
+    <text class="cf-label" x="16" y="292">inventory</text>
+    <text class="cf-sub" x="16" y="310" data-label="p-inv">empty</text>
+    <text class="cf-sub" x="16" y="326" data-label="p-inv-2"> </text>
+  </g>
+
+  <g data-part="f-render">
+    <path class="cf-flow" d="M166,60 H178" marker-end="url(#provision-graph-arrow)"/>
+  </g>
+
+  <rect class="cf-machine" x="180" y="8" width="252" height="320" rx="6"/>
+  <text class="cf-title" x="192" y="28">class kubevirt-node</text>
+
+  <g data-part="f-deps">
+    <path class="cf-flow" d="M200,141 H190 V289 H198" marker-end="url(#provision-graph-arrow)"/>
+    <path class="cf-flow" d="M200,215 H190"/>
+  </g>
+
+  <g data-part="r-vms">
+    <rect class="cf-box" x="200" y="38" width="222" height="58" rx="5"/>
+    <text class="cf-label cf-mono" x="212" y="58">vms</text>
+    <text class="cf-sub" x="212" y="74">template, one for each member</text>
+    <text class="cf-note cf-mono" x="212" y="89" data-label="r-vms-note">not rendered</text>
+  </g>
+  <g data-part="r-vmis">
+    <rect class="cf-box" x="200" y="112" width="222" height="58" rx="5"/>
+    <text class="cf-label cf-mono" x="212" y="132">vmis</text>
+    <text class="cf-sub" x="212" y="148">externalRef, the pool's VMIs</text>
+    <text class="cf-note cf-mono" x="212" y="163" data-label="r-vmis-note">not read</text>
+  </g>
+  <g data-part="r-launchers">
+    <rect class="cf-box" x="200" y="186" width="222" height="58" rx="5"/>
+    <text class="cf-label cf-mono" x="212" y="206">launchers</text>
+    <text class="cf-sub" x="212" y="222">externalRef, the pool's launcher pods</text>
+    <text class="cf-note cf-mono" x="212" y="237" data-label="r-launchers-note">not read</text>
+  </g>
+  <g data-part="r-machines">
+    <rect class="cf-box" x="200" y="260" width="222" height="58" rx="5"/>
+    <text class="cf-label cf-mono" x="212" y="280">machines</text>
+    <text class="cf-sub" x="212" y="296">template, one for each member</text>
+    <text class="cf-note cf-mono" x="212" y="311" data-label="r-machines-note">not rendered</text>
+  </g>
+
+  <rect class="cf-machine" x="472" y="8" width="282" height="320" rx="6"/>
+  <text class="cf-title" x="484" y="28">namespace prod</text>
+
+  <g data-part="f-apply-vm">
+    <path class="cf-flow" d="M422,67 H482" marker-end="url(#provision-graph-arrow)"/>
+    <text class="cf-note cf-middle" x="452" y="60">apply</text>
+  </g>
+  <g data-part="f-read">
+    <path class="cf-flow" d="M484,141 H424" marker-end="url(#provision-graph-arrow)"/>
+    <text class="cf-note cf-middle" x="452" y="134">read</text>
+    <path class="cf-flow" d="M484,215 H424" marker-end="url(#provision-graph-arrow)"/>
+    <text class="cf-note cf-middle" x="452" y="208">read</text>
+  </g>
+  <g data-part="f-apply-machine">
+    <path class="cf-flow" d="M422,289 H482" marker-end="url(#provision-graph-arrow)"/>
+    <text class="cf-note cf-middle" x="452" y="282">apply</text>
+  </g>
+
+  <g data-part="o-vm" data-state="empty">
+    <rect class="cf-box" x="484" y="38" width="260" height="58" rx="5"/>
+    <text class="cf-label" x="496" y="58">VirtualMachine</text>
+    <text class="cf-label cf-mono" x="496" y="74" data-label="o-vm-name">not made</text>
+    <text class="cf-sub" x="496" y="89" data-label="o-vm-note"> </text>
+  </g>
+  <g data-part="f-kubevirt">
+    <path class="cf-flow" d="M716,96 V110" marker-end="url(#provision-graph-arrow)"/>
+    <path class="cf-flow" d="M716,170 V184" marker-end="url(#provision-graph-arrow)"/>
+  </g>
+  <g data-part="o-vmi" data-state="empty">
+    <rect class="cf-box" x="484" y="112" width="260" height="58" rx="5"/>
+    <text class="cf-label" x="496" y="132">VirtualMachineInstance</text>
+    <text class="cf-label cf-mono" x="496" y="148" data-label="o-vmi-name">not there</text>
+    <text class="cf-sub" x="496" y="163" data-label="o-vmi-note">KubeVirt makes it for the VM</text>
+  </g>
+  <g data-part="o-pod" data-state="empty">
+    <rect class="cf-box" x="484" y="186" width="260" height="58" rx="5"/>
+    <text class="cf-label" x="496" y="206">virt-launcher Pod</text>
+    <text class="cf-label cf-mono" x="496" y="222" data-label="o-pod-name">not there</text>
+    <text class="cf-sub" x="496" y="237" data-label="o-pod-note">KubeVirt makes it for the VMI</text>
+  </g>
+  <g data-part="o-machine" data-state="empty">
+    <rect class="cf-box" x="484" y="260" width="260" height="58" rx="5"/>
+    <text class="cf-label" x="496" y="280">Machine</text>
+    <text class="cf-label cf-mono" x="496" y="296" data-label="o-machine-name">not made</text>
+    <text class="cf-sub" x="496" y="311" data-label="o-machine-note"> </text>
+  </g>
+
+  <g data-part="f-install">
+    <path class="cf-flow" d="M614,318 V350" marker-end="url(#provision-graph-arrow)"/>
+    <text class="cf-note" x="624" y="344">installs, then reads</text>
+  </g>
+
+  <g data-part="node" data-state="empty">
+    <rect class="cf-box" x="180" y="352" width="574" height="48" rx="5"/>
+    <text class="cf-label" x="192" y="373">node</text>
+    <text class="cf-sub" x="236" y="373">the VM, as the controller reaches it at the address of its Machine</text>
+    <text class="cf-label cf-mono" x="192" y="391" data-label="node-state">no VM yet</text>
+  </g>
+</svg>

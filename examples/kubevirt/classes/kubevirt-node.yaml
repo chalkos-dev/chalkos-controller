@@ -1,3 +1,5 @@
+# The comments # --8<-- mark the section the docs include.
+
 # kubevirt-node creates a KubeVirt virtual machine and its Machine for each member of a Provision.
 #
 # The VM boots from a chalkos KVM image. CDI imports the image's containerDisk, which releases
@@ -77,10 +79,12 @@ spec:
                 fleet.chalkos.dev/pool: "${schema.spec.chalkos.pool}"
                 fleet.chalkos.dev/machine: "${m.name}"
             spec:
+              # --8<-- [start:eviction]
               # On a drain, KubeVirt neither evicts nor migrates the VM. It refuses to evict the
               # launcher pod and sets the VMI's status.evacuationNodeName, which the machines
               # resource below turns into a replace request.
               evictionStrategy: External
+              # --8<-- [end:eviction]
               nodeSelector: "${schema.spec.?nodeSelector.orValue(omit())}"
               # Put each VM of the pool on its own host where possible, so that draining a host
               # affects only one control plane at a time.
@@ -159,6 +163,7 @@ spec:
               kubevirt.io: virt-launcher
               fleet.chalkos.dev/cluster: "${schema.spec.chalkos.cluster}"
               fleet.chalkos.dev/pool: "${schema.spec.chalkos.pool}"
+    # --8<-- [start:machines]
     - id: machines
       forEach:
         - m: "${schema.spec.chalkos.members}"
@@ -167,11 +172,13 @@ spec:
         kind: Machine
         metadata:
           name: "${m.name}"
+          # --8<-- [start:request]
           annotations:
             fleet.chalkos.dev/replace-requested: >-
               ${vmis.exists(v, v.metadata.name == m.name && v.status.?evacuationNodeName.orValue('') != '')
                 ? 'evacuating from ' + vmis.filter(v, v.metadata.name == m.name)[0].status.evacuationNodeName
                 : omit()}
+          # --8<-- [end:request]
         spec:
           clusterRef:
             name: "${schema.spec.chalkos.cluster}"
@@ -180,6 +187,7 @@ spec:
           address: "${launchers.filter(p, 'fleet.chalkos.dev/machine' in p.metadata.labels && p.metadata.labels['fleet.chalkos.dev/machine'] == m.name && p.status.phase == 'Running')[0].status.podIP}"
           facts:
             rootDisk: /dev/vda
+    # --8<-- [end:machines]
 ---
 # Permissions for kubevirt-node: managing VirtualMachines, and reading and watching the VMIs and
 # launcher pods from its externalRefs. A change of one of those re-renders the Provision.
@@ -189,6 +197,7 @@ metadata:
   name: chalkos-controller-class-kubevirt-node
   labels:
     fleet.chalkos.dev/aggregate-to-controller: "true"
+# --8<-- [start:role]
 rules:
   - apiGroups: [kubevirt.io]
     resources: [virtualmachines]
@@ -199,3 +208,4 @@ rules:
   - apiGroups: [""]
     resources: [pods]
     verbs: [get, list, watch]
+# --8<-- [end:role]

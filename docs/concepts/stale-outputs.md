@@ -10,6 +10,9 @@ changed, such as a kubeconfig whose client certificate the old Kubernetes CA iss
 tracks every `run` Operation whose operation declares `derivesFrom`, and refreshes its outputs
 when they go stale.
 
+[Operations and maintenance jobs](course/operations-and-maintenance-jobs.md), a chapter of the
+course, steps through a rotation that makes a kubeconfig stale, and through its refresh.
+
 ## How outputs go stale
 
 A flavor operation that declares `derivesFrom` makes outputs from the cluster's materials, such as

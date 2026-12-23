@@ -29,6 +29,9 @@ kubectl events -n chalkos --for cluster.fleet.chalkos.dev/site
 kubectl patch cluster site -n chalkos --type merge -p '{"spec":{"paused":true}}'
 ```
 
+[Runs and the Lease](course/runs-and-the-lease.md), a chapter of the course, steps through the run
+that delivers a changed config to three nodes.
+
 ## When does a run start?
 
 The controller decides about each Cluster each time it reconciles it: after a change to the
@@ -280,14 +283,18 @@ the controller's logs as long as a run's history matters.
 ## Runs of another executor
 
 The controller resumes only its own runs, whose executor starts with `controller/`. An unfinished
-run in `status.run` of another executor is neither resumed nor replaced. The controller sets `ForeignRun` and runs nothing on the cluster:
+run in `status.run` of another executor is neither resumed nor replaced. Such a run comes from an
+executor that keeps its record in `status.run` through the chalkos SDK. chalkctl keeps its record
+in its run directory, so no run of chalkctl appears in `status.run`. The controller sets
+`ForeignRun` and runs nothing on the cluster:
 
 ```text
 $ kubectl get cluster site -n chalkos -o jsonpath='{.status.conditions[?(@.type=="Progressing")].message}'
-run site-20261208-44 of chalkctl/alice@x1 is unfinished (Failed); the controller starts no run until it is finished with chalkctl or marked abandoned
+run site-20261208-44 of site-tool/alice@x1 is unfinished (Failed); the controller starts no run until it is finished with chalkctl or marked abandoned
 ```
 
-Finish the run with the executor that started it, or mark it abandoned with the annotation
+The message names chalkctl whoever the executor is. Finish the run with the executor that started
+it, or mark it abandoned with the annotation
 `fleet.chalkos.dev/abandon-run` on the Cluster, whose value is the run's ID:
 
 ```sh

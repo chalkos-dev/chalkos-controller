@@ -1,3 +1,5 @@
+// The comments // --8<-- mark the section the docs include.
+
 package controllers
 
 import (
@@ -44,6 +46,7 @@ type clusterEnv struct {
 // function, and the error's message must be passed through it.
 func loadCluster(ctx context.Context, cl client.Client, r client.Reader, c *v1.Cluster) (*clusterEnv, error) {
 	none := &clusterEnv{redact: func(s string) string { return s }}
+	// --8<-- [start:build]
 	objs, err := kube.List(ctx, cl, c.Namespace, c.Name)
 	if err != nil {
 		return none, err
@@ -58,6 +61,7 @@ func loadCluster(ctx context.Context, cl client.Client, r client.Reader, c *v1.C
 		return none, fmt.Errorf("the cluster's objects do not build it: %w", err)
 	}
 	dc := deliver.NewCluster(fc, nil, secretsourcekube.New(ctx, r, c.Namespace))
+	// --8<-- [end:build]
 	ce := &clusterEnv{fc: fc, dc: dc, redact: redactor(dc)}
 	if ce.store, err = secretsourcekube.LoadStore(ctx, r, c); err != nil {
 		return ce, err

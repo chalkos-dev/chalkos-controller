@@ -63,7 +63,7 @@ const (
 	// desired version is unknown. Either the source uses a provider other than kubernetes://, or
 	// the Secret or key does not exist in the namespace.
 	ReasonSecretSources = "SecretSources"
-	// ReasonLeaseHeld: another executor, such as chalkctl --here, holds the cluster's Lease.
+	// ReasonLeaseHeld: another executor holds the cluster's Lease.
 	ReasonLeaseHeld = "LeaseHeld"
 	// ReasonDesiredUnknown: the desired image or config of a node is unknown, for example because
 	// the registry or a Secret source does not answer. Until it is known, the controller neither
@@ -76,8 +76,8 @@ const (
 const startRetry = 10 * time.Second
 
 // AnnotationAbandonRun on a Cluster is the ID of an unfinished run, for example one left behind by
-// chalkctl, that the operator wants to abandon. The controller treats that run as finished and
-// starts a new one.
+// another executor, that the operator wants to abandon. The controller treats that run as finished
+// and starts a new one.
 const AnnotationAbandonRun = "fleet.chalkos.dev/abandon-run"
 
 // readRetry is how soon the Cluster reconciler tries again after it could not resolve a Secret

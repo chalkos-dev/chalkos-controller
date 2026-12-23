@@ -1,3 +1,5 @@
+// The comments // --8<-- mark the section the docs include.
+
 // Package crd_test checks the CRDs of config/crd against an envtest API server: the
 // fleet.chalkos.dev objects of the chalkos API types round-trip, and the schemas refuse what
 // they should.
@@ -396,9 +398,11 @@ func TestCELRefusals(t *testing.T) {
 		{"a secrets file", cluster("secrets-file", func(s *v1.ClusterSpec) {
 			s.Secrets = &v1.SecretsSource{File: &v1.SecretsFile{Path: "secrets.yaml"}}
 		}), "spec.secrets.file", chalkctlFile + "the secrets file into a Secret"},
+		// --8<-- [start:refusal]
 		{"a bootstrap client file", cluster("bootstrap-file", func(s *v1.ClusterSpec) {
 			s.BootstrapClients = []v1.BootstrapClient{{File: &v1.BootstrapClientFile{Path: "client.pem"}}}
 		}), "spec.bootstrapClients[0].file", chalkctlFile + "it into a kubernetes.io/tls Secret"},
+		// --8<-- [end:refusal]
 		{"a MachineConfig without documents", &v1.MachineConfig{ObjectMeta: meta("empty")},
 			"spec.documents", "documents holds one config document at least"},
 	} {

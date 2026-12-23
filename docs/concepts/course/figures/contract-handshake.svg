@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 376" role="img">
+  <title>A disruption, from the request of a class to the release of the node</title>
+  <desc>Three frames stand side by side. On the left is the infrastructure: its controller, the object HostMaintenance that the class makes for it, and the server. In the middle is the graph of the class with three resources: hosts, an externalRef that reads the state of the infrastructure, machines, which renders the request, and maintenance, which iterates the approved Machines. On the right are the Machine prod-workers-94255 with the annotation disrupt-requested and the condition Disruption, and the Operation that holds the node. Arrows lead from the infrastructure to hosts, from machines to the annotation, from the condition to maintenance, from maintenance to HostMaintenance, from HostMaintenance to the server and from the Operation to the server.</desc>
+  <defs>
+    <marker id="contract-handshake-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse">
+      <path class="cf-arrow" d="M0,0 L10,5 L0,10 z"/>
+    </marker>
+  </defs>
+
+  <rect class="cf-machine" x="10" y="10" width="230" height="356" rx="8"/>
+  <text class="cf-title" x="24" y="35">The infrastructure</text>
+
+  <rect class="cf-machine" x="262" y="10" width="236" height="254" rx="8"/>
+  <text class="cf-title" x="276" y="35">The graph of the class</text>
+
+  <rect class="cf-machine" x="520" y="10" width="230" height="356" rx="8"/>
+  <text class="cf-title" x="534" y="35">Machine and Operation</text>
+  <text class="cf-sub cf-mono" x="534" y="72">prod-workers-94255</text>
+  <text class="cf-sub" x="534" y="89">a member of the Provision</text>
+  <text class="cf-sub cf-mono" x="534" y="104">prod-workers</text>
+
+  <g data-part="f-signal">
+    <path class="cf-flow" d="M228,78 H272" marker-end="url(#contract-handshake-arrow)"/>
+  </g>
+  <g data-part="f-request">
+    <path class="cf-flow" d="M486,150 H530" marker-end="url(#contract-handshake-arrow)"/>
+  </g>
+  <g data-part="f-approved">
+    <path class="cf-flow" d="M532,222 H488" marker-end="url(#contract-handshake-arrow)"/>
+  </g>
+  <g data-part="f-act" data-state="absent">
+    <path class="cf-flow" d="M274,222 H230" marker-end="url(#contract-handshake-arrow)"/>
+  </g>
+  <g data-part="f-interrupt" data-state="absent">
+    <path class="cf-flow" d="M125,252 V294" marker-end="url(#contract-handshake-arrow)"/>
+    <text class="cf-note" x="133" y="278">the work</text>
+  </g>
+  <g data-part="f-hold">
+    <path class="cf-flow" d="M532,326 H230" marker-end="url(#contract-handshake-arrow)"/>
+    <text class="cf-note" x="300" y="318">holds, waits and releases</text>
+  </g>
+
+  <g data-part="infra">
+    <rect class="cf-box" x="22" y="48" width="206" height="60" rx="5"/>
+    <text class="cf-label" x="34" y="68">Its own controller</text>
+    <text class="cf-sub" x="34" y="84">of the firmware of the servers</text>
+    <text class="cf-sub" x="34" y="100" data-label="infra-note">no update is due</text>
+  </g>
+  <g data-part="object" data-state="absent">
+    <rect class="cf-box" x="22" y="192" width="206" height="60" rx="5"/>
+    <path class="cf-glyph" transform="translate(198,196)" d="M6,3h8l5,5v13h-13zM14,3v5h5M9,13h7M9,17h7"/>
+    <text class="cf-label cf-mono" x="34" y="212">HostMaintenance</text>
+    <text class="cf-sub" x="34" y="228">made by the class</text>
+    <text class="cf-sub" x="34" y="244" data-label="object-note">for one server</text>
+  </g>
+  <g data-part="node" data-state="active">
+    <rect class="cf-box" x="22" y="296" width="206" height="60" rx="5"/>
+    <text class="cf-label" x="34" y="316">The server</text>
+    <text class="cf-sub" x="34" y="332">runs the node of the Machine</text>
+    <text class="cf-sub" x="34" y="348" data-label="node-note">in service</text>
+  </g>
+
+  <g data-part="ref">
+    <rect class="cf-box" x="274" y="48" width="212" height="60" rx="5"/>
+    <text class="cf-label cf-mono" x="286" y="68">hosts</text>
+    <text class="cf-sub" x="286" y="84">an externalRef</text>
+    <text class="cf-sub" x="286" y="100" data-label="ref-note">reads: no update is due</text>
+  </g>
+  <g data-part="machines">
+    <rect class="cf-box" x="274" y="120" width="212" height="60" rx="5"/>
+    <text class="cf-label cf-mono" x="286" y="140">machines</text>
+    <text class="cf-sub" x="286" y="156">a Machine for each member</text>
+    <text class="cf-sub" x="286" y="172" data-label="machines-note">renders no request</text>
+  </g>
+  <g data-part="action">
+    <rect class="cf-box" x="274" y="192" width="212" height="60" rx="5"/>
+    <text class="cf-label cf-mono" x="286" y="212">maintenance</text>
+    <text class="cf-sub" x="286" y="228">a forEach over approved Machines</text>
+    <text class="cf-sub" x="286" y="244" data-label="action-note">iterates no Machine</text>
+  </g>
+
+  <g data-part="ann" data-state="empty">
+    <rect class="cf-box" x="532" y="120" width="206" height="60" rx="5"/>
+    <text class="cf-label cf-mono" x="544" y="140">disrupt-requested</text>
+    <text class="cf-sub" x="544" y="156">the annotation of the class</text>
+    <text class="cf-sub" x="544" y="172" data-label="ann-note">not set</text>
+  </g>
+  <g data-part="cond" data-state="empty">
+    <rect class="cf-box" x="532" y="192" width="206" height="60" rx="5"/>
+    <text class="cf-label cf-mono" x="544" y="212">Disruption</text>
+    <text class="cf-sub" x="544" y="228">the condition of the controller</text>
+    <text class="cf-sub" x="544" y="244" data-label="cond-note">not set</text>
+  </g>
+  <g data-part="op" data-state="empty">
+    <rect class="cf-box" x="532" y="296" width="206" height="60" rx="5"/>
+    <text class="cf-label" x="544" y="316">Operation</text>
+    <text class="cf-sub cf-mono" x="544" y="332">prod-workers-94255-disrupt</text>
+    <text class="cf-sub" x="544" y="348" data-label="op-note">does not exist</text>
+  </g>
+</svg>

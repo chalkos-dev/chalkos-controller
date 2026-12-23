@@ -1,3 +1,5 @@
+# The comments # --8<-- mark the section the docs include.
+
 # Controls who may create which kind of Operation. RBAC grants each kind as a virtual subresource of
 # operations, and this policy asks the API server's authorizer whether the user has it. The kinds
 # are core.rotate, core.revoke, core.retire, core.unrevoke, core.prune-revoked, core.remove,
@@ -19,6 +21,7 @@ spec:
     # reach this policy.
     - name: spec-changes
       expression: "request.operation == 'CREATE' || object.spec != oldObject.spec"
+  # --8<-- [start:kind]
   variables:
     - name: kind
       expression: >-
@@ -38,6 +41,7 @@ spec:
         'user ' + request.userInfo.username + ' may not create operations/' + variables.kind +
         ' in namespace ' + object.metadata.namespace
       reason: Forbidden
+  # --8<-- [end:kind]
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

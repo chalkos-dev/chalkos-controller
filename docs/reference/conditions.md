@@ -91,7 +91,7 @@ Whether each image of `spec.images` is pinned to a digest, as
 |---|---|---|
 | `True` | `Pinned` | Each image is pinned to the digest its reference names. |
 | `False` | `TagMoved` | A tag names another digest now. The nodes keep the pinned one. |
-| `False` | `ImagesUnread` | An image is not pinned yet, because its registry has not answered. |
+| `False` | `ImagesUnread` | An image's reference cannot be read: its registry does not answer, or its index lacks the architecture of a Machine. An image that is pinned keeps its pin, and one that is not stays unpinned. The message names the image and the error. |
 
 ## MachinePool
 

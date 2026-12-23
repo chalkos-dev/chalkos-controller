@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 358" role="img">
+  <title>chalkctl and the chalkos controller around the three nodes of one cluster</title>
+  <desc>On the left, chalkctl on a workstation with what it keeps in files: the cluster files, the secrets file, the run record and its own run. On the right, a Kubernetes namespace with the chalkos controller and the objects it keeps the cluster in: the Cluster with its pause, its release annotation and its run record, the cluster's Lease, the secrets store and the Machines. Below both, the cluster's nodes node1, node2 and node3, each with the fencing token it holds and the config or image it runs. An arrow leads from chalkctl to the namespace, one from chalkctl to the nodes and one from the controller to the nodes.</desc>
+  <defs>
+    <marker id="share-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse">
+      <path class="cf-arrow" d="M0,0 L10,5 L0,10 z"/>
+    </marker>
+  </defs>
+
+  <g data-part="ctl" data-state="inactive">
+    <rect class="cf-box" x="6" y="8" width="214" height="200" rx="5"/>
+    <path class="cf-glyph" transform="translate(186,14)" d="M6,3h8l5,5v13h-13zM14,3v5h5M9,13h7M9,17h7"/>
+    <text class="cf-label" x="16" y="30">chalkctl</text>
+    <text class="cf-sub" x="16" y="46">on a workstation, from files</text>
+    <text class="cf-sub" x="16" y="80" data-label="ctl-files">cluster files: as of the import</text>
+    <text class="cf-sub" x="16" y="98" data-label="ctl-secrets">secrets file: as of the import</text>
+    <text class="cf-sub" x="16" y="116" data-label="ctl-record">run record: handed over</text>
+    <text class="cf-sub" x="16" y="134" data-label="ctl-run">no run of its own</text>
+    <text class="cf-note cf-mono" x="16" y="192" data-label="ctl-note">refuses to run the cluster</text>
+  </g>
+
+  <g data-part="f-kube">
+    <path class="cf-flow" d="M220,100 H248" marker-end="url(#share-arrow)"/>
+  </g>
+
+  <rect class="cf-machine" x="250" y="8" width="504" height="200" rx="6"/>
+  <text class="cf-title" x="262" y="27">namespace chalkos</text>
+
+  <g data-part="ctrl" data-state="active">
+    <rect class="cf-box" x="262" y="36" width="180" height="162" rx="5"/>
+    <text class="cf-label" x="272" y="56">chalkos-controller</text>
+    <text class="cf-sub" x="272" y="78" data-label="ctrl-read">reads every node</text>
+    <text class="cf-sub" x="272" y="96" data-label="ctrl-does">starts, installs and syncs</text>
+    <text class="cf-note cf-mono" x="272" y="186" data-label="ctrl-note">runs the cluster</text>
+  </g>
+
+  <g data-part="cluster" data-state="blessed">
+    <rect class="cf-box" x="452" y="36" width="290" height="78" rx="5"/>
+    <text class="cf-label" x="462" y="56">Cluster site</text>
+    <text class="cf-sub" x="462" y="74" data-label="cl-paused">spec.paused: false</text>
+    <text class="cf-sub" x="462" y="90" data-label="cl-release">no release annotation</text>
+    <text class="cf-sub" x="462" y="106" data-label="cl-run">status.run: Succeeded, fence site/41</text>
+  </g>
+  <g data-part="lease" data-state="empty">
+    <rect class="cf-box" x="452" y="120" width="160" height="40" rx="5"/>
+    <text class="cf-label" x="462" y="137">Lease</text>
+    <text class="cf-sub" x="462" y="153" data-label="lease">free</text>
+  </g>
+  <g data-part="store" data-state="blessed">
+    <rect class="cf-box" x="620" y="120" width="122" height="40" rx="5"/>
+    <text class="cf-label" x="630" y="137">secrets store</text>
+    <text class="cf-sub" x="630" y="153" data-label="store">store version 9</text>
+  </g>
+  <g data-part="machines" data-state="blessed">
+    <rect class="cf-box" x="452" y="166" width="290" height="32" rx="5"/>
+    <text class="cf-label" x="462" y="186">Machines</text>
+    <text class="cf-sub" x="530" y="186" data-label="m-note">hold the remove finalizer</text>
+  </g>
+
+  <g data-part="f-ctl">
+    <path class="cf-flow" d="M113,208 V250" marker-end="url(#share-arrow)"/>
+    <text class="cf-note" x="123" y="234" data-label="ctl-link">no call that changes a node</text>
+  </g>
+  <g data-part="f-ctrl">
+    <path class="cf-flow" d="M352,198 V250" marker-end="url(#share-arrow)"/>
+    <text class="cf-note" x="362" y="234" data-label="ctrl-link">reads, and changes under its token</text>
+  </g>
+
+  <rect class="cf-machine" x="6" y="252" width="748" height="98" rx="6"/>
+  <text class="cf-title" x="18" y="271">cluster site</text>
+
+  <g data-part="node1" data-state="blessed">
+    <rect class="cf-box" x="18" y="280" width="236" height="60" rx="5"/>
+    <text class="cf-label" x="30" y="300">node1</text>
+    <text class="cf-sub" x="30" y="316" data-label="n1-fence">holds fence site/41</text>
+    <text class="cf-note cf-mono" x="30" y="332" data-label="n1-note">runs what the objects say</text>
+  </g>
+  <g data-part="node2" data-state="blessed">
+    <rect class="cf-box" x="262" y="280" width="236" height="60" rx="5"/>
+    <text class="cf-label" x="274" y="300">node2</text>
+    <text class="cf-sub" x="274" y="316" data-label="n2-fence">holds fence site/41</text>
+    <text class="cf-note cf-mono" x="274" y="332" data-label="n2-note">runs what the objects say</text>
+  </g>
+  <g data-part="node3" data-state="blessed">
+    <rect class="cf-box" x="506" y="280" width="236" height="60" rx="5"/>
+    <text class="cf-label" x="518" y="300">node3</text>
+    <text class="cf-sub" x="518" y="316" data-label="n3-fence">holds fence site/41</text>
+    <text class="cf-note cf-mono" x="518" y="332" data-label="n3-note">runs what the objects say</text>
+  </g>
+</svg>

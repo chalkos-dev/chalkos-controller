@@ -1,3 +1,5 @@
+// The comments // --8<-- mark the section the docs include.
+
 package controllers
 
 import (
@@ -20,6 +22,8 @@ const (
 	ReasonNotPaused = "NotPaused"
 )
 
+// --8<-- [start:released]
+
 // releaseAsked reports whether the Cluster has the release annotation with the value "true".
 func releaseAsked(c *v1.Cluster) bool { return c.Annotations[v1.AnnotationRelease] == "true" }
 
@@ -27,10 +31,13 @@ func releaseAsked(c *v1.Cluster) bool { return c.Annotations[v1.AnnotationReleas
 // Requiring both means that a stray annotation cannot release a cluster that is in use.
 func released(c *v1.Cluster) bool { return c.Spec.Paused && releaseAsked(c) }
 
+// --8<-- [end:released]
+
 // releaseStatus returns the Cluster's Released condition, or nil without the annotation. The
 // bool tells the reconcile to stop there, because a released Cluster is not pinned, built, synced or
 // run. holding lists the cluster's Machines that still have the remove finalizer.
 func releaseStatus(c *v1.Cluster, holding []string) (*metav1.Condition, bool) {
+	// --8<-- [start:status]
 	switch {
 	case !releaseAsked(c):
 		return nil, false
@@ -43,4 +50,5 @@ func releaseStatus(c *v1.Cluster, holding []string) (*metav1.Condition, bool) {
 	}
 	return &metav1.Condition{Type: v1.ConditionReleased, Status: metav1.ConditionTrue, Reason: ReasonReleased,
 		Message: "the controller reads no node of the cluster, and deleting its Machines removes no node"}, true
+	// --8<-- [end:status]
 }

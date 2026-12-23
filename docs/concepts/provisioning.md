@@ -27,6 +27,11 @@ with them. `examples/kubevirt/run.sh up`, or `nix run .#kubevirt-example -- up`,
 example up on kind. The [API reference](../reference/api.md) lists the fields of ProvisionClass, Provision
 and Endpoint.
 
+[Provisioning machines](course/provisioning-machines.md), a chapter of the course, steps through a
+class's graph as it becomes the objects of one member.
+[The class contract](course/the-class-contract.md), a deep dive, shows what a class receives from
+the controller and what its author owes in return.
+
 ## What a class is
 
 A ProvisionClass is cluster-scoped, and a platform admin writes it. It has three parts:
@@ -399,10 +404,11 @@ kind. Every `--provision-resync`, the controller renders each Provision again in
 
 !!! warning "Grant `watch` on every kind an externalRef reads"
     A class's ClusterRole must grant `watch`, next to `get` and `list`, on each kind its
-    externalRefs read. Without it the class stays `Permitted=False`, the controller adds no watch
-    for that kind, and its Provisions follow a change of those objects only at the next
-    `--provision-resync`, a minute later by default. A class that reads its machines' addresses
-    from Pods, as `kubevirt-node` does, then takes that long to notice a restarted VM.
+    externalRefs read. Without it the class stays `Permitted=False`, and the API server refuses
+    the controller's watch of that kind. Its Provisions then follow a change of those objects with
+    a delay, at the latest at the next `--provision-resync`, a minute later by default. A class
+    that reads its machines' addresses from Pods, as `kubevirt-node` does, can then take that long
+    to notice a restarted VM.
 
 A watch stays until the controller restarts, because controller-runtime cannot stop one. A kind
 that no class reads any more, after its class was deleted or edited, keeps an idle watch until

@@ -15,6 +15,9 @@ kubectl patch cluster site -n chalkos --type merge -p '{"spec":{"paused":true}}'
 kubectl patch cluster site -n chalkos --type merge -p '{"spec":{"paused":false}}'
 ```
 
+[Sharing a cluster with chalkctl](course/sharing-a-cluster-with-chalkctl.md), a chapter of the
+course, steps through a pause in which an operator reboots a node with chalkctl.
+
 ## What a pause stops
 
 A pause asks the cluster's run to stop at its next [safe point](runs.md#how-a-run-stops). The run
@@ -98,6 +101,12 @@ To work on a cluster with chalkctl:
    ```
 
    `site-secrets.json` keeps the Secret's `resourceVersion`, which the write-back below checks.
+
+   In the run directory of a cluster that `chalkctl cluster import` handed to the controller,
+   chalkctl refuses every command that runs the cluster. Pass `--take-over` to such a command. It
+   lifts the refusal for that one command, as
+   [What changes when the chalkos controller runs a cluster?](https://chalkos.dev/operate/runs/#what-changes-when-the-chalkos-controller-runs-a-cluster)
+   describes.
 
    Both files hold the cluster CA's key. Delete them with `shred -u secrets.json site-secrets.json`
    once the store has them back.

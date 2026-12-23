@@ -28,6 +28,9 @@ status:
       message: each image is pinned to the digest its reference names
 ```
 
+[How images are pinned](course/how-images-are-pinned.md), a deep dive of the course, steps a tag
+from the registry to the pin, the Machines and the run that follows.
+
 ## Where a tag is read
 
 The controller reads a tag as the nodes pull it: through the `Mirror` and `Registry` documents of
@@ -97,3 +100,8 @@ Until every image of the Cluster is pinned, as before the controller first reach
 after a reference changed to one it cannot read, `ImagesPinned` is `False` with reason
 `ImagesUnread`. The Cluster then sets `Progressing=False` with reason `ImagesNotPinned`, and the
 controller starts no run of it. A run that goes on is not stopped.
+
+An install does not wait for the pin. The controller installs a node in maintenance mode with the
+image that the tag names at that moment, as
+[Installing a node from maintenance mode](machines.md#installing-a-node-from-maintenance-mode)
+describes.

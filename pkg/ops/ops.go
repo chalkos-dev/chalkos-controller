@@ -1,3 +1,5 @@
+// The comments // --8<-- mark the section the docs include.
+
 // Package ops runs the controller's Operations through the chalkos SDK: rotations, changes to the
 // revocation lists, node removal, certificate renewal and flavor operations. Each Operation belongs
 // to one cluster. Decide says when an Operation runs. The package does not use a Kubernetes client.
@@ -184,6 +186,8 @@ func (o Op) Ended() bool {
 	return o.Status.Phase == v1.OperationSucceeded || o.Status.Phase == v1.OperationFailed
 }
 
+// --8<-- [start:wants]
+
 // Wants reports whether the Operation has the cluster's Lease or is waiting for it. That is true if
 // it is:
 //
@@ -204,6 +208,8 @@ func Wants(o Op) bool {
 	}
 	return false
 }
+
+// --8<-- [end:wants]
 
 // Queued returns the name of the oldest Operation of the cluster that wants its Lease, or "" if
 // there is none.

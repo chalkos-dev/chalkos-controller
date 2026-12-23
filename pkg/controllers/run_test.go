@@ -218,8 +218,8 @@ func TestAPausedClusterRunsNothing(t *testing.T) {
 	}
 }
 
-// While chalkctl --here holds the cluster's Lease, the controller does not run anything and reports
-// who holds the Lease. Once it is free, the controller starts its run.
+// While another executor holds the cluster's Lease, the controller does not run anything and
+// reports who holds the Lease. Once it is free, the controller starts its run.
 func TestALeaseHeldElsewhereWaits(t *testing.T) {
 	ns := namespace(t)
 	now := metav1.NewMicroTime(time.Now())

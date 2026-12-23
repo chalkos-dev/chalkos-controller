@@ -1,3 +1,5 @@
+// The comments // --8<-- mark the section the docs include.
+
 package controllers
 
 import (
@@ -342,6 +344,8 @@ func replaceSource(m *v1.Machine) string {
 	return "recorded by the controller"
 }
 
+// --8<-- [start:replace-reason]
+
 // replaceReason returns the reason of the Machine's replace request, or "" if there is none. A
 // user's annotation takes precedence over the class's. If the user set it to "true", the reason
 // mentions the annotation instead.
@@ -355,6 +359,8 @@ func replaceReason(m *v1.Machine) string {
 	}
 	return m.Annotations[api.AnnotationReplaceRequested]
 }
+
+// --8<-- [end:replace-reason]
 
 // deleted removes every object of a deleted Provision and then drops its finalizer.
 func (r *ProvisionReconciler) deleted(ctx context.Context, p *api.Provision, loop *provision.Loop) (ctrl.Result, error) {

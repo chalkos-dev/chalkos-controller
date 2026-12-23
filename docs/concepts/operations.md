@@ -30,6 +30,9 @@ kubectl delete cmach node4 -n chalkos --wait=false           # removes the node 
 The examples on this page use the namespace `chalkos` and the Cluster `site`, whose nodes are
 `node1` to `node4`.
 
+[Operations and maintenance jobs](course/operations-and-maintenance-jobs.md), a chapter of the
+course, steps through a rotation that an Operation asks for while a run delivers a config.
+
 ## Asking for an Operation
 
 An Operation names its cluster in `spec.clusterRef` and sets exactly one kind:

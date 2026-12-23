@@ -1,3 +1,5 @@
+// The comments // --8<-- mark the section the docs include.
+
 package controllers_test
 
 import (
@@ -61,6 +63,7 @@ func TestInstallFromMaintenance(t *testing.T) {
 			return condition(m.Status.Conditions, v1.ConditionInstalled, metav1.ConditionFalse, controllers.ReasonRebooting)
 		})
 	})
+	// --8<-- [start:header]
 	h := installs.Headers()[0]
 	if h.GetSource().GetOci().GetReference() != digest || h.GetInPlace() == nil {
 		t.Errorf("install header: source %v, target %v", h.GetSource(), h.GetTarget())
@@ -69,6 +72,7 @@ func TestInstallFromMaintenance(t *testing.T) {
 	if err != nil || cert.Leaf.Subject.CommonName != "n1" {
 		t.Errorf("node certificate: %v", err)
 	}
+	// --8<-- [end:header]
 	eventually(t, func() error {
 		if err := event(t, ns, "n1", "FingerprintPinned"); err != nil {
 			return err

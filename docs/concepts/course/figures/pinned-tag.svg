@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 428" role="img">
+  <title>A tag, the index it names, the pin in the Cluster and the nodes that follow the pin</title>
+  <desc>On the left is a registry with the tag node-metal:v1 and two indexes, each with an image for x86-64 and one for arm64. The tag names the first index, and after a push the second. In the middle is the Cluster site: the reference in its spec, an annotation that asks for the pins anew, the pin in its status and the condition ImagesPinned. On the right are the Machines node1 and node2, each with the root hash it should run and the one its node runs. Below is the cluster's run. Arrows lead from the tag to the pin, from the pin to the Machines, from the registry to the run and from the run to the nodes.</desc>
+  <defs>
+    <marker id="pinned-tag-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse">
+      <path class="cf-arrow" d="M0,0 L10,5 L0,10 z"/>
+    </marker>
+  </defs>
+
+  <rect class="cf-machine" x="10" y="10" width="232" height="322" rx="8"/>
+  <text class="cf-title" x="24" y="35">Registry</text>
+
+  <rect class="cf-machine" x="258" y="10" width="250" height="322" rx="8"/>
+  <text class="cf-title" x="272" y="35">Cluster site</text>
+
+  <rect class="cf-machine" x="524" y="10" width="226" height="322" rx="8"/>
+  <text class="cf-title" x="538" y="35">Machines</text>
+
+  <g data-part="f-old">
+    <path class="cf-flow" d="M80,112 V132" marker-end="url(#pinned-tag-arrow)"/>
+  </g>
+  <g data-part="f-new" data-state="absent">
+    <path class="cf-flow" d="M219,112 V274 H208" marker-end="url(#pinned-tag-arrow)"/>
+  </g>
+  <g data-part="f-read">
+    <path class="cf-flow" d="M230,80 H250 V208 H268" marker-end="url(#pinned-tag-arrow)"/>
+  </g>
+  <g data-part="f-desired">
+    <path class="cf-flow" d="M496,200 H516 V110 H534" marker-end="url(#pinned-tag-arrow)"/>
+    <path class="cf-flow" d="M496,216 H516 V250 H534" marker-end="url(#pinned-tag-arrow)"/>
+  </g>
+  <g data-part="f-plan">
+    <path class="cf-flow" d="M125,332 V384 H256" marker-end="url(#pinned-tag-arrow)"/>
+    <text class="cf-note" x="135" y="376">read by digest</text>
+  </g>
+  <g data-part="f-run">
+    <path class="cf-flow" d="M637,352 V334" marker-end="url(#pinned-tag-arrow)"/>
+  </g>
+
+  <g data-part="tag">
+    <rect class="cf-box" x="22" y="48" width="208" height="62" rx="5"/>
+    <text class="cf-label cf-mono" x="34" y="69">node-metal:v1</text>
+    <text class="cf-sub" x="34" y="87">a tag, which a push can move</text>
+    <text class="cf-sub" x="34" y="102" data-label="tag-note">names the index 3f1c…</text>
+  </g>
+  <g data-part="index-a" data-state="active">
+    <rect class="cf-box" x="22" y="134" width="184" height="84" rx="5"/>
+    <text class="cf-label" x="34" y="155">Index sha256:3f1c…</text>
+    <text class="cf-sub" x="34" y="174">x86-64: root hash 8e41…</text>
+    <text class="cf-sub" x="34" y="190">arm64: root hash a7d3…</text>
+    <text class="cf-sub" x="34" y="208" data-label="ia-note">pinned</text>
+  </g>
+  <g data-part="index-b" data-state="absent">
+    <rect class="cf-box" x="22" y="234" width="184" height="84" rx="5"/>
+    <text class="cf-label" x="34" y="255">Index sha256:9b2e…</text>
+    <text class="cf-sub" x="34" y="274">x86-64: root hash c05b…</text>
+    <text class="cf-sub" x="34" y="290">arm64: root hash f219…</text>
+    <text class="cf-sub" x="34" y="308" data-label="ib-note">pushed under the same tag</text>
+  </g>
+
+  <g data-part="spec">
+    <rect class="cf-box" x="270" y="48" width="226" height="56" rx="5"/>
+    <path class="cf-glyph" transform="translate(466,52)" d="M6,3h8l5,5v13h-13zM14,3v5h5M9,13h7M9,17h7"/>
+    <text class="cf-label cf-mono" x="282" y="69">spec.images.node-metal</text>
+    <text class="cf-sub cf-mono" x="282" y="89">oci: …/node-metal:v1</text>
+  </g>
+  <g data-part="ann" data-state="absent">
+    <rect class="cf-box" x="270" y="112" width="226" height="50" rx="5"/>
+    <text class="cf-label" x="282" y="132">Annotation resolve-images</text>
+    <text class="cf-sub" x="282" y="150" data-label="ann-note">asks for the pins anew</text>
+  </g>
+  <g data-part="pin" data-state="active">
+    <rect class="cf-box" x="270" y="170" width="226" height="76" rx="5"/>
+    <text class="cf-label cf-mono" x="282" y="191">status.images.node-metal</text>
+    <text class="cf-sub" x="282" y="212" data-label="pin-digest">digest: sha256:3f1c…</text>
+    <text class="cf-sub" x="282" y="230" data-label="pin-at">resolvedAt: 09:12:44</text>
+  </g>
+  <g data-part="cond" data-state="active">
+    <rect class="cf-box" x="270" y="256" width="226" height="62" rx="5"/>
+    <text class="cf-label" x="282" y="277">ImagesPinned</text>
+    <text class="cf-sub" x="282" y="295" data-label="cond-note">True, reason Pinned</text>
+    <text class="cf-sub" x="282" y="310" data-label="cond-event">no event</text>
+  </g>
+
+  <g data-part="n1" data-state="active">
+    <rect class="cf-box" x="536" y="48" width="202" height="126" rx="5"/>
+    <text class="cf-label" x="548" y="69">node1</text>
+    <text class="cf-sub" x="548" y="87">architecture: x86-64</text>
+    <text class="cf-sub" x="548" y="112" data-label="n1-desired">desiredRootHash: 8e41…</text>
+    <text class="cf-sub" x="548" y="130" data-label="n1-runs">rootHash: 8e41…</text>
+    <text class="cf-sub" x="548" y="155" data-label="n1-cond">UpToDate: True</text>
+  </g>
+  <g data-part="n2" data-state="active">
+    <rect class="cf-box" x="536" y="188" width="202" height="126" rx="5"/>
+    <text class="cf-label" x="548" y="209">node2</text>
+    <text class="cf-sub" x="548" y="227">architecture: arm64</text>
+    <text class="cf-sub" x="548" y="252" data-label="n2-desired">desiredRootHash: a7d3…</text>
+    <text class="cf-sub" x="548" y="270" data-label="n2-runs">rootHash: a7d3…</text>
+    <text class="cf-sub" x="548" y="295" data-label="n2-cond">UpToDate: True</text>
+  </g>
+
+  <g data-part="run" data-state="inactive">
+    <rect class="cf-box" x="258" y="354" width="492" height="64" rx="5"/>
+    <text class="cf-label" x="270" y="375">The run of the cluster</text>
+    <text class="cf-sub" x="270" y="393" data-label="run-note">none: every node runs its desired image</text>
+    <text class="cf-sub" x="270" y="409" data-label="run-ref">its target covers the desired root hash of each node</text>
+  </g>
+</svg>

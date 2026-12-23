@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 420" role="img">
+  <title>The objects of a cluster, the three reconcilers that work on a Machine, and the machine at its address</title>
+  <desc>Three columns. On the left, the namespace chalkos in Kubernetes with four objects: the MachinePool servers, the Cluster site, the Secret site-secrets that is the cluster's secrets store, and the Machine node4 with its status. In the middle, the chalkos controller with its MachinePool reconciler, its Cluster reconciler and its Machine reconciler, which shows the admin certificate it holds, how its connection to the node is verified, its last read and its next read. On the right, the registry that holds the pool's image, and the machine at 192.168.1.14: its console, its chalkd and what the node holds. Arrows lead from each object to its reconciler and from the secrets store to the Cluster reconciler and the Machine reconciler. A solid arrow leads from the Machine reconciler to chalkd for a read, and a dashed one for an install.</desc>
+  <defs>
+    <marker id="reconcile-node-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse">
+      <path class="cf-arrow" d="M0,0 L10,5 L0,10 z"/>
+    </marker>
+  </defs>
+
+  <rect class="cf-machine" x="6" y="8" width="226" height="404" rx="6"/>
+  <text class="cf-title" x="18" y="28">namespace chalkos</text>
+
+  <g data-part="pool">
+    <rect class="cf-box" x="16" y="38" width="206" height="46" rx="5"/>
+    <text class="cf-label" x="28" y="57">MachinePool servers</text>
+    <text class="cf-sub" x="28" y="73" data-label="pool-note">machines: node1, node2, node3</text>
+  </g>
+  <g data-part="cluster">
+    <rect class="cf-box" x="16" y="92" width="206" height="62" rx="5"/>
+    <text class="cf-label" x="28" y="111">Cluster site</text>
+    <text class="cf-sub" x="28" y="127" data-label="cluster-members">members: node1, node2, node3</text>
+    <text class="cf-sub" x="28" y="143" data-label="cluster-trust">trust: generation 7</text>
+  </g>
+  <g data-part="store">
+    <rect class="cf-box" x="16" y="162" width="206" height="46" rx="5"/>
+    <path class="cf-glyph" transform="translate(190,172)" d="M11,12a4,4 0 1,0 -8,0a4,4 0 1,0 8,0M11,12H21M17.5,12v4M21,12v3"/>
+    <text class="cf-label" x="28" y="181">Secret site-secrets</text>
+    <text class="cf-sub" x="28" y="197">the secrets store</text>
+  </g>
+  <g data-part="machine" data-state="absent">
+    <rect class="cf-box" x="16" y="216" width="206" height="188" rx="5"/>
+    <text class="cf-label" x="28" y="235">Machine node4</text>
+    <text class="cf-sub" x="28" y="253" data-label="machine-phase">phase: none yet</text>
+    <text class="cf-sub" x="28" y="269" data-label="machine-installed">Installed: not set</text>
+    <text class="cf-sub" x="28" y="285" data-label="machine-ready">Ready: not set</text>
+    <text class="cf-sub" x="28" y="301" data-label="machine-uptodate">UpToDate: not set</text>
+    <text class="cf-sub" x="28" y="317" data-label="machine-fp">os.fingerprint: none</text>
+    <text class="cf-sub" x="28" y="333" data-label="machine-desired-image">desired image: not known</text>
+    <text class="cf-sub" x="28" y="349" data-label="machine-running-image">runs image: not read</text>
+    <text class="cf-sub" x="28" y="365" data-label="machine-desired-config">desired config: not known</text>
+    <text class="cf-sub" x="28" y="381" data-label="machine-running-config">runs config: not read</text>
+    <text class="cf-sub" x="28" y="397" data-label="machine-final">finalizers: none</text>
+  </g>
+
+  <rect class="cf-machine" x="268" y="8" width="226" height="404" rx="6"/>
+  <text class="cf-title" x="280" y="28">chalkos-controller</text>
+
+  <g data-part="r-pool">
+    <rect class="cf-box" x="278" y="38" width="206" height="46" rx="5"/>
+    <text class="cf-label" x="290" y="57">MachinePool reconciler</text>
+    <text class="cf-sub" x="290" y="73">keeps a Machine for each entry</text>
+  </g>
+  <g data-part="r-cluster">
+    <rect class="cf-box" x="278" y="92" width="206" height="62" rx="5"/>
+    <text class="cf-label" x="290" y="111">Cluster reconciler</text>
+    <text class="cf-sub" x="290" y="127">builds the cluster and writes</text>
+    <text class="cf-sub" x="290" y="143">what each node should run</text>
+  </g>
+  <g data-part="r-machine">
+    <rect class="cf-box" x="278" y="216" width="206" height="188" rx="5"/>
+    <text class="cf-label" x="290" y="235">Machine reconciler</text>
+    <text class="cf-sub" x="290" y="253">reads and installs the node,</text>
+    <text class="cf-sub" x="290" y="269">and writes what it runs</text>
+    <text class="cf-sub" x="290" y="301" data-label="r-admin">admin certificate: none</text>
+    <text class="cf-sub" x="290" y="317" data-label="r-conn">connection: none</text>
+    <text class="cf-sub" x="290" y="349" data-label="r-result">last read: none</text>
+    <text class="cf-sub" x="290" y="365" data-label="r-next">next read: none planned</text>
+  </g>
+
+  <g data-part="f-pool">
+    <path class="cf-flow" d="M222,61 H276" marker-end="url(#reconcile-node-arrow)"/>
+  </g>
+  <g data-part="f-cluster">
+    <path class="cf-flow" d="M224,123 H276" marker-start="url(#reconcile-node-arrow)" marker-end="url(#reconcile-node-arrow)"/>
+  </g>
+  <g data-part="f-store">
+    <path class="cf-flow" d="M222,185 H381 V214" marker-end="url(#reconcile-node-arrow)"/>
+    <path class="cf-flow" d="M381,185 V156" marker-end="url(#reconcile-node-arrow)"/>
+  </g>
+  <g data-part="f-machine">
+    <path class="cf-flow" d="M224,244 H276" marker-start="url(#reconcile-node-arrow)" marker-end="url(#reconcile-node-arrow)"/>
+  </g>
+
+  <g data-part="registry">
+    <rect class="cf-box" x="540" y="38" width="206" height="46" rx="5"/>
+    <text class="cf-label" x="552" y="57">registry</text>
+    <text class="cf-sub" x="552" y="73">the pool's image, node-metal</text>
+  </g>
+
+  <rect class="cf-machine" x="530" y="100" width="226" height="312" rx="6"/>
+  <text class="cf-title" x="542" y="120">192.168.1.14</text>
+
+  <g data-part="console">
+    <rect class="cf-box" x="540" y="130" width="206" height="46" rx="5"/>
+    <text class="cf-label" x="552" y="149">console</text>
+    <text class="cf-sub" x="552" y="165" data-label="console-fp">shows the fingerprint 9f86d081…</text>
+  </g>
+  <g data-part="node">
+    <rect class="cf-box" x="540" y="216" width="206" height="78" rx="5"/>
+    <text class="cf-label" x="552" y="235">chalkd</text>
+    <text class="cf-sub" x="552" y="253" data-label="node-mode">maintenance mode</text>
+    <text class="cf-sub" x="552" y="269" data-label="node-cert">serves a self-signed certificate</text>
+    <text class="cf-sub" x="552" y="285" data-label="node-accepts">accepts any client</text>
+  </g>
+  <g data-part="holds" data-state="empty">
+    <rect class="cf-box" x="540" y="302" width="206" height="102" rx="5"/>
+    <path class="cf-glyph" transform="translate(714,308)" d="M3,4h18v12h-18zM7,8h10M7,12h5M14.5,16v5l2,-1.5l2,1.5v-5"/>
+    <text class="cf-label" x="552" y="321">the node holds</text>
+    <text class="cf-sub" x="552" y="339" data-label="node-image">image: the installer</text>
+    <text class="cf-sub" x="552" y="355" data-label="node-identity">node certificate: none</text>
+    <text class="cf-sub" x="552" y="371" data-label="node-trust">trust bundle: none</text>
+    <text class="cf-sub" x="552" y="387" data-label="node-config">config: none</text>
+  </g>
+
+  <g data-part="f-read">
+    <path class="cf-flow" d="M484,244 H538" marker-end="url(#reconcile-node-arrow)"/>
+  </g>
+  <g data-part="f-install">
+    <path class="cf-trust" d="M484,278 H538" marker-end="url(#reconcile-node-arrow)"/>
+  </g>
+</svg>
