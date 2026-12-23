@@ -3,7 +3,7 @@
 
   # The controller uses chalkos's nixpkgs, Go toolchain and docs theme. Keep this version equal to
   # the one in go.mod.
-  inputs.chalkos.url = "github:chalkos-dev/chalkos/v0.40.0";
+  inputs.chalkos.url = "github:chalkos-dev/chalkos/v0.40.2";
   inputs.nixpkgs.follows = "chalkos/nixpkgs";
 
   outputs =
