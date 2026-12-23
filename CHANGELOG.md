@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.9.1](https://github.com/chalkos-dev/chalkos-controller/compare/v0.9.0...v0.9.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **provision:** keep the recorded members if the cache is stale ([#153](https://github.com/chalkos-dev/chalkos-controller/issues/153)) ([5f13d3f](https://github.com/chalkos-dev/chalkos-controller/commit/5f13d3f3e6c395148b92d32911f094aa61bf6845)), closes [#120](https://github.com/chalkos-dev/chalkos-controller/issues/120)
+
+
+### Dependencies
+
+* update chalkos to v0.40.0 ([#155](https://github.com/chalkos-dev/chalkos-controller/issues/155)) ([e86b8cc](https://github.com/chalkos-dev/chalkos-controller/commit/e86b8ccd899caa423a6bba38bcc494a0d9ccdc90))
+
 ## [0.9.0](https://github.com/chalkos-dev/chalkos-controller/compare/v0.8.1...v0.9.0) (2026-12-22)
 
 
