@@ -68,8 +68,8 @@ const (
 // renders. It removes them when the Provision is deleted.
 type ProvisionReconciler struct {
 	Client client.Client
-	// Reader reads a class's objects past the manager's cache. For externalRefs, the cache only has
-	// metadata, which is enough for the watch.
+	// Reader reads the Provision and its class's objects past the manager's cache. For externalRefs,
+	// the cache only has metadata, which is enough for the watch.
 	Reader client.Reader
 	// Discovery tells which API versions the server currently serves. Removal needs this.
 	Discovery discovery.DiscoveryInterface
@@ -126,8 +126,11 @@ func (r *ProvisionReconciler) ofClass(ctx context.Context, o client.Object) []re
 }
 
 func (r *ProvisionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	// The cache may not have the members and the inventory that the last reconcile recorded. A
+	// reconcile that starts without them would pick new members and forget the objects of the old
+	// ones.
 	var p api.Provision
-	if err := r.Client.Get(ctx, req.NamespacedName, &p); err != nil {
+	if err := r.Reader.Get(ctx, req.NamespacedName, &p); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	loop := &provision.Loop{Client: r.Client, Reader: r.Reader, Discovery: r.Discovery}
@@ -184,7 +187,11 @@ func (r *ProvisionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	return r.status(ctx, before, &p, res, loopErr)
 }
 
-// members computes the next state of the Provision's members and writes it to the status.
+// members computes the next state of the Provision's members and writes it to the status. If the
+// Provision has changed since p was read, it returns a conflict and writes nothing.
+//
+// Only this write is locked. The later writes record objects that already exist, and a conflict
+// would lose them.
 func (r *ProvisionReconciler) members(ctx context.Context, p *api.Provision) error {
 	var l v1.MachineList
 	if err := r.Client.List(ctx, &l, client.InNamespace(p.Namespace), client.MatchingLabels{api.LabelProvision: p.Name}); err != nil {
@@ -217,7 +224,7 @@ func (r *ProvisionReconciler) members(ctx context.Context, p *api.Provision) err
 	if !equality.Semantic.DeepEqual(next, p.Status.Members) {
 		before := p.DeepCopy()
 		p.Status.Members = next
-		if err := patchStatus(ctx, r.Client, p, client.MergeFrom(before), before.Status, p.Status); err != nil {
+		if err := patchStatus(ctx, r.Client, p, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}), before.Status, p.Status); err != nil {
 			return err
 		}
 		r.replaceEvents(p, before.Status.Members, next)
