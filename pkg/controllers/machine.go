@@ -597,8 +597,8 @@ func (r *MachineReconciler) observe(ctx context.Context, m *v1.Machine) (ctrl.Re
 	case !errors.Is(err, sdk.ErrNotInstalled) && !isUnknown:
 		return ctrl.Result{RequeueAfter: r.backoff(m, v1.ConditionReady, ReasonUnreachable)}, unreached(ReasonUnreachable, err.Error())
 	case isUnknown && ranInstalled(m) && m.Spec.Fingerprint == "":
-		// Do not install: this may be another server at the node's address, and it would get the
-		// node's credentials.
+		// Do not install, even if the server says that it is in maintenance mode: this may be
+		// another server at the node's address, and it would get the node's credentials.
 		msg := unknownIdentity(m.Spec.Address, unknown)
 		if c := meta.FindStatusCondition(m.Status.Conditions, v1.ConditionReady); c == nil || c.Reason != ReasonUnknownIdentity {
 			r.Recorder.Eventf(m, nil, corev1.EventTypeWarning, ReasonUnknownIdentity, "Observe", "%s", msg)

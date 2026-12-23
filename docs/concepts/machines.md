@@ -96,8 +96,9 @@ fingerprint, as [Trusting the node](#trusting-the-node) describes.
 The controller takes that path only for a Machine that never ran as an installed node, one whose
 `status.os` holds no `rootHash` from an earlier read. At the address of an installed node, a
 server that presents a certificate the cluster CA did not issue could be another machine waiting
-for the node's credentials. The controller sends it no install and sets the phase to
-`Unreachable` with `Ready=False`, reason `UnknownIdentity`, and a `Warning` event of that reason:
+for the node's credentials. The controller sends it no install, even if it says that it runs in
+maintenance mode. It sets the phase to `Unreachable` with `Ready=False`, reason
+`UnknownIdentity`, and a `Warning` event of that reason:
 
 ```text
 $ kubectl get cmach node4 -n chalkos \

@@ -114,21 +114,22 @@ Every read starts as step 4 does. What the reconciler does next depends on who a
 | --- | --- | --- |
 | The node of that name, with a certificate of the cluster | `Running`, with `Ready=True` | `--observe-interval`, 2 minutes |
 | A node of the cluster under another name | `Unreachable`, with the reason `OtherNode` | `--observe-interval` |
-| A server with another certificate that says it waits in maintenance mode | The install | `--retry-interval`, 30 seconds, once it is sent |
-| A server with another certificate that does not say so | The install or `UnknownIdentity`, as below | `--observe-interval` |
+| A server with another certificate, and the Machine never ran installed | The install | `--retry-interval`, 30 seconds, once it is sent |
+| A server with another certificate, and the Machine ran installed | `Unreachable`, with the reason `UnknownIdentity` | `--observe-interval` |
 | Nothing, or any other error | `Unreachable`, with the reason `Unreachable` | `--retry-interval`, then longer |
 
 An `Unreachable` Machine keeps the rest of its status from the last read, and `UpToDate` turns
-`Unknown`. The fourth row is a node of another cluster, or a node in maintenance mode whose image
-carries a Bootstrap CA and so refuses the admin certificate. The last three rows in code:
+`Unknown`. The server of the third and fourth rows may say that it waits in maintenance mode. A
+node whose image carries a Bootstrap CA refuses the admin certificate, so it cannot say so. A node
+of another cluster has another certificate too. The last three rows in code:
 
 ```go title="pkg/controllers/machine.go"
 --8<-- "pkg/controllers/machine.go:not-installed"
 ```
 
 `ranInstalled` holds once a read has recorded an image or a certificate's expiry in the Machine.
-From then on a server that presents an unknown certificate, and does not say that it waits, gets
-no install until an operator sets `spec.fingerprint` from its console.
+From then on a server that presents an unknown certificate gets no install, whatever it says about
+its mode, until an operator sets `spec.fingerprint` from its console.
 
 ### An install sends nothing before it pins
 
@@ -210,7 +211,7 @@ every [event of a Machine](../../reference/events.md#machine).
 | The members, each node's desired config version and its pool's root hash, the trust status | `pkg/controllers/cluster.go` |
 | The comparison behind `UpToDate` | `pkg/controllers/uptodate.go` |
 | A Machine's reconcile: the read, its outcomes, the install's callbacks, the waits | `pkg/controllers/machine.go` |
-| Reading a node, and telling an unknown certificate from a node that says it waits | `pkg/node/observe.go` |
+| Reading a node, and recognising a certificate that the cluster's CAs did not issue | `pkg/node/observe.go` |
 | The install: its order, its reasons, and the scrubbing of Secret values | `pkg/node/install.go` |
 | The predicates and maps of the watches | `pkg/controllers/watch.go` |
 | Watches added at run time, for the kinds a ProvisionClass reads | `pkg/controllers/refwatch.go` |
@@ -351,7 +352,7 @@ nix develop -c go test ./pkg/controllers \
 
     ```text
     --- FAIL: TestAnUnknownCertificateAtAnInstalledMachine (33.88s)
-        bootstrap_test.go:186: context deadline exceeded: Machine n1: phase Installing
+        bootstrap_test.go:193: context deadline exceeded: Machine n1: phase Installing
     FAIL
     FAIL	github.com/chalkos-dev/chalkos-controller/pkg/controllers	33.931s
     FAIL

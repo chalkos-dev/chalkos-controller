@@ -50,12 +50,17 @@ func TestObserveReadsTheInstalledNode(t *testing.T) {
 	}
 }
 
-// TestObserveAMaintenanceNode checks that a node in maintenance mode returns sdk.ErrNotInstalled.
+// TestObserveAMaintenanceNode checks that a node in maintenance mode returns sdk.ErrNotInstalled,
+// and that UnknownCertificate still gives its certificate, which nothing has verified.
 func TestObserveAMaintenanceNode(t *testing.T) {
 	secrets := nodetest.Secrets(t, "c")
 	n, _ := nodetest.Maintenance(t, secrets)
-	if _, err := node.Observe(t.Context(), n.Addr, secrets, "n1", admin(t, secrets)); !errors.Is(err, sdk.ErrNotInstalled) {
+	_, err := node.Observe(t.Context(), n.Addr, secrets, "n1", admin(t, secrets))
+	if !errors.Is(err, sdk.ErrNotInstalled) {
 		t.Errorf("Observe = %v, want ErrNotInstalled", err)
+	}
+	if cert, ok := node.UnknownCertificate(err); !ok || cert == nil || pki.Fingerprint(cert.Raw) != n.Fingerprint {
+		t.Errorf("UnknownCertificate = %v, %v, want the node's certificate of fingerprint %s", cert, ok, n.Fingerprint)
 	}
 }
 
