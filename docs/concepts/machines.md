@@ -10,6 +10,9 @@ chalkctl does with its secrets file: it reads every installed node's status into
 installs a node that waits in maintenance mode. This page describes both, and how the controller
 trusts a node it has not installed yet.
 
+[Reading, installing and trusting nodes](course/reading-installing-and-trusting-nodes.md), a
+chapter of the course, steps through a machine in maintenance mode that joins a running cluster.
+
 ## What the controller reads from installed nodes
 
 For each Machine with an address, the controller reads the [secrets store](clusters.md#the-secrets-store)
@@ -43,8 +46,8 @@ a Machine shows what the run changed without waiting for the next read. `--node-
 `--machine-concurrency` (4) is how many Machines the controller works on at once.
 
 A node that does not answer is tried again after `--retry-interval` (30 seconds by default), then
-after as long as it has been unreachable, so the wait doubles with each failure, up to
-`--observe-interval`. A few dead nodes thus do not keep the workers from the nodes that answer.
+after as long as its `Ready` condition has been `False`, so the wait doubles with each failure, up
+to `--observe-interval`. A few dead nodes thus do not keep the workers from the nodes that answer.
 
 When the controller does not reach the node, or the node answers as another node of the cluster, the
 phase turns `Unreachable`, `Ready` turns `False` and `UpToDate` turns `Unknown`. `os` and
@@ -136,7 +139,7 @@ controller reads it like any installed node and the phase turns `Running`:
 ```text
 $ kubectl get cmach -n chalkos -w
 NAME    CLUSTER   POOL      ADDRESS        PHASE         UP-TO-DATE   AGE
-node4   site      servers   192.168.1.14   Pending                    1s
+node4   site      servers   192.168.1.14                              1s
 node4   site      servers   192.168.1.14   Installing                 2s
 node4   site      servers   192.168.1.14   Running       True         2m
 $ kubectl events -n chalkos --for machine.fleet.chalkos.dev/node4
@@ -229,4 +232,4 @@ records the fingerprint for such an image too.
 
 The admin certificate the controller presents is issued from the store for one reconcile, lives
 an hour and stays in the controller's memory. The install, with the node's certificate, key and
-materials, goes only over the connection pinned to the recorded fingerprint.
+config, goes only over the connection pinned to the recorded fingerprint.

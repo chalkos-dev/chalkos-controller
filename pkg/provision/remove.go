@@ -1,3 +1,5 @@
+// The comments // --8<-- mark the section the docs include.
+
 package provision
 
 import (
@@ -16,6 +18,8 @@ import (
 
 	api "github.com/chalkos-dev/chalkos-controller/pkg/api/v1alpha1"
 )
+
+// --8<-- [start:tiers]
 
 // tiers orders objects for removal: Machines first, then the rest by wave, highest first.
 func tiers(objs []api.ProvisionObject) [][]api.ProvisionObject {
@@ -36,6 +40,8 @@ func tiers(objs []api.ProvisionObject) [][]api.ProvisionObject {
 	}
 	return out
 }
+
+// --8<-- [end:tiers]
 
 // remove deletes the objects tier by tier. It only starts a tier once every object of the earlier
 // tiers is gone. It returns the objects that are not gone yet.

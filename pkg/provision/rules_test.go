@@ -1,3 +1,5 @@
+// The comments // --8<-- mark the section the docs include.
+
 package provision
 
 import (
@@ -24,10 +26,12 @@ func TestMachineRules(t *testing.T) {
 		class *api.ProvisionClass
 		want  string
 	}{
+		// --8<-- [start:cases]
 		{machineClass(members, "${m.name}"), ""},
 		{machineClass(nil, "fixed"), "iterate schema.spec.chalkos.members"},
 		{machineClass([]map[string]string{{"m": "${schema.spec.names}"}}, "${m.name}"), "iterate schema.spec.chalkos.members"},
 		{machineClass(members, "${m.name}-x"), `be named "${m.name}"`},
+		// --8<-- [end:cases]
 	} {
 		err := machineRules(c.class, []string{"machines"})
 		if (c.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.want)) {

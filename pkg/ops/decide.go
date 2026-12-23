@@ -1,3 +1,5 @@
+// The comments // --8<-- mark the section the docs include.
+
 package ops
 
 import (
@@ -201,6 +203,8 @@ func decideRotation(s State) (Decision, bool) {
 	return Decision{Action: Wait, After: wait, Phase: v1.OperationPaused, Reason: reason, Message: GuardMessage(held, o.Spec.Rotate.FinishNow)}, true
 }
 
+// --8<-- [start:held]
+
 // heldGuards returns the guards that still block the finish. It leaves out the guards that
 // finishNow overrides, and an Outputs guard once its outputs are current.
 func heldGuards(guards []v1.RotationGuard, finishNow, outputsCurrent bool) []v1.RotationGuard {
@@ -208,6 +212,8 @@ func heldGuards(guards []v1.RotationGuard, finishNow, outputsCurrent bool) []v1.
 		return finishNow && g.Overridable || g.Kind == v1.GuardOutputs && outputsCurrent
 	})
 }
+
+// --8<-- [end:held]
 
 // guardWait returns how long to wait before asking the guards again. A Time guard is worth asking
 // at its Until, any other guard GuardRequeue after asked. The earliest of these counts.

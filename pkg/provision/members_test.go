@@ -1,3 +1,5 @@
+// The comments // --8<-- mark the section the docs include.
+
 package provision_test
 
 import (
@@ -59,6 +61,7 @@ func TestMembers(t *testing.T) {
 			have:     []api.ProvisionMember{member("a", api.MemberRunning)},
 			machines: map[string]provision.MachineState{"a": {Exists: true, Deleting: true}},
 			want:     []api.ProvisionMember{member("a", api.MemberRemoving), member("n1", api.MemberPending)}},
+		// --8<-- [start:replace]
 		{name: "replace joins first", replicas: 1,
 			have:     []api.ProvisionMember{member("a", api.MemberRunning)},
 			machines: map[string]provision.MachineState{"a": flagged("x")},
@@ -71,6 +74,7 @@ func TestMembers(t *testing.T) {
 			have:     []api.ProvisionMember{rr("a", "x", api.MemberRunning), surge("n1", "a", api.MemberJoining)},
 			machines: map[string]provision.MachineState{"a": flagged("x"), "n1": running},
 			want:     []api.ProvisionMember{rr("a", "x", api.MemberRunning), surge("n1", "a", api.MemberRunning)}},
+		// --8<-- [end:replace]
 		{name: "one surge per pool", replicas: 3,
 			have:     []api.ProvisionMember{member("a", api.MemberRunning), member("b", api.MemberRunning), member("c", api.MemberRunning)},
 			machines: map[string]provision.MachineState{"a": running, "b": flagged("x"), "c": flagged("x")},

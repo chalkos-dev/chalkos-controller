@@ -18,13 +18,30 @@ nav = [
     { "Quick start" = "get-started/quick-start.md" },
   ] },
   { "Concepts" = [
-    { "Kinds" = "concepts/kinds.md" },
-    { "Clusters" = "concepts/clusters.md" },
-    { "Machines" = "concepts/machines.md" },
-    { "Runs" = "concepts/runs.md" },
-    { "Operations" = "concepts/operations.md" },
-    { "Provisioning" = "concepts/provisioning.md" },
-    { "Replacing and disrupting" = "concepts/disruptions.md" },
+    { "Overview" = "concepts/index.md" },
+    { "Course" = [
+      { "1. Clusters as objects" = "concepts/course/clusters-as-objects.md" },
+      { "2. Reading, installing and trusting nodes" = "concepts/course/reading-installing-and-trusting-nodes.md" },
+      { "3. Runs and the Lease" = "concepts/course/runs-and-the-lease.md" },
+      { "4. The secrets store and access" = "concepts/course/the-secrets-store-and-access.md" },
+      { "5. Operations and maintenance jobs" = "concepts/course/operations-and-maintenance-jobs.md" },
+      { "6. Provisioning machines" = "concepts/course/provisioning-machines.md" },
+      { "7. Sharing a cluster with chalkctl" = "concepts/course/sharing-a-cluster-with-chalkctl.md" },
+    ] },
+    { "Deep dives" = [
+      { "Changing the API" = "concepts/course/changing-the-api.md" },
+      { "How images are pinned" = "concepts/course/how-images-are-pinned.md" },
+      { "The class contract" = "concepts/course/the-class-contract.md" },
+    ] },
+    { "Mechanisms" = [
+      { "Kinds" = "concepts/kinds.md" },
+      { "Clusters" = "concepts/clusters.md" },
+      { "Machines" = "concepts/machines.md" },
+      { "Runs" = "concepts/runs.md" },
+      { "Operations" = "concepts/operations.md" },
+      { "Provisioning" = "concepts/provisioning.md" },
+      { "Replacing and disrupting" = "concepts/disruptions.md" },
+    ] },
     { "In depth" = [
       { "Pause" = "concepts/pause.md" },
       { "Release" = "concepts/release.md" },
@@ -85,6 +102,7 @@ pymdownx.mark = {}
 pymdownx.smartsymbols = {}
 pymdownx.snippets.base_path = ["."]
 pymdownx.snippets.check_paths = true
+pymdownx.snippets.dedent_subsections = true
 pymdownx.superfences.custom_fences = [
   { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
 ]

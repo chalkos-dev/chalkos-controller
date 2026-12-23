@@ -194,7 +194,7 @@ func releases(ns, name string) []released {
 }
 
 // freedBeforeEnd checks that nobody held the cluster's Lease any more when the Operation name was
-// written as ended. chalkctl --here and cluster export rely on this.
+// written as ended. chalkctl cluster export relies on this.
 func freedBeforeEnd(t *testing.T, ns, name string) {
 	t.Helper()
 	holder, ok := leaseAtEnd.Load(ns + "/" + name)

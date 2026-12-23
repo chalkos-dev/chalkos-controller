@@ -1,3 +1,5 @@
+# The comments # --8<-- mark the section the docs include.
+
 # nix run .#generate, run from the repository's root, regenerates everything derived from the API
 # types and the RBAC markers:
 #
@@ -35,9 +37,11 @@ pkgs.writeShellApplication {
       echo "chalkos-controller-generate: run it in the repository's root" >&2
       exit 1
     fi
+    # --8<-- [start:crds]
     controller-gen object paths=${own}/...
     rm -rf config/crd
     controller-gen crd paths=${api} paths=${own}/... output:crd:artifacts:config=config/crd
+    # --8<-- [end:crds]
     # The kustomization of the CRDs, which config/default installs.
     crds=(config/crd/*.yaml)
     {

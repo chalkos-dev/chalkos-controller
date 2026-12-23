@@ -13,7 +13,7 @@ The Go types of the `fleet.chalkos.dev` kinds live in two packages:
   that chalkctl and the controller read the same objects.
 - The kinds only the controller reads, `ProvisionClass` and `Provision`, live here, in
   `pkg/api/v1alpha1`. Change their types and kubebuilder markers, then run `nix run .#generate`,
-  which writes their deepcopy code, the CRDs and the API reference.
+  which writes their deepcopy code, the CRDs, the chart's copy of the CRDs and the API reference.
 
 The controller generates its CRDs and the API reference from both packages, chalkos's at the
 version `go.mod` requires. A change to chalkos's kinds takes three steps:
@@ -33,8 +33,9 @@ version `go.mod` requires. A change to chalkos's kinds takes three steps:
 
    The script moves `go.mod`, `go.sum`, the flake input and `flake.lock`, sets the vendor hash,
    and runs `nix run .#generate`, which writes the CRDs (`config/crd/`), the RBAC
-   (`config/rbac/`) and the API reference (`docs/reference/api.md`). Commit them with the bump;
-   the `generated` check fails when they are stale.
+   (`config/rbac/`), the copies of both in the Helm chart (`charts/chalkos-controller/`) and the
+   API reference (`docs/reference/api.md`). Commit them with the bump; the `generated` check fails
+   when they are stale.
 
 `flake.nix` pins chalkos to a release or a commit; the controller builds with its Go toolchain and
 its docs theme. `go.mod` requires the same version, and the `lint` check fails when they differ.

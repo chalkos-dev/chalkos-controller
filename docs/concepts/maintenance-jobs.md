@@ -30,6 +30,9 @@ A maintenance job that fails gets a `RunFailed` event and is tried again after `
 Neither job runs on a [paused](pause.md) cluster, nor while an [Operation](operations.md) of the
 cluster waits for its Lease.
 
+[Operations and maintenance jobs](course/operations-and-maintenance-jobs.md), a chapter of the
+course, shows these jobs beside the controller's runs in a figure to explore.
+
 ## Pending revocations
 
 A flavor can take part in a revocation, as the Kubernetes flavor does for a retired name. When its

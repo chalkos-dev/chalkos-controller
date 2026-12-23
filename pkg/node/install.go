@@ -1,3 +1,5 @@
+// The comments // --8<-- mark the section the docs include.
+
 package node
 
 import (
@@ -168,12 +170,14 @@ func Install(ctx context.Context, r InstallRequest) error {
 	// A preset fingerprint already pins the first connection, so a node with a different
 	// certificate never gets a call. Without one, the node is trusted on first use.
 	want := pki.NormalizeFingerprint(r.Fingerprint)
+	// --8<-- [start:offered]
 	// sdk.Trust picks in this order: the bootstrap clients first, the admin certificate last.
 	certs := make([]tls.Certificate, 0, len(r.BootstrapClients)+1)
 	for _, b := range r.BootstrapClients {
 		certs = append(certs, b.Certificate)
 	}
 	certs = append(certs, *r.Certificate)
+	// --8<-- [end:offered]
 	// presented is the index of the last certificate presented to a node that listed the CAs it
 	// accepts, or -1 if there was none.
 	var presented atomic.Int64

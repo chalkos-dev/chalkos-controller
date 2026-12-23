@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 214" role="img">
+  <title>A disruption of one node: the Machine, its disrupt Operation, the node and the infrastructure</title>
+  <desc>Three parts in a row: the Machine prod-workers-94255 with its disrupt annotation and its Disruption condition, the Operation prod-workers-94255-disrupt with its phase and the cluster's Lease, and the node. An arrow leads from the Machine to the Operation that the controller creates for it, one from the Operation to the node it holds and releases, and one back from the Operation to the Machine whose condition it writes. A bar below stands for the infrastructure. It reads the Machine's condition and interrupts the node.</desc>
+  <defs>
+    <marker id="provision-disrupt-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse">
+      <path class="cf-arrow" d="M0,0 L10,5 L0,10 z"/>
+    </marker>
+  </defs>
+
+  <g data-part="machine">
+    <rect class="cf-box" x="6" y="8" width="246" height="96" rx="5"/>
+    <text class="cf-label" x="16" y="30">Machine</text>
+    <text class="cf-sub" x="78" y="30">prod-workers-94255</text>
+    <text class="cf-label cf-mono" x="16" y="52" data-label="d-ann">no disrupt request</text>
+    <text class="cf-sub" x="16" y="74" data-label="d-cond">no Disruption condition</text>
+    <text class="cf-sub" x="16" y="90" data-label="d-msg"> </text>
+  </g>
+
+  <g data-part="f-create">
+    <path class="cf-flow" d="M252,36 H274" marker-end="url(#provision-disrupt-arrow)"/>
+  </g>
+  <g data-part="f-write">
+    <path class="cf-flow" d="M276,82 H254" marker-end="url(#provision-disrupt-arrow)"/>
+  </g>
+
+  <g data-part="operation" data-state="empty">
+    <rect class="cf-box" x="276" y="8" width="246" height="96" rx="5"/>
+    <text class="cf-label" x="286" y="30">Operation</text>
+    <text class="cf-label cf-mono" x="286" y="52" data-label="d-op">not made</text>
+    <text class="cf-sub" x="286" y="74" data-label="d-op-phase"> </text>
+    <text class="cf-sub" x="286" y="90" data-label="d-lease"> </text>
+  </g>
+
+  <g data-part="f-hold">
+    <path class="cf-flow" d="M522,56 H544" marker-end="url(#provision-disrupt-arrow)"/>
+  </g>
+
+  <g data-part="node" data-state="blessed">
+    <rect class="cf-box" x="546" y="8" width="208" height="96" rx="5"/>
+    <text class="cf-label" x="556" y="30">node</text>
+    <text class="cf-sub" x="556" y="52" data-label="d-node">healthy and schedulable</text>
+    <text class="cf-sub" x="556" y="68" data-label="d-node-2">runs pods</text>
+  </g>
+
+  <g data-part="f-read">
+    <path class="cf-flow" d="M128,104 V142" marker-end="url(#provision-disrupt-arrow)"/>
+    <text class="cf-note" x="138" y="128">reads the condition</text>
+  </g>
+  <g data-part="f-interrupt">
+    <path class="cf-flow" d="M650,144 V106" marker-end="url(#provision-disrupt-arrow)"/>
+    <text class="cf-note" x="554" y="128">interrupts in place</text>
+  </g>
+
+  <g data-part="infra">
+    <rect class="cf-box" x="6" y="144" width="748" height="62" rx="5"/>
+    <text class="cf-label" x="16" y="166">infrastructure</text>
+    <text class="cf-sub" x="114" y="166">an operator at the machine, or a platform through its class</text>
+    <text class="cf-label cf-mono" x="16" y="190" data-label="d-infra">has work to do on the machine</text>
+  </g>
+</svg>

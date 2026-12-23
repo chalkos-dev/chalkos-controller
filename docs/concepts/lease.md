@@ -11,6 +11,9 @@ controller's [runs](runs.md), [maintenance jobs](maintenance-jobs.md) and
 [Operations](operations.md) all take it, and an executor that holds it records its run in the
 Cluster's `status.run`.
 
+[Runs and the Lease](course/runs-and-the-lease.md), a chapter of the course, steps through one run
+and shows where the Lease and the nodes' fencing tokens keep a second executor out.
+
 ## How the controller holds the Lease
 
 The controller takes the Lease before it reads anything for a run, renews it every third of
@@ -36,10 +39,9 @@ $ kubectl get cluster site -n chalkos -o jsonpath='{.status.conditions[?(@.type=
 the Lease chalkos-cluster-site is held by controller/chalkos-controller-6d9f7-q8m4z#1-7TWD2KXN, renewed at 2026-12-08T10:20:11Z; the controller tries again
 ```
 
-chalkctl does not take the Lease yet. A chalkctl that runs a cluster from its Kubernetes namespace
-is planned in [chalkos#370](https://github.com/chalkos-dev/chalkos/issues/370). A chalkctl that
-runs the cluster from files meets the controller only on the nodes, as
-[Working on a cluster with chalkctl](pause.md#working-on-a-cluster-with-chalkctl) describes.
+chalkctl does not take the Lease. It runs the cluster from files and meets the controller only on
+the nodes, as [Working on a cluster with chalkctl](pause.md#working-on-a-cluster-with-chalkctl)
+describes.
 
 ## How a holder loses the Lease
 

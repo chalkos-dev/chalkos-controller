@@ -32,16 +32,20 @@ nix build .#docs              # this site, built strictly
 nix flake check               # the Go tests, the lint, the generated files, the strict docs build,
                               # the image, install.yaml, the Helm chart, the example classes and the SBOM
 nix develop -c go test ./...  # the Go tests alone, with the envtest suite
-nix run .#generate            # the CRDs, the RBAC and the API reference
+nix run .#generate            # the deepcopy code, the CRDs, the RBAC, the chart's copies of both
+                              # and the API reference
 ```
 
 The envtest suite runs kube-apiserver and etcd from nixpkgs. The development shell sets
 `KUBEBUILDER_ASSETS` to their directory. The first test that needs the API server starts it, so
 tests that don't need it, such as `go test ./pkg/provision -run TestMembers`, run without it. A
-test that needs it fails when `KUBEBUILDER_ASSETS` is not set. The `generated` check fails when the CRDs, the RBAC or the
-API reference (`docs/reference/api.md`) differ from what `nix run .#generate` writes.
+test that needs it fails when `KUBEBUILDER_ASSETS` is not set. The `generated` check fails when the
+deepcopy code of `pkg/api/v1alpha1`, the CRDs, the RBAC, their copies in the Helm chart
+(`charts/chalkos-controller/`) or the API reference (`docs/reference/api.md`) differ from what
+`nix run .#generate` writes.
 
-After a change to an RBAC marker, run `nix run .#generate` and commit the RBAC it writes.
+After a change to an RBAC marker, run `nix run .#generate` and commit the RBAC it writes, with its
+copy in the chart.
 
 ## Run the end-to-end test
 

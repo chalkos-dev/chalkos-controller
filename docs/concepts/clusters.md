@@ -11,6 +11,9 @@ cluster's secrets in a Kubernetes Secret instead of a secrets file. This page de
 builds a cluster, the Machines of a pool's inline machines, each node's desired config, and the
 secrets store. [Machines](machines.md) describes how it reaches and installs the nodes.
 
+[Clusters as objects](course/clusters-as-objects.md), the first chapter of the course, shows the
+objects a Cluster is built from beside the cluster files that chalkctl reads.
+
 ## One Cluster, built on its own
 
 A namespace holds any number of Clusters. The controller builds each one from its own objects: the
@@ -151,6 +154,11 @@ not have. A source that names one of them, or a Secret or key the namespace lack
 empty, and the Machine's `UpToDate` condition `Unknown` with reason `SecretSources`. The controller
 tries such a node again every minute, so a Secret created after the cluster's objects is picked up
 without another change.
+
+A source cannot name a Secret that holds a cluster's keys. These are the secrets store of a Cluster
+in the namespace, any Secret of the type `fleet.chalkos.dev/secrets`, and a Secret that a Cluster's
+`spec.bootstrapClients` names. Such a source leaves `desired` empty with the same reason, so no
+node gets the keys as config.
 
 ### The desired image
 

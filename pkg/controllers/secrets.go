@@ -1,3 +1,5 @@
+// The comments // --8<-- mark the section the docs include.
+
 package controllers
 
 import (
@@ -158,6 +160,8 @@ func (r *ClusterReconciler) secrets(ctx context.Context, c *v1.Cluster, fc *flee
 	return o, nil
 }
 
+// --8<-- [start:unchanged]
+
 // unchanged checks that c has not changed since the reconcile read it, right before its store is
 // written. It reads c past the cache and returns errRetry if c is gone, paused or changed. This
 // way, a cluster that was paused while its reconcile waited in the queue keeps its store as it is.
@@ -173,6 +177,8 @@ func (r *ClusterReconciler) unchanged(ctx context.Context, c *v1.Cluster) error 
 	}
 	return nil
 }
+
+// --8<-- [end:unchanged]
 
 // unreadNote says which image of the cluster could not be read and why.
 func unreadNote(u deliver.Unread) string {

@@ -1,0 +1,168 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 716" role="img">
+  <title>Cluster files and the controller's objects, with one SDK below both</title>
+  <desc>Two columns stand side by side. The left column holds what chalkctl reads on a workstation: the cluster documents Cluster, MachinePool, Machine and MachineConfig, the commands that ask for one change, and what only a file system has, which is config files, a secrets file and an image directory. The right column holds the objects of fleet.chalkos.dev in a namespace: Cluster, MachinePool, Machine and MachineConfig with the same fields as the documents, Operation, which is the same request as a command, Endpoint, what stands in for a file, which is a MachineConfig, a Secret and an oci reference, and ProvisionClass and Provision, which have no twin. chalkctl reads the files and the chalkos controller lists the objects. Both link the SDK of chalkos, which holds one cluster model, one engine, one front end of a delivery and one client of the node API. The SDK reads the contract of the cluster's image from a registry and calls the node API of chalkd on each node.</desc>
+  <defs>
+    <marker id="objects-twins-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse">
+      <path class="cf-arrow" d="M0,0 L10,5 L0,10 z"/>
+    </marker>
+  </defs>
+
+  <rect class="cf-zone" x="10" y="10" width="330" height="434" rx="6"/>
+  <text class="cf-note" x="22" y="27">cluster files, on a workstation</text>
+  <rect class="cf-zone" x="420" y="10" width="330" height="434" rx="6"/>
+  <text class="cf-note" x="432" y="27">objects of fleet.chalkos.dev, in a namespace</text>
+
+  <g data-part="f-same">
+    <path class="cf-flow" d="M332,61 H428" marker-start="url(#objects-twins-arrow)" marker-end="url(#objects-twins-arrow)"/>
+    <path class="cf-flow" d="M332,119 H428" marker-start="url(#objects-twins-arrow)" marker-end="url(#objects-twins-arrow)"/>
+    <path class="cf-flow" d="M332,177 H428" marker-start="url(#objects-twins-arrow)" marker-end="url(#objects-twins-arrow)"/>
+    <path class="cf-flow" d="M332,235 H428" marker-start="url(#objects-twins-arrow)" marker-end="url(#objects-twins-arrow)"/>
+    <text class="cf-note cf-middle" x="380" y="53">same fields</text>
+  </g>
+  <g data-part="f-request">
+    <path class="cf-flow" d="M332,293 H428" marker-start="url(#objects-twins-arrow)" marker-end="url(#objects-twins-arrow)"/>
+    <text class="cf-note cf-middle" x="380" y="285">same request</text>
+  </g>
+  <g data-part="f-import">
+    <path class="cf-flow" d="M330,351 H428" marker-end="url(#objects-twins-arrow)"/>
+    <text class="cf-note cf-middle" x="380" y="343">import</text>
+  </g>
+
+  <g data-part="files-cluster">
+    <rect class="cf-box" x="22" y="36" width="306" height="50" rx="5"/>
+    <path class="cf-glyph" transform="translate(298,41)" d="M6,3h8l5,5v13h-13zM14,3v5h5M9,13h7M9,17h7"/>
+    <text class="cf-label" x="34" y="56">Cluster</text>
+    <text class="cf-sub" x="34" y="73">flavor, images, shared config, a secrets file</text>
+  </g>
+  <g data-part="files-pool">
+    <rect class="cf-box" x="22" y="94" width="306" height="50" rx="5"/>
+    <text class="cf-label" x="34" y="114">MachinePool</text>
+    <text class="cf-sub" x="34" y="131">an image, config and machines by name</text>
+  </g>
+  <g data-part="files-machine">
+    <rect class="cf-box" x="22" y="152" width="306" height="50" rx="5"/>
+    <text class="cf-label" x="34" y="172">Machine</text>
+    <text class="cf-sub" x="34" y="189">one machine, outside its pool's list</text>
+  </g>
+  <g data-part="files-config">
+    <rect class="cf-box" x="22" y="210" width="306" height="50" rx="5"/>
+    <text class="cf-label" x="34" y="230">MachineConfig</text>
+    <text class="cf-sub" x="34" y="247">config documents, inline</text>
+  </g>
+  <g data-part="commands">
+    <rect class="cf-box" x="22" y="268" width="306" height="50" rx="5"/>
+    <text class="cf-label" x="34" y="288">commands</text>
+    <text class="cf-sub cf-mono" x="34" y="305">chalkctl rotate, node remove, run</text>
+  </g>
+  <g data-part="files-only">
+    <rect class="cf-box" x="22" y="326" width="306" height="50" rx="5"/>
+    <text class="cf-label" x="34" y="346">what only a file system has</text>
+    <text class="cf-sub" x="34" y="363">config files, a secrets file, an image directory</text>
+  </g>
+  <text class="cf-note" x="34" y="413">no twin: an operator brings the machines</text>
+
+  <g data-part="obj-cluster">
+    <rect class="cf-box" x="432" y="36" width="306" height="50" rx="5"/>
+    <text class="cf-label" x="444" y="56">Cluster</text>
+    <text class="cf-sub" x="444" y="73">the same spec, with paused and a status</text>
+  </g>
+  <g data-part="obj-pool">
+    <rect class="cf-box" x="432" y="94" width="306" height="50" rx="5"/>
+    <text class="cf-label" x="444" y="114">MachinePool</text>
+    <text class="cf-sub" x="444" y="131">the same spec; its machines become Machines</text>
+  </g>
+  <g data-part="obj-machine">
+    <rect class="cf-box" x="432" y="152" width="306" height="50" rx="5"/>
+    <text class="cf-label" x="444" y="172">Machine</text>
+    <text class="cf-sub" x="444" y="189">the same spec, with fingerprint and a status</text>
+  </g>
+  <g data-part="obj-config">
+    <rect class="cf-box" x="432" y="210" width="306" height="50" rx="5"/>
+    <text class="cf-label" x="444" y="230">MachineConfig</text>
+    <text class="cf-sub" x="444" y="247">the same documents; Secret values by source</text>
+  </g>
+  <g data-part="obj-operation">
+    <rect class="cf-box" x="432" y="268" width="149" height="50" rx="5"/>
+    <text class="cf-label" x="444" y="288">Operation</text>
+    <text class="cf-sub" x="444" y="305">one request, run once</text>
+  </g>
+  <g data-part="obj-endpoint">
+    <rect class="cf-box" x="589" y="268" width="149" height="50" rx="5"/>
+    <text class="cf-label" x="601" y="288">Endpoint</text>
+    <text class="cf-sub" x="601" y="305">an address, as config</text>
+  </g>
+  <g data-part="standins">
+    <rect class="cf-box" x="432" y="326" width="306" height="50" rx="5"/>
+    <text class="cf-label" x="444" y="346">what stands in for a file</text>
+    <text class="cf-sub" x="444" y="363">a MachineConfig, a Secret, an oci reference</text>
+  </g>
+  <g data-part="obj-class">
+    <rect class="cf-box" x="432" y="384" width="149" height="50" rx="5"/>
+    <text class="cf-label" x="444" y="404">ProvisionClass</text>
+    <text class="cf-sub" x="444" y="421">how machines are made</text>
+  </g>
+  <g data-part="obj-provision">
+    <rect class="cf-box" x="589" y="384" width="149" height="50" rx="5"/>
+    <text class="cf-label" x="601" y="404">Provision</text>
+    <text class="cf-sub" x="601" y="421">asks a class for some</text>
+  </g>
+
+  <g data-part="f-load">
+    <path class="cf-flow" d="M175,446 V468" marker-end="url(#objects-twins-arrow)"/>
+    <text class="cf-note" x="183" y="461">reads the files</text>
+  </g>
+  <g data-part="f-list">
+    <path class="cf-flow" d="M585,446 V468" marker-end="url(#objects-twins-arrow)"/>
+    <text class="cf-note" x="593" y="461">lists the objects</text>
+  </g>
+
+  <g data-part="chalkctl">
+    <rect class="cf-box" x="22" y="470" width="306" height="62" rx="5"/>
+    <text class="cf-label" x="34" y="490">chalkctl</text>
+    <text class="cf-sub" x="34" y="507">a command plans and drives one run</text>
+    <text class="cf-sub" x="34" y="522">run record and run lock in files</text>
+  </g>
+  <g data-part="controller">
+    <rect class="cf-box" x="432" y="470" width="306" height="62" rx="5"/>
+    <text class="cf-label" x="444" y="490">chalkos-controller</text>
+    <text class="cf-sub" x="444" y="507">reconcilers decide, and a job drives one run</text>
+    <text class="cf-sub" x="444" y="522">run record in the Cluster's status, a Lease</text>
+  </g>
+
+  <g data-part="f-link-chalkctl">
+    <path class="cf-flow" d="M175,534 V558" marker-end="url(#objects-twins-arrow)"/>
+    <text class="cf-note" x="183" y="550">links</text>
+  </g>
+  <g data-part="f-link-controller">
+    <path class="cf-flow" d="M585,534 V558" marker-end="url(#objects-twins-arrow)"/>
+    <text class="cf-note" x="593" y="550">links</text>
+  </g>
+
+  <g data-part="sdk">
+    <rect class="cf-box" x="22" y="560" width="716" height="66" rx="5"/>
+    <text class="cf-label" x="34" y="580">the SDK of chalkos</text>
+    <text class="cf-sub" x="34" y="597">one cluster model, one engine, one front end of a delivery, one client of the node API</text>
+    <text class="cf-sub cf-mono" x="34" y="614">pkg/fleet  pkg/sdk/engine  pkg/sdk/deliver  pkg/sdk/rotation  pkg/client</text>
+  </g>
+
+  <g data-part="f-contract">
+    <path class="cf-flow" d="M175,628 V652" marker-end="url(#objects-twins-arrow)"/>
+    <text class="cf-note" x="183" y="644">reads the contract</text>
+  </g>
+  <g data-part="f-api">
+    <path class="cf-flow" d="M585,628 V652" marker-end="url(#objects-twins-arrow)"/>
+    <text class="cf-note" x="593" y="644">calls the node API</text>
+  </g>
+
+  <g data-part="image">
+    <rect class="cf-box" x="22" y="654" width="306" height="52" rx="5"/>
+    <path class="cf-glyph" transform="translate(298,660)" d="M6,3h8l5,5v13h-13zM14,3v5h5M9,13h7M9,17h7"/>
+    <text class="cf-label" x="34" y="675">the image, in a registry</text>
+    <text class="cf-sub" x="34" y="692">its contract: schemas, hooks, descriptor</text>
+  </g>
+  <g data-part="nodes">
+    <rect class="cf-box" x="432" y="654" width="306" height="52" rx="5"/>
+    <text class="cf-label" x="444" y="675">the nodes</text>
+    <text class="cf-sub" x="444" y="692">chalkd on each one, the same for both tools</text>
+  </g>
+</svg>

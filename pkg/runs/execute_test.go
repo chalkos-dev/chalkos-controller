@@ -1,3 +1,5 @@
+// The comments // --8<-- mark the section the docs include.
+
 package runs_test
 
 import (
@@ -143,6 +145,7 @@ func TestExecuteStopsSendingOnceTheLeaseLapses(t *testing.T) {
 // token.
 func TestExecuteStopsAtASafePointAndResumes(t *testing.T) {
 	testwait.Bubble(t, func(t *testing.T) {
+		// --8<-- [start:stop-and-resume]
 		l := newLab(t)
 		stopper := engine.NewStopper()
 		l.whenFirstApplied(func() { stopper.Stop() })
@@ -164,6 +167,7 @@ func TestExecuteStopsAtASafePointAndResumes(t *testing.T) {
 		if rec.ID != stopped.ID || rec.State != engine.Succeeded || len(rec.Resumes) != 1 || rec.Fence.Generation != stopped.Fence.Generation+1 {
 			t.Errorf("record %+v", rec)
 		}
+		// --8<-- [end:stop-and-resume]
 		if got := versions(l); !slices.Equal(got, []string{"v1", "v1"}) {
 			t.Errorf("versions %q", got)
 		}

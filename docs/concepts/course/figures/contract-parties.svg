@@ -1,0 +1,141 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 520" role="img">
+  <title>The controller, the graph of a class and the objects between them</title>
+  <desc>At the top left is the controller with six parts: the class reconciler, Members, the watches, the loop, the Machine reconciler and the aggregated roles. At the top right is the graph of the class kubevirt-node with what it receives, the resources vms, machines, vmis and launchers, and an action that kubevirt-node lacks. An arrow carries the cluster, the pool and the members from Members to the graph. Below both is the namespace of the Provision. It holds a Machine with its address, the two annotations a class renders and its conditions, and the objects of KubeVirt: a VirtualMachine, its instance and its launcher pod. Arrows lead from the resource machines to the Machine, from the Machine reconciler to the conditions, from the conditions to the action, from vms to the VirtualMachine and from the objects of KubeVirt to the externalRefs.</desc>
+  <defs>
+    <marker id="contract-parties-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse">
+      <path class="cf-arrow" d="M0,0 L10,5 L0,10 z"/>
+    </marker>
+  </defs>
+
+  <rect class="cf-machine" x="10" y="10" width="306" height="236" rx="8"/>
+  <text class="cf-title" x="24" y="35">The controller</text>
+
+  <rect class="cf-machine" x="424" y="10" width="326" height="236" rx="8"/>
+  <text class="cf-title" x="438" y="35">The graph of kubevirt-node</text>
+
+  <g data-part="namespace">
+    <rect class="cf-zone" x="10" y="262" width="740" height="248" rx="8"/>
+    <text class="cf-label" x="52" y="284">The namespace</text>
+    <text class="cf-sub" x="52" y="301">of the Provision</text>
+  </g>
+
+  <rect class="cf-machine" x="178" y="290" width="262" height="212" rx="8"/>
+  <text class="cf-title" x="190" y="312">Machine prod-workers-64jb9</text>
+
+  <g data-part="f-members">
+    <path class="cf-flow" d="M304,77 H434" marker-end="url(#contract-parties-arrow)"/>
+    <text class="cf-note" x="334" y="57">cluster, pool,</text>
+    <text class="cf-note" x="334" y="70">members</text>
+  </g>
+  <g data-part="f-render">
+    <path class="cf-flow" d="M436,143 H410 V288" marker-end="url(#contract-parties-arrow)"/>
+    <text class="cf-note" x="362" y="206">renders</text>
+  </g>
+  <g data-part="f-status">
+    <path class="cf-flow" d="M36,238 V478 H186" marker-end="url(#contract-parties-arrow)"/>
+    <text class="cf-note" x="44" y="440">writes the</text>
+    <text class="cf-note" x="44" y="453">conditions</text>
+  </g>
+  <g data-part="f-approved">
+    <path class="cf-flow" d="M430,478 H505 V240" marker-end="url(#contract-parties-arrow)"/>
+    <text class="cf-note" x="446" y="471">read live</text>
+  </g>
+  <g data-part="f-vms">
+    <path class="cf-flow" d="M738,77 H745 V398 H732" marker-end="url(#contract-parties-arrow)"/>
+  </g>
+  <g data-part="f-read">
+    <path class="cf-flow" d="M660,294 V174" marker-end="url(#contract-parties-arrow)"/>
+    <text class="cf-note" x="667" y="208">read at each</text>
+    <text class="cf-note" x="667" y="221">evaluation</text>
+  </g>
+
+  <g data-part="check">
+    <rect class="cf-box" x="22" y="48" width="138" height="58" rx="5"/>
+    <path class="cf-glyph" transform="translate(132,51)" d="M12,3l7,3v5c0,5 -3,8 -7,10c-4,-2 -7,-5 -7,-10v-5zM9,12l2,2l4,-4"/>
+    <text class="cf-label" x="32" y="70">Class reconciler</text>
+    <text class="cf-sub" x="32" y="90">compiles the graph</text>
+  </g>
+  <g data-part="members">
+    <rect class="cf-box" x="166" y="48" width="138" height="58" rx="5"/>
+    <text class="cf-label" x="176" y="70">Members</text>
+    <text class="cf-sub" x="176" y="90">picks every name</text>
+  </g>
+  <g data-part="watch">
+    <rect class="cf-box" x="22" y="114" width="138" height="58" rx="5"/>
+    <text class="cf-label" x="32" y="136">Watches</text>
+    <text class="cf-sub" x="32" y="156">evaluate again</text>
+  </g>
+  <g data-part="loop">
+    <rect class="cf-box" x="166" y="114" width="138" height="58" rx="5"/>
+    <text class="cf-label" x="176" y="136">The loop</text>
+    <text class="cf-sub" x="176" y="156">applies and removes</text>
+  </g>
+  <g data-part="machine-rec">
+    <rect class="cf-box" x="22" y="180" width="138" height="58" rx="5"/>
+    <text class="cf-label" x="32" y="202">Machine reconciler</text>
+    <text class="cf-sub" x="32" y="222">holds and approves</text>
+  </g>
+  <g data-part="role">
+    <rect class="cf-box" x="166" y="180" width="138" height="58" rx="5"/>
+    <text class="cf-label" x="176" y="202">Aggregated roles</text>
+    <text class="cf-sub" x="176" y="222">what a class grants</text>
+  </g>
+
+  <g data-part="schema">
+    <rect class="cf-box" x="436" y="48" width="158" height="58" rx="5"/>
+    <text class="cf-label" x="446" y="70">What it receives</text>
+    <text class="cf-sub cf-mono" x="446" y="90">schema.spec.chalkos</text>
+  </g>
+  <g data-part="vms">
+    <rect class="cf-box" x="600" y="48" width="138" height="58" rx="5"/>
+    <text class="cf-label cf-mono" x="610" y="70">vms</text>
+    <text class="cf-sub" x="610" y="90">a VM for each member</text>
+  </g>
+  <g data-part="machines">
+    <rect class="cf-box" x="436" y="114" width="158" height="58" rx="5"/>
+    <text class="cf-label cf-mono" x="446" y="136">machines</text>
+    <text class="cf-sub" x="446" y="156">a Machine for each</text>
+  </g>
+  <g data-part="refs">
+    <rect class="cf-box" x="600" y="114" width="138" height="58" rx="5"/>
+    <text class="cf-label cf-mono" x="610" y="136">vmis, launchers</text>
+    <text class="cf-sub" x="610" y="156">externalRefs</text>
+  </g>
+  <g data-part="action">
+    <rect class="cf-box" x="436" y="180" width="158" height="58" rx="5"/>
+    <text class="cf-label" x="446" y="202">An action</text>
+    <text class="cf-sub" x="446" y="222">kubevirt-node has none</text>
+  </g>
+
+  <g data-part="m-spec">
+    <rect class="cf-box" x="188" y="322" width="242" height="40" rx="5"/>
+    <text class="cf-label cf-mono" x="198" y="339">spec.address</text>
+    <text class="cf-sub" x="198" y="354">the address of the launcher pod</text>
+  </g>
+  <g data-part="m-replace">
+    <rect class="cf-box" x="188" y="366" width="242" height="40" rx="5"/>
+    <text class="cf-label cf-mono" x="198" y="383">replace-requested</text>
+    <text class="cf-sub" x="198" y="398">annotation: the host of the VM drains</text>
+  </g>
+  <g data-part="m-disrupt">
+    <rect class="cf-box" x="188" y="410" width="242" height="40" rx="5"/>
+    <text class="cf-label cf-mono" x="198" y="427">disrupt-requested</text>
+    <text class="cf-sub" x="198" y="442">annotation: hold for work in place</text>
+  </g>
+  <g data-part="m-status">
+    <rect class="cf-box" x="188" y="454" width="242" height="40" rx="5"/>
+    <text class="cf-label cf-mono" x="198" y="471">status.conditions</text>
+    <text class="cf-sub" x="198" y="486">Disruption, with the reason Approved</text>
+  </g>
+
+  <g data-part="infra">
+    <rect class="cf-box" x="530" y="296" width="200" height="204" rx="5"/>
+    <text class="cf-label" x="542" y="318">The objects of KubeVirt</text>
+    <text class="cf-sub" x="542" y="346">the VirtualMachine</text>
+    <text class="cf-sub cf-mono" x="542" y="362">evictionStrategy: External</text>
+    <text class="cf-sub" x="542" y="394">its instance, the VMI</text>
+    <text class="cf-sub cf-mono" x="542" y="410">status.evacuationNodeName</text>
+    <text class="cf-sub" x="542" y="442">its virt-launcher pod</text>
+    <text class="cf-sub cf-mono" x="542" y="458">status.podIP</text>
+  </g>
+</svg>

@@ -20,6 +20,9 @@ The examples on this page come from the controller's end-to-end test, which runs
 in the namespace `prod`, with the control plane `prod-control-plane-bjtvb` and the worker
 `prod-workers-64jb9`.
 
+[Provisioning machines](course/provisioning-machines.md), a chapter of the course, steps through a
+host drain that replaces a member and through a hold for maintenance.
+
 ## Where requests come from
 
 Each request is an annotation on the Machine, and the annotation's value is the reason. An empty

@@ -1,3 +1,5 @@
+// The comments // --8<-- mark the section the docs include.
+
 package controllers
 
 import (
@@ -589,6 +591,7 @@ func (r *MachineReconciler) observe(ctx context.Context, m *v1.Machine) (ctrl.Re
 	case errors.Is(err, sdk.ErrOtherNode):
 		return ctrl.Result{RequeueAfter: r.Timing.Observe}, unreached(ReasonOtherNode, err.Error())
 	}
+	// --8<-- [start:not-installed]
 	unknown, isUnknown := node.UnknownCertificate(err)
 	switch {
 	case !errors.Is(err, sdk.ErrNotInstalled) && !isUnknown:
@@ -611,6 +614,7 @@ func (r *MachineReconciler) observe(ctx context.Context, m *v1.Machine) (ctrl.Re
 	// sdk.DialMaintenance and records it before it sends anything. If spec.fingerprint is set, it
 	// is pinned before the first call.
 	return r.maintenance(ctx, m, &c, store, cert)
+	// --8<-- [end:not-installed]
 }
 
 // ranInstalled reports whether the controller has ever read m's node as an installed node of its
@@ -802,6 +806,8 @@ func (r *MachineReconciler) installFailed(ctx context.Context, m *v1.Machine, e 
 	})
 }
 
+// --8<-- [start:backoff]
+
 // backoff returns how long to wait before trying m's node again after a failure, which is recorded
 // in the condition typ with reason. The first wait is Timing.Retry. After that it is as long as the
 // condition has existed, so it doubles with each failure, up to Timing.Observe. Dead nodes and
@@ -813,6 +819,8 @@ func (r *MachineReconciler) backoff(m *v1.Machine, typ, reason string) time.Dura
 	}
 	return min(max(time.Since(c.LastTransitionTime.Time), r.Timing.Retry), max(r.Timing.Observe, r.Timing.Retry))
 }
+
+// --8<-- [end:backoff]
 
 // observed writes what the installed node reported to the Machine's status. store is the trust
 // generation of the secrets store. If the node has a newer one, the store is an outdated copy. run

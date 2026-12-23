@@ -1,3 +1,5 @@
+// The comments // --8<-- mark the section the docs include.
+
 package controllers_test
 
 import (
@@ -48,6 +50,7 @@ func pinnedTo(t *testing.T, ns, tag, digest, reason, rootHash string) func() err
 // keep their image. Once the operator asks to resolve the tag again, the new digest is pinned and
 // the nodes get the new image.
 func TestATagIsPinnedUntilResolvedAgain(t *testing.T) {
+	// --8<-- [start:moved]
 	ns := namespace(t)
 	tag := ocitest.Registry(t) + "/lab/test-metal:v1"
 	first := digestOf(nodetest.Push(t, tag, nodetest.RootHash))
@@ -71,6 +74,7 @@ func TestATagIsPinnedUntilResolvedAgain(t *testing.T) {
 	})
 	eventually(t, pinnedTo(t, ns, tag, second, controllers.ReasonPinned, otherRootHash))
 	eventually(t, func() error { return event(t, ns, "c", "ImagesResolved") })
+	// --8<-- [end:moved]
 }
 
 // A tag that becomes an index of several architectures changes no node until it is resolved again.

@@ -14,6 +14,9 @@ of its own, the cluster needs a bootstrap client. chalkos's
 [The Bootstrap CA in the images](https://chalkos.dev/get-started/decisions/#the-bootstrap-ca-in-the-images)
 describes when an image needs one.
 
+[The secrets store and access](course/the-secrets-store-and-access.md), a chapter of the course,
+places the bootstrap clients among the other Secrets of a cluster's namespace.
+
 ## Issuing and storing a bootstrap client
 
 The image builder issues one with `chalkbuild bootstrap-ca client`, which writes the certificate

@@ -9,13 +9,16 @@ Three things decide who can change a chalkos cluster through the controller: who
 cluster's secrets store, which namespaces the controller's own rights reach, and which kinds of
 Operation a user may create. This page describes each.
 
+[The secrets store and access](course/the-secrets-store-and-access.md), a chapter of the course,
+shows the Secrets of a cluster's namespace and who reads or writes each, in a figure to explore.
+
 ## Who can read the secrets store
 
 The [secrets store](clusters.md#the-secrets-store) holds the cluster CA's key. Whoever can read the
 Secret can install and administer every node of the cluster, so grant `get` on it to the controller
-and the cluster's administrators alone. The controller reads it with one `get` per reconcile. It
-neither lists, watches nor caches Secrets, and never writes a value from the store into a status,
-an event or a log.
+and the cluster's administrators alone. The controller reads it with a `get` each time a reconcile
+needs it. It neither lists, watches nor caches Secrets, and never writes a value from the store
+into a status, an event or a log.
 
 A Secret that the Cluster's `spec.bootstrapClients` names holds a client certificate that installs
 machines; grant `get` on it to the controller and the image builders alone, as
@@ -39,6 +42,13 @@ kubectl create rolebinding chalkos-controller -n chalkos \
 
 The controller still lists and watches the `fleet.chalkos.dev` kinds in every namespace. For that,
 copy those rules into a ClusterRole of their own and bind it with a ClusterRoleBinding.
+
+Inside a namespace, the controller reads Secrets for whoever can change a cluster's config
+documents, as in a MachineConfig. A `kubernetes://` source names any Secret of the namespace, apart
+from a secrets store or a bootstrap client. The controller reads that Secret and delivers the value
+to the node in its config, as
+[Secret values from Kubernetes Secrets](clusters.md#secret-values-from-kubernetes-secrets)
+describes. Keep a Secret that those users must not read in another namespace.
 
 What ProvisionClasses make is granted separately, through the aggregated ClusterRole
 `chalkos-controller-provision`, as [Provisioning](provisioning.md#how-to-write-a-class) describes.

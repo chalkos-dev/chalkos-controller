@@ -10,6 +10,9 @@ is released, its Cluster, MachinePools, Machines, MachineConfigs and Secrets can
 the nodes keep running. `chalkctl cluster import` releases a cluster to clean up after an import
 that failed, and `chalkctl cluster export` releases one to hand it back to chalkctl.
 
+[Sharing a cluster with chalkctl](course/sharing-a-cluster-with-chalkctl.md), a chapter of the
+course, steps through an export that hands a cluster to chalkctl.
+
 ## Release a cluster
 
 Pause the Cluster, wait until no run goes on, then set the annotation

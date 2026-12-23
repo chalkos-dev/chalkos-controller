@@ -9,7 +9,7 @@ The controller serves eight kinds in the API group `fleet.chalkos.dev`, version 
 ProvisionClass are namespaced. Cluster, MachinePool and Machine have the same fields as the cluster
 documents that chalkctl reads, so a cluster means the same in both tools. The controller adds a few fields of its
 own, such as `paused`. Operation is the controller's own: a one-off request on a cluster, such as a
-rotation, that chalkctl makes with a command. ProvisionClass and Provision are the controller's too:
+rotation, for which chalkctl has a command. ProvisionClass and Provision are the controller's too:
 they make the infrastructure of machines and load balancers.
 
 The controller reads nothing from local files, so the API server refuses the fields that name
@@ -47,6 +47,9 @@ and the [API reference](../reference/api.md) lists every field of each kind.
 
 `kubectl get chalkos` lists the objects of every kind. `cmach` is the short name of Machine, `cop`
 of Operation and `cep` of Endpoint.
+
+[Clusters as objects](course/clusters-as-objects.md), the first chapter of the course, sets these
+kinds beside chalkctl's cluster files in a figure to explore.
 
 ## Cluster
 
@@ -202,9 +205,9 @@ spec:
 An Operation asks for one change on one cluster that no drift starts: a rotation, a change of the
 revocation lists, a node's removal, a renewal of node certificates, or an operation of the
 cluster's flavor. `clusterRef` names the cluster, and exactly one of `rotate`, `revoke`,
-`unrevoke`, `pruneRevoked`, `remove`, `renew` and `run` says what to do. Neither changes once the
-Operation is created, apart from a rotation's `finishNow`, which can be set and then stays set.
-The controller writes `status`.
+`unrevoke`, `pruneRevoked`, `remove`, `renew`, `run` and `disrupt` says what to do. Neither changes
+once the Operation is created, apart from a rotation's `finishNow`, which can be set and then stays
+set. The controller writes `status`.
 
 ```yaml
 apiVersion: fleet.chalkos.dev/v1alpha1

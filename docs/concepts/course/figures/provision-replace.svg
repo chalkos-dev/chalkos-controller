@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 322" role="img">
+  <title>A Provision that replaces a member: the old member, its surge and the cluster they share</title>
+  <desc>On the left, the Provision prod-workers with its replicas, its list of members and its Ready condition. In the middle, a frame for the old member prod-workers-64jb9 with its VirtualMachine, its Machine and its node. On the right, a frame for the surge, the member that replaces it, with the same three parts, all missing at the start. A bar below stands for the cluster prod, whose runs and Operations take turns under one Lease.</desc>
+
+  <g data-part="members">
+    <rect class="cf-box" x="6" y="8" width="196" height="246" rx="5"/>
+    <text class="cf-label" x="16" y="30">Provision</text>
+    <text class="cf-label cf-mono" x="16" y="48">prod-workers</text>
+    <text class="cf-sub" x="16" y="66">replicas: 1</text>
+    <text class="cf-label" x="16" y="98">members</text>
+    <text class="cf-label cf-mono" x="16" y="116">prod-workers-64jb9</text>
+    <text class="cf-sub" x="16" y="132" data-label="m-old">Running</text>
+    <text class="cf-sub" x="16" y="148" data-label="m-old-reason"> </text>
+    <text class="cf-label cf-mono" x="16" y="172" data-label="m-new"> </text>
+    <text class="cf-sub" x="16" y="188" data-label="m-new-state"> </text>
+    <text class="cf-label" x="16" y="220">Ready</text>
+    <text class="cf-sub" x="16" y="238" data-label="m-ready">True, Provisioned</text>
+  </g>
+
+  <rect class="cf-machine" x="214" y="8" width="264" height="246" rx="6"/>
+  <text class="cf-title" x="226" y="28">old member</text>
+
+  <g data-part="old-vm" data-state="active">
+    <rect class="cf-box" x="224" y="38" width="244" height="56" rx="5"/>
+    <text class="cf-label" x="236" y="58">VirtualMachine</text>
+    <text class="cf-label cf-mono" x="236" y="74">prod-workers-64jb9</text>
+    <text class="cf-sub" x="236" y="88" data-label="old-vm-note">runs on chalkos-e2e-worker3</text>
+  </g>
+  <g data-part="old-machine" data-state="blessed">
+    <rect class="cf-box" x="224" y="104" width="244" height="88" rx="5"/>
+    <text class="cf-label" x="236" y="124">Machine</text>
+    <text class="cf-label cf-mono" x="236" y="140" data-label="old-ann">no replace request</text>
+    <text class="cf-sub" x="236" y="155" data-label="old-ann-2"> </text>
+    <text class="cf-sub" x="236" y="170" data-label="old-cond">phase Running, Joined=True</text>
+    <text class="cf-sub" x="236" y="185" data-label="old-cond-2"> </text>
+  </g>
+  <g data-part="old-node" data-state="blessed">
+    <rect class="cf-box" x="224" y="202" width="244" height="42" rx="5"/>
+    <text class="cf-label" x="236" y="221">node</text>
+    <text class="cf-sub" x="236" y="236" data-label="old-node">runs pods in the cluster prod</text>
+  </g>
+
+  <rect class="cf-machine" x="490" y="8" width="264" height="246" rx="6"/>
+  <text class="cf-title" x="502" y="28">surge</text>
+
+  <g data-part="new-vm" data-state="empty">
+    <rect class="cf-box" x="500" y="38" width="244" height="56" rx="5"/>
+    <text class="cf-label" x="512" y="58">VirtualMachine</text>
+    <text class="cf-label cf-mono" x="512" y="74" data-label="new-vm-name">none</text>
+    <text class="cf-sub" x="512" y="88" data-label="new-vm-note"> </text>
+  </g>
+  <g data-part="new-machine" data-state="empty">
+    <rect class="cf-box" x="500" y="104" width="244" height="88" rx="5"/>
+    <text class="cf-label" x="512" y="124">Machine</text>
+    <text class="cf-label cf-mono" x="512" y="140" data-label="new-machine-name">none</text>
+    <text class="cf-sub" x="512" y="156" data-label="new-machine-note"> </text>
+  </g>
+  <g data-part="new-node" data-state="empty">
+    <rect class="cf-box" x="500" y="202" width="244" height="42" rx="5"/>
+    <text class="cf-label" x="512" y="221">node</text>
+    <text class="cf-sub" x="512" y="236" data-label="new-node">none</text>
+  </g>
+
+  <g data-part="cluster">
+    <rect class="cf-box" x="6" y="266" width="748" height="48" rx="5"/>
+    <text class="cf-label" x="16" y="287">Cluster prod</text>
+    <text class="cf-sub" x="110" y="287">its runs and Operations take turns under one Lease</text>
+    <text class="cf-label cf-mono" x="16" y="305" data-label="c-run">no run and no Operation</text>
+  </g>
+</svg>

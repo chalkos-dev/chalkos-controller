@@ -12,6 +12,9 @@ from the cluster's flavor; chalkos's
 `chalkctl rotate`. The controller asks the guards, waits without holding the cluster, and reports
 each guard on the Operation. [Operations](operations.md#rotations) describes how a rotation starts.
 
+[Operations and maintenance jobs](course/operations-and-maintenance-jobs.md), a chapter of the
+course, steps through a rotation whose finish waits for a guard.
+
 ## Guards
 
 A rotation does not pause between phases. It runs from its begin through its refresh, and then its

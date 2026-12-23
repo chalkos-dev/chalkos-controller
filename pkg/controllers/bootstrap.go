@@ -1,3 +1,5 @@
+// The comments // --8<-- mark the section the docs include.
+
 package controllers
 
 import (
@@ -13,6 +15,8 @@ import (
 
 	"github.com/chalkos-dev/chalkos-controller/pkg/node"
 )
+
+// --8<-- [start:read]
 
 // bootstrapClients reads the bootstrap clients from the Secrets listed in c's
 // spec.bootstrapClients, in order. It skips entries that refer to files, which only chalkctl uses
@@ -41,3 +45,5 @@ func bootstrapClients(ctx context.Context, r client.Reader, c *v1.Cluster, now t
 	}
 	return out, nil
 }
+
+// --8<-- [end:read]

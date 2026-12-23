@@ -1,3 +1,5 @@
+// The comments // --8<-- mark the section the docs include.
+
 // Command chalkos-controller runs the controller that manages chalkos clusters. It sets up a
 // controller-runtime manager with the reconcilers of package controllers, health and readiness
 // probes and optional leader election.
@@ -43,6 +45,8 @@ func main() {
 	}
 }
 
+// --8<-- [start:scheme]
+
 // newScheme returns the scheme of the manager's client: the built-in kinds and fleet.chalkos.dev,
 // whose kinds come from both chalkos and the controller's own API package.
 func newScheme() (*runtime.Scheme, error) {
@@ -52,6 +56,8 @@ func newScheme() (*runtime.Scheme, error) {
 	}
 	return s, nil
 }
+
+// --8<-- [end:scheme]
 
 func run(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("chalkos-controller", flag.ContinueOnError)
