@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.9.2](https://github.com/chalkos-dev/chalkos-controller/compare/v0.9.1...v0.9.2) (2026-12-24)
+
+
+### Bug Fixes
+
+* refuse a ProvisionClass that reads a Secret through an externalRef ([#164](https://github.com/chalkos-dev/chalkos-controller/issues/164)) ([e93c800](https://github.com/chalkos-dev/chalkos-controller/commit/e93c8009753d70c0a2163f678a0f7717e16dcdca))
+* send no install to a server that only claims maintenance mode ([#163](https://github.com/chalkos-dev/chalkos-controller/issues/163)) ([071c826](https://github.com/chalkos-dev/chalkos-controller/commit/071c82637703e508221c346b20b1862efd986fdf))
+
+
+### Dependencies
+
+* update chalkos to v0.40.2 ([#157](https://github.com/chalkos-dev/chalkos-controller/issues/157)) ([070bac1](https://github.com/chalkos-dev/chalkos-controller/commit/070bac147ad7df39f6d79b26d0857a3d3785fcb3))
+* update chalkos to v0.40.3 ([#165](https://github.com/chalkos-dev/chalkos-controller/issues/165)) ([b695679](https://github.com/chalkos-dev/chalkos-controller/commit/b6956797071ae1611c5c58d123c7de24f721cb8e))
+
 ## [0.9.1](https://github.com/chalkos-dev/chalkos-controller/compare/v0.9.0...v0.9.1) (2026-12-23)
 
 
