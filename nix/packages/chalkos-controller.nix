@@ -24,7 +24,7 @@
   # Set by .github/scripts/vendor-hash.sh. proxyVendor keeps the modules' full source, from which
   # the SBOM reads their licences.
   proxyVendor = true;
-  vendorHash = "sha256-dB0nRQmDEvUMd2tFKzMkWz+jm/CydLU8rpycyyIPQIM=";
+  vendorHash = "sha256-kL4zjNP/IR27IpJ+2ycMFVyJ+q5+PuMhTtf5JujqQTY=";
   subPackages = [ "cmd/chalkos-controller" ];
   doCheck = false;
   env.CGO_ENABLED = 0;
