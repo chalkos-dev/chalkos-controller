@@ -32,7 +32,7 @@ const bootstrapDescriptor = `{"apiVersion": "orchestration.chalkos.dev/v1alpha1"
 	"bootstrap": {"select": "role.coordinator", "actions": [{"hook": "bootstrap", "on": "target"}],
 		"clusterId": "string(steps.bootstrap.facts.id)", "clusterIdOf": "node.status.chalktest.id"},
 	"join": {"order": [{"select": "role.coordinator", "maxParallel": 1}, {"select": "!role.coordinator"}],
-		"joined": "node.status.chalktest.joined", "timeout": "1ns"}}`
+		"joined": "node.status.chalktest.joined", "timeout": "10s"}}`
 
 // clusterFacts is what the descriptor's hooks return about a node.
 type clusterFacts struct {
